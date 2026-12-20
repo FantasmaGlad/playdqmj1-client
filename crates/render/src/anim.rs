@@ -101,6 +101,24 @@ impl Camera {
         }
     }
 
+    pub fn fit_bounds(&mut self, min: [f32; 3], max: [f32; 3]) -> (Vec3, f32) {
+        let center = Vec3::new(
+            f32::midpoint(min[0], max[0]),
+            f32::midpoint(min[1], max[1]),
+            f32::midpoint(min[2], max[2]),
+        );
+        let dx = max[0] - min[0];
+        let dy = max[1] - min[1];
+        let dz = max[2] - min[2];
+        let radius = ((dx * dx + dy * dy + dz * dz).sqrt() * 0.5).max(0.5);
+        let dist = radius * 2.4;
+        self.target = center;
+        self.eye = Vec3::new(center.x, center.y + radius * 0.65, center.z + dist);
+        self.near = (dist * 0.01).clamp(0.05, 5.0);
+        self.far = (dist * 20.0).max(500.0);
+        (center, dist)
+    }
+
     pub fn view_projection(&self, width: u32, height: u32) -> Mat4 {
         let aspect = (width.max(1) as f32) / (height.max(1) as f32);
         let proj = Mat4::perspective_rh(self.fov_y_deg.to_radians(), aspect, self.near, self.far);

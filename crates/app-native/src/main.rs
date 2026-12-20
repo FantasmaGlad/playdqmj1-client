@@ -11,7 +11,9 @@ use playdqmj1_core::nds::Rom;
 use playdqmj1_render::{
     AnimClock, Camera, FramePacing, decode_model_mesh, decode_texture, probe_adapter,
 };
-use playdqmj1_ui::{DebugOverlay, DebugSnapshot, DisplayMode, F3Shortcut};
+use playdqmj1_ui::{
+    BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Shortcut, QualityPreset, VsyncMode,
+};
 
 struct ModelProbe {
     name: String,
@@ -112,7 +114,7 @@ fn build_snapshot(
     let (fps_instant, fps_min, fps_1p) = overlay.ring.fps_stats();
 
     DebugSnapshot {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: BUILD_VERSION.to_owned(),
         target: "native",
         rom_region: format!("{:?}", rom.profile().region),
         rom_sha256_prefix: rom.header().game_code_str().to_owned(),
@@ -135,6 +137,12 @@ fn build_snapshot(
         height: if classic { 384 } else { 720 },
         dpi_scale: 1.0,
         display_mode,
+        quality_preset: if classic {
+            QualityPreset::Classic
+        } else {
+            QualityPreset::Ultra
+        },
+        vsync_mode: VsyncMode::Auto,
         audio_sseq_id: audio_m.active_sseq_id,
         audio_sbnk_id: audio_m.active_sbnk_id,
         audio_active_channels: audio_m.active_channels,

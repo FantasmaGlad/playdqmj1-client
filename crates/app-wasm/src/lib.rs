@@ -1,14 +1,17 @@
 mod gpu;
 
-use playdqmj1_audio::DsSynth;
+use playdqmj1_audio::{AudioQuality, DsSynth};
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_render::{
     AnimClock, Camera, DecodedMesh, DecodedTexture, FilterMode, FramePacing, Vec3,
-    decode_model_mesh, decode_texture,
+    decode_model_mesh_with_tex_size, decode_texture,
 };
-use playdqmj1_ui::{DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut};
+use playdqmj1_ui::{
+    BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, QualityPreset,
+    VsyncMode,
+};
 use wasm_bindgen::prelude::*;
 
 use crate::gpu::WasmGpuState;
@@ -31,12 +34,17 @@ pub struct PlayDqmj1Session {
     height: u32,
     dpi_scale: f32,
     display_mode: DisplayMode,
+    quality_preset: QualityPreset,
+    vsync_mode: VsyncMode,
     clock: AnimClock,
     camera: Camera,
+    orbit_center: Vec3,
+    orbit_distance: f32,
     camera_angle: f32,
     synth: DsSynth,
     overlay: DebugOverlay,
     gpu: Option<WasmGpuState>,
+    secondary_gpu: Option<WasmGpuState>,
     gpu_backend: String,
     gpu_adapter: String,
     last_cpu_ms: f32,
@@ -65,12 +73,17 @@ impl PlayDqmj1Session {
             height: 720,
             dpi_scale: 1.0,
             display_mode: DisplayMode::Adaptive,
+            quality_preset: QualityPreset::Ultra,
+            vsync_mode: VsyncMode::Auto,
             clock: AnimClock::new(60, FramePacing::SmoothInterpolated),
             camera: Camera::default_viewer(),
+            orbit_center: Vec3::new(0.0, 1.0, 0.0),
+            orbit_distance: 6.0,
             camera_angle: 0.0,
             synth: DsSynth::new(sample_rate),
             overlay: DebugOverlay::new(),
             gpu: None,
+            secondary_gpu: None,
             gpu_backend: String::from("Uninitialized"),
             gpu_adapter: String::from("None"),
             last_cpu_ms: 0.0,
@@ -78,6 +91,10 @@ impl PlayDqmj1Session {
             logic_tick: 0,
             opfs_cached_assets: 0,
         }
+    }
+
+    pub fn version(&self) -> String {
+        BUILD_VERSION.to_owned()
     }
 
     pub fn load_rom(&mut self, bytes: &[u8]) -> Result<String, JsValue> {
@@ -136,11 +153,9 @@ impl PlayDqmj1Session {
             .ok_or_else(|| JsValue::from_str("model path missing"))?
             .map_err(|err| JsValue::from_str(&err.to_string()))?;
         let bmd = Nsbmd::parse(raw).map_err(|err| JsValue::from_str(&err.to_string()))?;
-        let mesh = bmd.models().first().map(decode_model_mesh);
-        let tris = mesh.as_ref().map_or(0, |m| (m.indices.len() / 3) as u32);
         let mut tex_count = 0u32;
         let mut vram_bytes = 0usize;
-        let mut first_tex = None;
+        let mut first_tex: Option<DecodedTexture> = None;
         if let Some(tex0) = bmd.textures() {
             let pal = tex0.palettes().first();
             for tex in tex0.textures() {
@@ -153,9 +168,25 @@ impl PlayDqmj1Session {
                 }
             }
         }
+        let (tex_w, tex_h) = first_tex.as_ref().map_or((64, 64), |t| (t.width, t.height));
+        let mesh = bmd
+            .models()
+            .first()
+            .map(|m| decode_model_mesh_with_tex_size(m, tex_w, tex_h));
+        let tris = mesh.as_ref().map_or(0, |m| (m.indices.len() / 3) as u32);
+        if let Some(m) = mesh.as_ref() {
+            let (center, dist) = self.camera.fit_bounds(m.bounds_min, m.bounds_max);
+            self.orbit_center = center;
+            self.orbit_distance = dist;
+        }
         let filter = self.active_filter();
-        if let (Some(gpu), Some(m)) = (self.gpu.as_mut(), mesh.as_ref()) {
-            gpu.upload_mesh(m, first_tex.as_ref(), filter);
+        if let Some(m) = mesh.as_ref() {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.upload_mesh(m, first_tex.as_ref(), filter);
+            }
+            if let Some(sec) = self.secondary_gpu.as_mut() {
+                sec.upload_mesh(m, first_tex.as_ref(), filter);
+            }
         }
         self.current_mesh = mesh;
         self.current_tex = first_tex;
@@ -193,10 +224,41 @@ impl PlayDqmj1Session {
             return false;
         };
         self.display_mode = parsed;
-        self.clock.pacing = match parsed {
-            DisplayMode::ClassicDs => FramePacing::ClassicDs30Fps,
-            DisplayMode::Adaptive | DisplayMode::SplitScreen => FramePacing::SmoothInterpolated,
+        self.sync_pacing();
+        true
+    }
+
+    pub fn set_quality(&mut self, preset: &str) -> bool {
+        let Some(parsed) = QualityPreset::from_name(preset) else {
+            return false;
         };
+        self.quality_preset = parsed;
+        self.synth.set_quality(match parsed {
+            QualityPreset::Classic => AudioQuality::Classic,
+            QualityPreset::High => AudioQuality::High,
+            QualityPreset::Ultra => AudioQuality::Ultra,
+        });
+        self.sync_pacing();
+        let filter = self.active_filter();
+        if let Some(mesh) = self.current_mesh.as_ref() {
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.upload_mesh(mesh, self.current_tex.as_ref(), filter);
+            }
+            if let Some(sec) = self.secondary_gpu.as_mut() {
+                sec.upload_mesh(mesh, self.current_tex.as_ref(), filter);
+            }
+        }
+        true
+    }
+
+    pub fn set_vsync(&mut self, unlocked: bool) -> bool {
+        self.vsync_mode = VsyncMode::from_bool(unlocked);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.set_vsync_unlocked(unlocked);
+        }
+        if let Some(sec) = self.secondary_gpu.as_mut() {
+            sec.set_vsync_unlocked(unlocked);
+        }
         true
     }
 
@@ -207,6 +269,9 @@ impl PlayDqmj1Session {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.resize(self.width, self.height);
         }
+        if let Some(sec) = self.secondary_gpu.as_mut() {
+            sec.resize(self.width, self.height);
+        }
     }
 
     pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32, gpu_ms: f32) -> bool {
@@ -215,18 +280,34 @@ impl PlayDqmj1Session {
         self.last_gpu_ms = gpu_ms;
         let delta_sec = dt_ms.clamp(0.0, 250.0) / 1000.0;
         self.clock.advance(delta_sec);
-        self.camera_angle = (self.camera_angle + delta_sec * 0.4) % core::f32::consts::TAU;
+        self.camera_angle = (self.camera_angle + delta_sec * 0.45) % core::f32::consts::TAU;
+        let dist = self.orbit_distance;
+        let c = self.orbit_center;
+        self.camera.target = c;
         self.camera.eye = Vec3::new(
-            self.camera_angle.sin() * 6.0,
-            2.5,
-            self.camera_angle.cos() * 6.0,
+            c.x + self.camera_angle.sin() * dist,
+            c.y + dist * 0.28,
+            c.z + self.camera_angle.cos() * dist,
         );
         self.overlay.ring.push(dt_ms);
-        if let Some(gpu) = self.gpu.as_ref() {
+        let primary_ok = if let Some(gpu) = self.gpu.as_ref() {
             let mvp = self.camera.view_projection(self.width, self.height);
-            return gpu.render(mvp);
+            gpu.render(mvp)
+        } else {
+            false
+        };
+        if let Some(sec) = self.secondary_gpu.as_ref()
+            && matches!(
+                self.display_mode,
+                DisplayMode::ClassicDs | DisplayMode::SplitScreen | DisplayMode::DualWindow
+            )
+        {
+            let mut top_cam = self.camera;
+            top_cam.eye = Vec3::new(c.x, c.y + dist * 1.15, c.z + dist * 0.35);
+            let mvp = top_cam.view_projection(self.width, self.height);
+            let _ = sec.render(mvp);
         }
-        false
+        primary_ok
     }
 
     pub fn handle_f3_shortcut(&mut self, combo: &str) -> Option<String> {
@@ -245,7 +326,7 @@ impl PlayDqmj1Session {
         let (fps_instant, fps_min, fps_1p) = self.overlay.ring.fps_stats();
         let audio_m = self.synth.metrics();
         let snapshot = DebugSnapshot {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: BUILD_VERSION.to_owned(),
             target: "wasm32",
             rom_region: self.rom_region.clone(),
             rom_sha256_prefix: self.game_code.clone(),
@@ -268,13 +349,15 @@ impl PlayDqmj1Session {
             height: self.height,
             dpi_scale: self.dpi_scale,
             display_mode: self.display_mode,
+            quality_preset: self.quality_preset,
+            vsync_mode: self.vsync_mode,
             audio_sseq_id: audio_m.active_sseq_id,
             audio_sbnk_id: audio_m.active_sbnk_id,
             audio_active_channels: audio_m.active_channels,
             audio_sample_rate: audio_m.sample_rate,
             audio_underruns: audio_m.underruns,
             map_name: self.selected_model.clone(),
-            world_pos: [0.0, 0.0, 0.0],
+            world_pos: self.orbit_center.to_array(),
             battle_turn: 0,
             heap_mib: (self.rom_bytes.len() as f32) / (1024.0 * 1024.0),
             opfs_cached_assets: self.opfs_cached_assets,
@@ -291,7 +374,8 @@ impl PlayDqmj1Session {
         canvas: web_sys::HtmlCanvasElement,
     ) -> Result<String, JsValue> {
         let filter = self.active_filter();
-        let mut gpu = WasmGpuState::init(canvas, self.width, self.height, filter).await?;
+        let unlocked = self.vsync_mode == VsyncMode::Unlocked;
+        let mut gpu = WasmGpuState::init(canvas, self.width, self.height, filter, unlocked).await?;
         if let Some(mesh) = self.current_mesh.as_ref() {
             gpu.upload_mesh(mesh, self.current_tex.as_ref(), filter);
         }
@@ -306,10 +390,37 @@ impl PlayDqmj1Session {
         ))
     }
 
-    fn active_filter(&self) -> FilterMode {
-        match self.display_mode {
-            DisplayMode::ClassicDs => FilterMode::NearestDs,
-            DisplayMode::Adaptive | DisplayMode::SplitScreen => FilterMode::LinearSmooth,
+    pub async fn attach_secondary_canvas(
+        &mut self,
+        canvas: web_sys::HtmlCanvasElement,
+    ) -> Result<bool, JsValue> {
+        let filter = self.active_filter();
+        let unlocked = self.vsync_mode == VsyncMode::Unlocked;
+        let mut sec = WasmGpuState::init(canvas, self.width, self.height, filter, unlocked).await?;
+        if let Some(mesh) = self.current_mesh.as_ref() {
+            sec.upload_mesh(mesh, self.current_tex.as_ref(), filter);
         }
+        self.secondary_gpu = Some(sec);
+        Ok(true)
+    }
+
+    fn active_filter(&self) -> FilterMode {
+        if self.display_mode == DisplayMode::ClassicDs
+            || self.quality_preset == QualityPreset::Classic
+        {
+            FilterMode::NearestDs
+        } else {
+            FilterMode::LinearSmooth
+        }
+    }
+
+    fn sync_pacing(&mut self) {
+        self.clock.pacing = if self.display_mode == DisplayMode::ClassicDs
+            || self.quality_preset == QualityPreset::Classic
+        {
+            FramePacing::ClassicDs30Fps
+        } else {
+            FramePacing::SmoothInterpolated
+        };
     }
 }

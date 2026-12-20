@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use crate::mode::DisplayMode;
+use crate::mode::{DisplayMode, QualityPreset, VsyncMode};
 
 pub const FRAME_RING_LEN: usize = 120;
 
@@ -121,6 +121,8 @@ pub struct DebugSnapshot {
     pub height: u32,
     pub dpi_scale: f32,
     pub display_mode: DisplayMode,
+    pub quality_preset: QualityPreset,
+    pub vsync_mode: VsyncMode,
     pub audio_sseq_id: Option<u16>,
     pub audio_sbnk_id: Option<u16>,
     pub audio_active_channels: usize,
@@ -159,7 +161,7 @@ impl DebugSnapshot {
                 "\"fps_instant\":{:.2},\"fps_min\":{:.2},\"fps_one_percent_low\":{:.2},",
                 "\"cpu_ms\":{:.3},\"gpu_ms\":{:.3},\"draw_calls\":{},\"triangles\":{},",
                 "\"active_textures\":{},\"vram_kb\":{},\"width\":{},\"height\":{},\"dpi_scale\":{:.2},",
-                "\"display_mode\":\"{}\",\"audio_sseq_id\":{},\"audio_sbnk_id\":{},",
+                "\"display_mode\":\"{}\",\"quality_preset\":\"{}\",\"vsync_mode\":\"{}\",\"audio_sseq_id\":{},\"audio_sbnk_id\":{},",
                 "\"audio_active_channels\":{},\"audio_sample_rate\":{},\"audio_underruns\":{},",
                 "\"map_name\":\"{}\",\"world_pos\":[{:.3},{:.3},{:.3}],\"battle_turn\":{},",
                 "\"heap_mib\":{:.2},\"opfs_cached_assets\":{},\"net_rtt_ms\":{},",
@@ -189,6 +191,8 @@ impl DebugSnapshot {
             self.height,
             self.dpi_scale,
             self.display_mode.as_str(),
+            self.quality_preset.as_str(),
+            self.vsync_mode.as_str(),
             sseq,
             sbnk,
             self.audio_active_channels,

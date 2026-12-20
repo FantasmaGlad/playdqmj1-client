@@ -1,5 +1,6 @@
 use playdqmj1_ui::{
-    DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, FrameTimeRing, compute_layout,
+    BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, FrameTimeRing,
+    QualityPreset, VsyncMode, compute_layout,
 };
 
 #[test]
@@ -72,7 +73,7 @@ fn frame_time_ring_and_snapshot_json_are_valid() {
     assert!(p99_fps <= 241.0);
 
     let snap = DebugSnapshot {
-        version: String::from("0.1.0"),
+        version: BUILD_VERSION.to_owned(),
         target: "wasm32-webgpu",
         rom_region: String::from("AJRP"),
         rom_sha256_prefix: String::from("9c6295eb"),
@@ -95,6 +96,8 @@ fn frame_time_ring_and_snapshot_json_are_valid() {
         height: 720,
         dpi_scale: 1.0,
         display_mode: DisplayMode::Adaptive,
+        quality_preset: QualityPreset::Ultra,
+        vsync_mode: VsyncMode::Unlocked,
         audio_sseq_id: Some(1),
         audio_sbnk_id: Some(1),
         audio_active_channels: 8,
@@ -115,6 +118,9 @@ fn frame_time_ring_and_snapshot_json_are_valid() {
     assert!(json.starts_with('{'));
     assert!(json.ends_with('}'));
     assert!(json.contains("\"rom_region\":\"AJRP\""));
+    assert!(json.contains("\"quality_preset\":\"Ultra\""));
+    assert!(json.contains("\"vsync_mode\":\"VSync Off\""));
+    assert!(BUILD_VERSION.starts_with("0.1.0+"));
     assert!(json.contains("\"gpu_adapter\":\"GPU \\\"Test\\\"\""));
     assert!(json.contains("\"net_rtt_ms\":null"));
 }
