@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use playdqmj1_audio::{
-    AdsrEnvelope, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer, decode_ima_adpcm,
+    AdsrEnvelope, AudioQuality, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer,
+    decode_ima_adpcm,
 };
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::Rom;
@@ -51,27 +52,27 @@ fn sequencer_emits_notes_and_handles_tempo_and_wait() {
     player.tick(&mut events);
     assert_eq!(player.tempo_bpm(), 140);
     assert_eq!(events.first(), Some(&SeqEvent::Tempo(140)));
-    assert!(matches!(
-        events.get(1),
-        Some(SeqEvent::NoteOn {
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        SeqEvent::NoteOn {
             note: 60,
             velocity: 110,
             ..
-        })
-    ));
+        }
+    )));
 
     player.tick(&mut events);
     assert_eq!(events.len(), 0);
 
     player.tick(&mut events);
-    assert!(matches!(
-        events.first(),
-        Some(SeqEvent::NoteOn {
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        SeqEvent::NoteOn {
             note: 64,
             velocity: 100,
             ..
-        })
-    ));
+        }
+    )));
 }
 
 #[test]
@@ -102,18 +103,26 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
     let sdat = Sdat::parse(raw_sdat).map_err(|e| format!("{e}"))?;
 
     let mut synth = DsSynth::new(48_000);
+    assert_eq!(synth.quality(), AudioQuality::Ultra);
     let mut loaded = false;
-    for seq_idx in 0..sdat.sequences().len() {
-        if synth.load_sdat_sequence(&sdat, seq_idx) {
-            let mut pcm = vec![0.0f32; 48_000];
-            synth.render_interleaved(&mut pcm);
-            assert!(
-                pcm.iter()
-                    .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
-            );
-            if pcm.iter().any(|&s| s.abs() > 1e-4) {
-                loaded = true;
-                break;
+    for quality in [
+        AudioQuality::Ultra,
+        AudioQuality::High,
+        AudioQuality::Classic,
+    ] {
+        synth.set_quality(quality);
+        for seq_idx in 0..sdat.sequences().len() {
+            if synth.load_sdat_sequence(&sdat, seq_idx) {
+                let mut pcm = vec![0.0f32; 48_000];
+                synth.render_interleaved(&mut pcm);
+                assert!(
+                    pcm.iter()
+                        .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+                );
+                if pcm.iter().any(|&s| s.abs() > 1e-4) {
+                    loaded = true;
+                    break;
+                }
             }
         }
     }

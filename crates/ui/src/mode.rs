@@ -1,8 +1,58 @@
+pub const BUILD_VERSION: &str = env!("PLAYDQMJ1_BUILD_VERSION");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QualityPreset {
+    Classic,
+    High,
+    #[default]
+    Ultra,
+}
+
+impl QualityPreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "classic" | "low" | "ds" => Some(Self::Classic),
+            "high" | "medium" => Some(Self::High),
+            "ultra" | "max" | "maximum" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VsyncMode {
+    #[default]
+    Auto,
+    Unlocked,
+}
+
+impl VsyncMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "VSync Auto",
+            Self::Unlocked => "VSync Off",
+        }
+    }
+
+    pub fn from_bool(unlocked: bool) -> Self {
+        if unlocked { Self::Unlocked } else { Self::Auto }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayMode {
     Adaptive,
     ClassicDs,
     SplitScreen,
+    DualWindow,
 }
 
 impl DisplayMode {
@@ -11,6 +61,7 @@ impl DisplayMode {
             Self::Adaptive => "Adaptive",
             Self::ClassicDs => "Classic DS 256x192",
             Self::SplitScreen => "Split Screen",
+            Self::DualWindow => "Dual Window",
         }
     }
 
@@ -19,6 +70,7 @@ impl DisplayMode {
             "adaptive" | "modern" => Some(Self::Adaptive),
             "classic" | "ds" | "classic_ds" => Some(Self::ClassicDs),
             "split" | "split_screen" => Some(Self::SplitScreen),
+            "dual" | "dual_window" => Some(Self::DualWindow),
             _ => None,
         }
     }
@@ -42,7 +94,7 @@ pub fn compute_layout(mode: DisplayMode, surface_w: u32, surface_h: u32) -> Scre
     let w = surface_w.max(1);
     let h = surface_h.max(1);
     match mode {
-        DisplayMode::Adaptive => ScreenLayout {
+        DisplayMode::Adaptive | DisplayMode::DualWindow => ScreenLayout {
             primary: ViewportRect {
                 x: 0,
                 y: 0,

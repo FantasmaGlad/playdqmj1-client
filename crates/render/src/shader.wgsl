@@ -47,11 +47,12 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     if texel.a < 0.05 {
         discard;
     }
-    let n = normalize(input.normal);
+    let n_len = length(input.normal);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), input.normal / n_len, n_len > 0.001);
     let l = normalize(uniforms.light_dir.xyz);
     let ndotl = max(dot(n, l), 0.0);
-    let toon = select(select(0.55, 0.82, ndotl > 0.25), 1.0, ndotl > 0.65);
-    let lit = texel.rgb * input.color.rgb * toon;
+    let shade = 0.58 + 0.42 * ndotl;
+    let lit = texel.rgb * input.color.rgb * shade;
     let fog_start = uniforms.fog_params.x;
     let fog_end = max(uniforms.fog_params.y, fog_start + 0.001);
     let fog_enabled = uniforms.fog_params.z;

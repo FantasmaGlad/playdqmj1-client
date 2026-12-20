@@ -1,6 +1,6 @@
 use playdqmj1_render::{
     DecodedMesh, DecodedTexture, DsPipeline, FilterMode, Mat4, SceneUniforms, bytemuck,
-    upload_rgba_texture, wgpu,
+    create_depth_view, select_present_mode, upload_rgba_texture, wgpu,
 };
 use wasm_bindgen::JsValue;
 
@@ -9,9 +9,11 @@ pub struct WasmGpuState {
     pub backend: String,
     pub adapter_name: String,
     surface: wgpu::Surface<'static>,
+    caps: wgpu::SurfaceCapabilities,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    depth_view: wgpu::TextureView,
     pipeline: DsPipeline,
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
@@ -25,6 +27,7 @@ impl WasmGpuState {
         width: u32,
         height: u32,
         filter: FilterMode,
+        vsync_unlocked: bool,
     ) -> Result<Self, JsValue> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance
@@ -54,13 +57,15 @@ impl WasmGpuState {
             .first()
             .copied()
             .unwrap_or(wgpu::TextureFormat::Rgba8UnormSrgb);
+        let safe_w = width.max(1);
+        let safe_h = height.max(1);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
-            width: width.max(1),
-            height: height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            width: safe_w,
+            height: safe_h,
+            present_mode: select_present_mode(&caps, vsync_unlocked),
             desired_maximum_frame_latency: 2,
             alpha_mode: caps
                 .alpha_modes
@@ -70,14 +75,17 @@ impl WasmGpuState {
             view_formats: Vec::new(),
         };
         surface.configure(&device, &config);
+        let depth_view = create_depth_view(&device, safe_w, safe_h);
         let pipeline = DsPipeline::new(&device, &queue, format, filter);
         Ok(Self {
             backend: format!("{:?}", info.backend),
             adapter_name: info.name,
             surface,
+            caps,
             device,
             queue,
             config,
+            depth_view,
             pipeline,
             vertex_buffer: None,
             index_buffer: None,
@@ -87,8 +95,19 @@ impl WasmGpuState {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        let safe_w = width.max(1);
+        let safe_h = height.max(1);
+        if self.config.width == safe_w && self.config.height == safe_h {
+            return;
+        }
+        self.config.width = safe_w;
+        self.config.height = safe_h;
+        self.surface.configure(&self.device, &self.config);
+        self.depth_view = create_depth_view(&self.device, safe_w, safe_h);
+    }
+
+    pub fn set_vsync_unlocked(&mut self, unlocked: bool) {
+        self.config.present_mode = select_present_mode(&self.caps, unlocked);
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -137,9 +156,9 @@ impl WasmGpuState {
     pub fn render(&self, mvp: Mat4) -> bool {
         let uniforms = SceneUniforms {
             mvp: mvp.to_cols_array_2d(),
-            fog_color: [0.06, 0.1, 0.18, 1.0],
-            fog_params: [15.0, 140.0, 1.0, 0.0],
-            light_dir: [0.4, 0.8, 0.5, 0.0],
+            fog_color: [0.96, 0.96, 0.96, 1.0],
+            fog_params: [150.0, 900.0, 0.0, 0.0],
+            light_dir: [0.45, 0.85, 0.55, 0.0],
         };
         self.queue.write_buffer(
             &self.pipeline.uniform_buffer,
@@ -168,15 +187,22 @@ impl WasmGpuState {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.06,
-                            g: 0.1,
-                            b: 0.18,
+                            r: 0.96,
+                            g: 0.96,
+                            b: 0.96,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 occlusion_query_set: None,
                 timestamp_writes: None,
                 multiview_mask: None,

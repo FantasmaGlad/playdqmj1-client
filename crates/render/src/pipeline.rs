@@ -173,7 +173,13 @@ fn create_render_pipeline(
             cull_mode: None,
             ..wgpu::PrimitiveState::default()
         },
-        depth_stencil: None,
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth24Plus,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &shader,
@@ -237,6 +243,9 @@ pub fn upload_rgba_texture(
     };
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("ds_sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
         mag_filter: wgpu_filter,
         min_filter: wgpu_filter,
         mipmap_filter: wgpu::MipmapFilterMode::Nearest,
@@ -256,6 +265,37 @@ pub fn upload_rgba_texture(
             },
         ],
     })
+}
+
+pub fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ds_depth"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24Plus,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    tex.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+pub fn select_present_mode(caps: &wgpu::SurfaceCapabilities, unlocked: bool) -> wgpu::PresentMode {
+    if unlocked {
+        if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            return wgpu::PresentMode::Immediate;
+        }
+        if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            return wgpu::PresentMode::Mailbox;
+        }
+    }
+    wgpu::PresentMode::Fifo
 }
 
 pub async fn probe_adapter() -> Option<AdapterSummary> {
