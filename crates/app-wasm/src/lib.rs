@@ -25,6 +25,7 @@ pub struct PlayDqmj1Session {
     game_code: String,
     model_paths: Vec<String>,
     selected_model: String,
+    playable_sequences: Vec<(usize, String)>,
     current_mesh: Option<DecodedMesh>,
     current_tex: Option<DecodedTexture>,
     triangles: u32,
@@ -64,6 +65,7 @@ impl PlayDqmj1Session {
             game_code: String::new(),
             model_paths: Vec::new(),
             selected_model: String::new(),
+            playable_sequences: Vec::new(),
             current_mesh: None,
             current_tex: None,
             triangles: 0,
@@ -111,13 +113,16 @@ impl PlayDqmj1Session {
             }
         }
         self.model_paths.sort();
-        let mut seq_count = 0usize;
+        self.playable_sequences.clear();
         if let Some(Ok(sdat_raw)) = rom.nitrofs().file_by_path(rom.profile().sdat_path)
             && let Ok(sdat) = Sdat::parse(sdat_raw)
         {
-            seq_count = sdat.sequences().len();
-            let _ = self.synth.load_sdat_sequence(&sdat, 1);
+            self.playable_sequences = collect_playable_sequences(sdat_raw, &sdat);
+            if let Some(&(first_seq, _)) = self.playable_sequences.first() {
+                let _ = self.synth.load_sdat_sequence(&sdat, first_seq);
+            }
         }
+        let seq_count = self.playable_sequences.len();
         self.rom_bytes = bytes.to_vec();
         self.opfs_cached_assets = rom.nitrofs().entries().len() as u32;
         if !self.model_paths.is_empty() {
@@ -199,7 +204,21 @@ impl PlayDqmj1Session {
         ))
     }
 
-    pub fn select_sequence(&mut self, seq_index: usize) -> bool {
+    pub fn sequence_count(&self) -> usize {
+        self.playable_sequences.len()
+    }
+
+    pub fn sequence_name(&self, index: usize) -> Option<String> {
+        self.playable_sequences
+            .get(index)
+            .map(|(seq_id, name)| format!("{seq_id}: {name}"))
+    }
+
+    pub fn select_sequence(&mut self, index: usize) -> bool {
+        let seq_id = self
+            .playable_sequences
+            .get(index)
+            .map_or(index, |&(id, _)| id);
         let Ok(rom) = Rom::parse(&self.rom_bytes) else {
             return false;
         };
@@ -209,7 +228,7 @@ impl PlayDqmj1Session {
         let Ok(sdat) = Sdat::parse(sdat_raw) else {
             return false;
         };
-        self.synth.load_sdat_sequence(&sdat, seq_index)
+        self.synth.load_sdat_sequence(&sdat, seq_id)
     }
 
     pub fn render_audio_block(&mut self, frames: usize) -> Vec<f32> {
@@ -423,4 +442,61 @@ impl PlayDqmj1Session {
             FramePacing::SmoothInterpolated
         };
     }
+}
+
+fn collect_playable_sequences(sdat_raw: &[u8], sdat: &Sdat<'_>) -> Vec<(usize, String)> {
+    let sym_names = parse_sdat_seq_symbols(sdat_raw);
+    let mut out = Vec::new();
+    for (idx, entry) in sdat.sequences().iter().enumerate() {
+        let Some(info) = entry else {
+            continue;
+        };
+        let Ok(file) = sdat.file_data(info.file_id) else {
+            continue;
+        };
+        if file.len() <= 64 {
+            continue;
+        }
+        let label = sym_names
+            .get(idx)
+            .and_then(|s| (!s.is_empty()).then(|| s.clone()))
+            .unwrap_or_else(|| format!("SEQ_{idx:03}"));
+        out.push((idx, label));
+    }
+    out
+}
+
+fn parse_sdat_seq_symbols(sdat_raw: &[u8]) -> Vec<String> {
+    let Some(sym_off) = read_u32_le(sdat_raw, 16).map(|v| v as usize) else {
+        return Vec::new();
+    };
+    let Some(sym_block) = sdat_raw.get(sym_off..) else {
+        return Vec::new();
+    };
+    if !sym_block.starts_with(b"SYMB") {
+        return Vec::new();
+    }
+    let Some(seq_rec_off) = read_u32_le(sym_block, 8).map(|v| v as usize) else {
+        return Vec::new();
+    };
+    let Some(count) = read_u32_le(sym_block, seq_rec_off).map(|v| (v as usize).min(4_096)) else {
+        return Vec::new();
+    };
+    let mut names = Vec::with_capacity(count);
+    for i in 0..count {
+        let name = read_u32_le(sym_block, seq_rec_off + 4 + i * 4)
+            .filter(|&off| off != 0)
+            .and_then(|off| sym_block.get(off as usize..))
+            .map_or_default(|slice| {
+                let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+                String::from_utf8_lossy(&slice[..end]).into_owned()
+            });
+        names.push(name);
+    }
+    names
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
