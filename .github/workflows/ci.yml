@@ -109,9 +109,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
-        with:
-          arguments: --all-features
+      - name: Audit locked dependencies
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          package=cargo-deny-0.22.2-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$package.tar.gz" -o "$tmp/deny.tgz"
+          digest=9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+          printf '%s  %s\n' "$digest" "$tmp/deny.tgz" | sha256sum --check -
+          tar -xzf "$tmp/deny.tgz" -C "$tmp" "$package/cargo-deny"
+          "$tmp/$package/cargo-deny" --all-features --locked check
 
   workflow-lint:
     name: workflow-lint
