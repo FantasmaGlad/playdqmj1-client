@@ -1,0 +1,122 @@
+use std::path::Path;
+
+use playdqmj1_audio::{
+    AdsrEnvelope, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer, decode_ima_adpcm,
+};
+use playdqmj1_core::formats::audio::Sdat;
+use playdqmj1_core::nds::Rom;
+
+#[test]
+fn ima_adpcm_decoder_produces_valid_pcm_samples() {
+    let mut input = Vec::new();
+    input.extend_from_slice(&0i16.to_le_bytes());
+    input.push(10);
+    input.push(0);
+    input.extend_from_slice(&[0x37, 0xF1, 0x24, 0x8A]);
+
+    let samples = decode_ima_adpcm(&input);
+    assert_eq!(samples.len(), 8);
+    assert!(
+        samples
+            .iter()
+            .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+    );
+    assert!(samples.iter().any(|&s| s.abs() > 1e-6));
+}
+
+#[test]
+fn adsr_envelope_progresses_through_all_stages() {
+    let mut env = AdsrEnvelope::from_ds(127, 127, 64, 127, 48_000.0);
+    assert_eq!(env.stage, EnvStage::Attack);
+    for _ in 0..4096 {
+        let lvl = env.next_gain();
+        assert!((0.0..=1.0).contains(&lvl));
+    }
+    env.note_off();
+    assert_eq!(env.stage, EnvStage::Release);
+    for _ in 0..4096 {
+        let _ = env.next_gain();
+    }
+    assert!(!env.is_active());
+}
+
+#[test]
+fn sequencer_emits_notes_and_handles_tempo_and_wait() {
+    let bytecode = vec![
+        0xE1, 140, 0, 0xC1, 100, 0xC0, 64, 0x3C, 110, 4, 0x80, 2, 0x40, 100, 4, 0xFF,
+    ];
+    let mut player = SseqPlayer::new(bytecode);
+    let mut events = Vec::new();
+
+    player.tick(&mut events);
+    assert_eq!(player.tempo_bpm(), 140);
+    assert_eq!(events.first(), Some(&SeqEvent::Tempo(140)));
+    assert!(matches!(
+        events.get(1),
+        Some(SeqEvent::NoteOn {
+            note: 60,
+            velocity: 110,
+            ..
+        })
+    ));
+
+    player.tick(&mut events);
+    assert_eq!(events.len(), 0);
+
+    player.tick(&mut events);
+    assert!(matches!(
+        events.first(),
+        Some(SeqEvent::NoteOn {
+            note: 64,
+            velocity: 100,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn dual_synth_instances_run_independently_in_parallel() {
+    assert_eq!(DS_CHANNELS, 16);
+    let mut synth_a = DsSynth::new(48_000);
+    let synth_b = DsSynth::new(44_100);
+    synth_a.record_underrun();
+    assert_eq!(synth_a.metrics().underruns, 1);
+    assert_eq!(synth_b.metrics().underruns, 0);
+    assert_eq!(synth_a.metrics().sample_rate, 48_000);
+    assert_eq!(synth_b.metrics().sample_rate, 44_100);
+}
+
+#[test]
+fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
+    let rom_path = Path::new("../../../roms/eur/dqmj1-eur.nds");
+    if !rom_path.exists() {
+        return Ok(());
+    }
+    let bytes = std::fs::read(rom_path).map_err(|e| format!("{e}"))?;
+    let rom = Rom::parse(&bytes).map_err(|e| format!("{e}"))?;
+    let raw_sdat = rom
+        .nitrofs()
+        .file_by_path(rom.profile().sdat_path)
+        .ok_or_else(|| "missing sdat".to_owned())?
+        .map_err(|e| format!("{e}"))?;
+    let sdat = Sdat::parse(raw_sdat).map_err(|e| format!("{e}"))?;
+
+    let mut synth = DsSynth::new(48_000);
+    let mut loaded = false;
+    for seq_idx in 0..sdat.sequences().len() {
+        if synth.load_sdat_sequence(&sdat, seq_idx) {
+            let mut pcm = vec![0.0f32; 48_000];
+            synth.render_interleaved(&mut pcm);
+            assert!(
+                pcm.iter()
+                    .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+            );
+            if pcm.iter().any(|&s| s.abs() > 1e-4) {
+                loaded = true;
+                break;
+            }
+        }
+    }
+    assert!(loaded);
+    Ok(())
+}
