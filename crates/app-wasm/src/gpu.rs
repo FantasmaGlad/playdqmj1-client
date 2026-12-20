@@ -1,4 +1,3 @@
-use playdqmj1_render::wgpu::util::DeviceExt;
 use playdqmj1_render::{
     DecodedMesh, DecodedTexture, DsPipeline, FilterMode, Mat4, SceneUniforms, bytemuck,
     upload_rgba_texture, wgpu,
@@ -105,20 +104,20 @@ impl WasmGpuState {
             self.index_count = 0;
             return;
         }
-        let vbuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ds_vbuf"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let ibuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ds_ibuf"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+        let vbuf = create_uploaded_buffer(
+            &self.device,
+            &self.queue,
+            "ds_vbuf",
+            bytemuck::cast_slice(&mesh.vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let ibuf = create_uploaded_buffer(
+            &self.device,
+            &self.queue,
+            "ds_ibuf",
+            bytemuck::cast_slice(&mesh.indices),
+            wgpu::BufferUsages::INDEX,
+        );
         self.vertex_buffer = Some(vbuf);
         self.index_buffer = Some(ibuf);
         self.index_count = mesh.indices.len() as u32;
@@ -201,4 +200,22 @@ impl WasmGpuState {
         self.queue.present(frame);
         true
     }
+}
+
+fn create_uploaded_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    data: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    let aligned_size = ((data.len() as u64 + 3) & !3).max(4);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: aligned_size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&buffer, 0, data);
+    buffer
 }
