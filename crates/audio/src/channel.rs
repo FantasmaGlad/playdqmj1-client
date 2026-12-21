@@ -12,6 +12,27 @@ pub enum AudioQuality {
     Ultra,
 }
 
+impl AudioQuality {
+    pub const fn interpolation(self) -> &'static str {
+        match self {
+            Self::Classic => "none",
+            Self::High => "linear",
+            Self::Ultra => "4-point cubic",
+        }
+    }
+
+    pub const fn pan_law(self) -> &'static str {
+        match self {
+            Self::Classic => "linear",
+            Self::High | Self::Ultra => "equal-power",
+        }
+    }
+
+    pub const fn modulation(self) -> bool {
+        matches!(self, Self::Ultra)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum VoiceSource {
     Wave {

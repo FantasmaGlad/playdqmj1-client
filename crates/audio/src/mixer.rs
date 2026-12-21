@@ -19,7 +19,6 @@ pub struct AudioMetrics {
     pub active_sbnk_id: Option<u16>,
     pub active_channels: usize,
     pub sample_rate: u32,
-    pub underruns: u32,
     pub quality: AudioQuality,
 }
 
@@ -90,7 +89,6 @@ pub struct DsSynth {
     channels: [VoiceChannel; DS_CHANNELS],
     tick_accumulator: f64,
     events_scratch: Vec<SeqEvent>,
-    underruns: u32,
 }
 
 impl DsSynth {
@@ -106,7 +104,6 @@ impl DsSynth {
             channels: core::array::from_fn(|_| VoiceChannel::inactive()),
             tick_accumulator: 0.0,
             events_scratch: Vec::with_capacity(64),
-            underruns: 0,
         }
     }
 
@@ -225,13 +222,8 @@ impl DsSynth {
             active_sbnk_id: self.active_sbnk_id,
             active_channels: self.channels.iter().filter(|c| c.active).count(),
             sample_rate: self.sample_rate,
-            underruns: self.underruns,
             quality: self.quality,
         }
-    }
-
-    pub fn record_underrun(&mut self) {
-        self.underruns = self.underruns.saturating_add(1);
     }
 
     fn apply_track_control(&mut self, ctrl: TrackControl) {

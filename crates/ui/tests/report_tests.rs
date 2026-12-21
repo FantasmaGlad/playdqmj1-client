@@ -61,3 +61,18 @@ fn sha256_hex_is_validated_before_use() {
         assert_eq!(sha256_prefix_from_hex(&bad), None, "{bad}");
     }
 }
+
+#[test]
+fn json_object_writes_non_finite_numbers_as_null() {
+    let json = playdqmj1_ui::report::JsonObject::new()
+        .fixed("nan", f32::NAN, 2)
+        .fixed("inf", f32::INFINITY, 2)
+        .fixed("ok", 1.5, 2)
+        .fixed_array("v", &[1.0, f32::NAN], 1)
+        .opt_number("none", None::<u32>)
+        .finish();
+    assert_eq!(
+        json,
+        "{\"nan\":null,\"inf\":null,\"ok\":1.50,\"v\":[1.0,null],\"none\":null}"
+    );
+}

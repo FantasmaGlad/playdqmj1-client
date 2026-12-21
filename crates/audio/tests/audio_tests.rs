@@ -80,9 +80,9 @@ fn dual_synth_instances_run_independently_in_parallel() {
     assert_eq!(DS_CHANNELS, 16);
     let mut synth_a = DsSynth::new(48_000);
     let synth_b = DsSynth::new(44_100);
-    synth_a.record_underrun();
-    assert_eq!(synth_a.metrics().underruns, 1);
-    assert_eq!(synth_b.metrics().underruns, 0);
+    synth_a.set_quality(AudioQuality::Classic);
+    assert_eq!(synth_a.metrics().quality, AudioQuality::Classic);
+    assert_eq!(synth_b.metrics().quality, AudioQuality::Ultra);
     assert_eq!(synth_a.metrics().sample_rate, 48_000);
     assert_eq!(synth_b.metrics().sample_rate, 44_100);
 }

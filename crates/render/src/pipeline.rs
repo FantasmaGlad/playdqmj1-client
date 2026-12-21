@@ -3,6 +3,22 @@ use bytemuck::{Pod, Zeroable};
 use crate::mesh::Vertex;
 
 pub const DS_SHADER_WGSL: &str = include_str!("shader.wgsl");
+pub const COLOR_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const COLOR_TEXEL_BYTES: u64 = 4;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const DEPTH_TEXEL_BYTES: u64 = 4;
+
+#[derive(Debug)]
+pub struct GpuTexture {
+    pub bind_group: wgpu::BindGroup,
+    pub bytes: u64,
+}
+
+#[derive(Debug)]
+pub struct DepthTarget {
+    pub view: wgpu::TextureView,
+    pub bytes: u64,
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -19,6 +35,15 @@ pub enum FilterMode {
     LinearSmooth,
 }
 
+impl FilterMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NearestDs => "nearest",
+            Self::LinearSmooth => "linear",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterSummary {
     pub name: String,
@@ -31,7 +56,7 @@ pub struct DsPipeline {
     pub uniform_buffer: wgpu::Buffer,
     pub uniform_bind_group: wgpu::BindGroup,
     pub texture_layout: wgpu::BindGroupLayout,
-    pub default_texture_bind_group: wgpu::BindGroup,
+    pub default_texture: GpuTexture,
 }
 
 impl DsPipeline {
@@ -58,7 +83,7 @@ impl DsPipeline {
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
-        let default_texture_bind_group = upload_rgba_texture(
+        let default_texture = upload_rgba_texture(
             device,
             queue,
             &texture_layout,
@@ -72,7 +97,7 @@ impl DsPipeline {
             uniform_buffer,
             uniform_bind_group,
             texture_layout,
-            default_texture_bind_group,
+            default_texture,
         }
     }
 }
@@ -174,7 +199,7 @@ fn create_render_pipeline(
             ..wgpu::PrimitiveState::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth24Plus,
+            format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
@@ -204,7 +229,7 @@ pub fn upload_rgba_texture(
     height: u32,
     rgba: &[u8],
     filter: FilterMode,
-) -> wgpu::BindGroup {
+) -> GpuTexture {
     let size = wgpu::Extent3d {
         width: width.max(1),
         height: height.max(1),
@@ -216,7 +241,7 @@ pub fn upload_rgba_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: COLOR_TEXTURE_FORMAT,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -251,7 +276,7 @@ pub fn upload_rgba_texture(
         mipmap_filter: wgpu::MipmapFilterMode::Nearest,
         ..wgpu::SamplerDescriptor::default()
     });
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("ds_tex_bg"),
         layout,
         entries: &[
@@ -264,26 +289,34 @@ pub fn upload_rgba_texture(
                 resource: wgpu::BindingResource::Sampler(&sampler),
             },
         ],
-    })
+    });
+    GpuTexture {
+        bind_group,
+        bytes: u64::from(size.width) * u64::from(size.height) * COLOR_TEXEL_BYTES,
+    }
 }
 
-pub fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+pub fn create_depth_target(device: &wgpu::Device, width: u32, height: u32) -> DepthTarget {
+    let size = wgpu::Extent3d {
+        width: width.max(1),
+        height: height.max(1),
+        depth_or_array_layers: 1,
+    };
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ds_depth"),
-        size: wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        },
+        size,
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth24Plus,
+        format: DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    tex.create_view(&wgpu::TextureViewDescriptor::default())
+    DepthTarget {
+        view: tex.create_view(&wgpu::TextureViewDescriptor::default()),
+        bytes: u64::from(size.width) * u64::from(size.height) * DEPTH_TEXEL_BYTES,
+    }
 }
 
 pub fn select_present_mode(caps: &wgpu::SurfaceCapabilities, unlocked: bool) -> wgpu::PresentMode {

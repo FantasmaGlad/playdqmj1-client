@@ -7,7 +7,8 @@ pub mod mode;
 pub mod report;
 
 pub use debug_f3::{
-    DebugFlags, DebugOverlay, DebugSnapshot, F3Action, F3Shortcut, FRAME_RING_LEN, FrameTimeRing,
+    AudioStats, DebugFlags, DebugOverlay, DebugSnapshot, DrawStats, F3Action, F3Shortcut,
+    FRAME_RING_LEN, FpsStats, FrameTimeRing, GpuMemoryStats, GpuTimingState, SurfaceStats,
 };
 pub use mode::{
     BUILD_VERSION, DisplayMode, QualityPreset, ScreenLayout, ViewportRect, VsyncMode,
