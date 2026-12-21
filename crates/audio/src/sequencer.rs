@@ -1,7 +1,8 @@
 use alloc::vec::Vec;
 
 pub const MAX_TRACKS: usize = 16;
-const MAX_EVENTS_PER_TICK: usize = 256;
+const MAX_TRACK_EVENTS: usize = 256;
+pub const MAX_TICK_EVENTS: usize = MAX_TRACKS * MAX_TRACK_EVENTS;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackControl {
@@ -135,7 +136,7 @@ impl<B: AsRef<[u8]>> SseqPlayer<B> {
         let mut steps = 0usize;
         while self.tracks[track_idx].active
             && self.tracks[track_idx].wait_ticks == 0
-            && steps < MAX_EVENTS_PER_TICK
+            && steps < MAX_TRACK_EVENTS
         {
             steps += 1;
             let pc = self.tracks[track_idx].pc;

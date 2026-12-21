@@ -13,6 +13,7 @@ use playdqmj1_audio::{
 };
 
 const STEREO: usize = 2;
+const CHUNK_FRAMES: usize = 256;
 const COMMAND_SLOTS: usize = 8;
 const RETIRED_SLOTS: usize = COMMAND_SLOTS * 2;
 const WATCH: Duration = Duration::from_millis(250);
@@ -86,26 +87,23 @@ impl Shared {
     }
 }
 
-struct RenderPorts {
-    commands: Receiver<AudioCommand>,
-    retired: SyncSender<Arc<PreparedSequence>>,
+struct Ports<C, R> {
+    commands: C,
+    retired: R,
 }
 
-struct ControlPorts {
-    commands: SyncSender<AudioCommand>,
-    retired: Receiver<Arc<PreparedSequence>>,
-}
+type RetiredSequence = Arc<PreparedSequence>;
+type ControlPorts = Ports<SyncSender<AudioCommand>, Receiver<RetiredSequence>>;
+type RenderPorts = Ports<Receiver<AudioCommand>, SyncSender<RetiredSequence>>;
 
 fn ports() -> (ControlPorts, RenderPorts) {
-    let (commands, receiver) = mpsc::sync_channel(COMMAND_SLOTS);
-    let (sender, retired) = mpsc::sync_channel(RETIRED_SLOTS);
-    (
-        ControlPorts { commands, retired },
-        RenderPorts {
-            commands: receiver,
-            retired: sender,
-        },
-    )
+    let (commands, inbox) = mpsc::sync_channel(COMMAND_SLOTS);
+    let (outbox, retired) = mpsc::sync_channel(RETIRED_SLOTS);
+    let render = Ports {
+        commands: inbox,
+        retired: outbox,
+    };
+    (Ports { commands, retired }, render)
 }
 
 struct Renderer {
@@ -113,7 +111,7 @@ struct Renderer {
     ports: RenderPorts,
     shared: Arc<Shared>,
     load: LoadMeter,
-    stereo: Vec<f32>,
+    stereo: [f32; CHUNK_FRAMES * STEREO],
     channels: usize,
 }
 
@@ -133,7 +131,7 @@ impl Renderer {
             ports,
             shared,
             load: LoadMeter::new(sample_rate),
-            stereo: Vec::new(),
+            stereo: [0.0; CHUNK_FRAMES * STEREO],
             channels: usize::from(channels).max(1),
         })
     }
@@ -145,11 +143,13 @@ impl Renderer {
                 drop(self.ports.retired.try_send(retired));
             }
         }
-        let frames = data.len() / self.channels;
-        self.stereo.resize(frames * STEREO, 0.0);
-        self.player.render(&mut self.stereo);
-        spread_stereo(&self.stereo, data, self.channels);
-        self.load.record(start.elapsed(), frames);
+        for chunk in data.chunks_mut(CHUNK_FRAMES * self.channels) {
+            let stereo = &mut self.stereo[..chunk.len() / self.channels * STEREO];
+            self.player.render(stereo);
+            spread_stereo(stereo, chunk, self.channels);
+        }
+        self.load
+            .record(start.elapsed(), data.len() / self.channels);
         self.publish(latency);
     }
 
@@ -531,6 +531,22 @@ mod tests {
         shelf.borrow().links[0].on_error(ErrorKind::Xrun);
         assert!(receiver.try_recv().is_err());
         assert_eq!(supervisor.shared.xruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_callback_of_any_size_is_filled_in_whole() {
+        let (mut supervisor, _receiver, shelf) = bench();
+        supervisor.step(ms(0));
+        let mut rendered = 0;
+        for frames in [1, 255, 256, 257, 5_000] {
+            let mut data = vec![9.0; frames * 2];
+            shelf.borrow_mut().renderers[0].fill(&mut data, None);
+            assert!(data.iter().all(|s| s.to_bits() == 0));
+            rendered += frames as u64;
+            assert_eq!(supervisor.shared.frames(), rendered);
+        }
+        let report = supervisor.shared.report();
+        assert_eq!(report.output.latency_us, Err(MeasureGap::NoTimestamp));
     }
 
     #[test]

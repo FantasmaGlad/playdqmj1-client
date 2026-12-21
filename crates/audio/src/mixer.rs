@@ -8,7 +8,7 @@ use crate::envelope::AdsrEnvelope;
 use crate::prepared::{NOISE_KIND, PSG_KIND, PreparedSequence};
 use crate::psg::{NoiseLfsr, PsgOsc};
 use crate::report::{OUTPUT_BITS, OUTPUT_CHANNELS};
-use crate::sequencer::{SeqEvent, SseqPlayer, TrackControl};
+use crate::sequencer::{MAX_TICK_EVENTS, SeqEvent, SseqPlayer, TrackControl};
 
 pub const DS_CHANNELS: usize = 16;
 
@@ -66,7 +66,7 @@ impl DsSynth {
             player: None,
             channels: core::array::from_fn(|_| VoiceChannel::inactive()),
             tick_accumulator: 0.0,
-            events_scratch: Vec::with_capacity(64),
+            events_scratch: Vec::with_capacity(MAX_TICK_EVENTS),
         }
     }
 

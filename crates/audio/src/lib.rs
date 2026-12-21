@@ -27,5 +27,5 @@ pub use output::{
 pub use player::{AudioCommand, AudioPlayer, TAG_LOAD_SDAT};
 pub use prepared::PreparedSequence;
 pub use report::{AudioRates, OUTPUT_BITS, OUTPUT_CHANNELS, PlayerReport, REPORT_WORDS};
-pub use sequencer::{SeqEvent, SseqPlayer, TrackControl};
+pub use sequencer::{MAX_TICK_EVENTS, SeqEvent, SseqPlayer, TrackControl};
 pub use volume::{MasterVolume, VolumeRamp};

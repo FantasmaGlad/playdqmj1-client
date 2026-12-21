@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use playdqmj1_audio::{
-    AdsrEnvelope, AudioQuality, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer,
-    extract_sequence,
+    AdsrEnvelope, AudioQuality, DS_CHANNELS, DsSynth, EnvStage, MAX_TICK_EVENTS, SeqEvent,
+    SseqPlayer, extract_sequence,
 };
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::Rom;
@@ -56,6 +56,20 @@ fn sequencer_emits_notes_and_handles_tempo_and_wait() {
             ..
         }
     )));
+}
+
+#[test]
+fn the_busiest_tick_fits_the_reserved_events() {
+    let mut bytecode: Vec<u8> = (1..16).flat_map(|track| [0x93, track, 75, 0, 0]).collect();
+    bytecode.extend([0xC1, 100].repeat(600));
+    let mut player = SseqPlayer::new(bytecode);
+    let mut events = Vec::with_capacity(MAX_TICK_EVENTS);
+    let reserved = events.capacity();
+    player.tick(&mut events);
+    assert_eq!(events.len(), MAX_TICK_EVENTS - 15);
+    player.tick(&mut events);
+    assert_eq!(events.len(), MAX_TICK_EVENTS);
+    assert_eq!(events.capacity(), reserved);
 }
 
 #[test]
