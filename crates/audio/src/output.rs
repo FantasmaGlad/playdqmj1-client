@@ -309,3 +309,15 @@ fn retry_delay(failures: u32) -> Duration {
         .and_then(|factor| FIRST_RETRY.checked_mul(factor))
         .map_or(LONGEST_RETRY, |delay| delay.min(LONGEST_RETRY))
 }
+
+pub fn spread_stereo(stereo: &[f32], data: &mut [f32], channels: usize) {
+    let pairs = stereo.as_chunks::<2>().0;
+    for (out, pair) in data.chunks_exact_mut(channels.max(1)).zip(pairs) {
+        if out.len() == 1 {
+            out[0] = f32::midpoint(pair[0], pair[1]);
+        } else {
+            out[..2].copy_from_slice(pair);
+            out[2..].fill(0.0);
+        }
+    }
+}

@@ -9,11 +9,12 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, SampleFormat, StreamConfig};
 use playdqmj1_audio::{
     AudioCommand, AudioPlayer, CommandMemory, LoadMeter, MeasureGap, OutputFault, OutputNotice,
-    OutputReport, OutputState, PlayerReport, Recovery,
+    OutputReport, OutputState, PlayerReport, PreparedSequence, Recovery, spread_stereo,
 };
 
 const STEREO: usize = 2;
 const COMMAND_SLOTS: usize = 8;
+const RETIRED_SLOTS: usize = COMMAND_SLOTS * 2;
 const WATCH: Duration = Duration::from_millis(250);
 const RESEND: Duration = Duration::from_millis(5);
 
@@ -85,9 +86,31 @@ impl Shared {
     }
 }
 
+struct RenderPorts {
+    commands: Receiver<AudioCommand>,
+    retired: SyncSender<Arc<PreparedSequence>>,
+}
+
+struct ControlPorts {
+    commands: SyncSender<AudioCommand>,
+    retired: Receiver<Arc<PreparedSequence>>,
+}
+
+fn ports() -> (ControlPorts, RenderPorts) {
+    let (commands, receiver) = mpsc::sync_channel(COMMAND_SLOTS);
+    let (sender, retired) = mpsc::sync_channel(RETIRED_SLOTS);
+    (
+        ControlPorts { commands, retired },
+        RenderPorts {
+            commands: receiver,
+            retired: sender,
+        },
+    )
+}
+
 struct Renderer {
     player: AudioPlayer,
-    commands: Receiver<AudioCommand>,
+    ports: RenderPorts,
     shared: Arc<Shared>,
     load: LoadMeter,
     stereo: Vec<f32>,
@@ -96,7 +119,7 @@ struct Renderer {
 
 impl Renderer {
     fn new(
-        commands: Receiver<AudioCommand>,
+        ports: RenderPorts,
         shared: Arc<Shared>,
         sample_rate: u32,
         channels: u16,
@@ -107,7 +130,7 @@ impl Renderer {
         }
         Ok(Self {
             player,
-            commands,
+            ports,
             shared,
             load: LoadMeter::new(sample_rate),
             stereo: Vec::new(),
@@ -117,13 +140,15 @@ impl Renderer {
 
     fn fill(&mut self, data: &mut [f32], latency: Option<Duration>) {
         let start = Instant::now();
-        while let Ok(command) = self.commands.try_recv() {
-            self.player.apply(command);
+        while let Ok(command) = self.ports.commands.try_recv() {
+            if let Some(retired) = self.player.apply(command) {
+                drop(self.ports.retired.try_send(retired));
+            }
         }
         let frames = data.len() / self.channels;
         self.stereo.resize(frames * STEREO, 0.0);
         self.player.render(&mut self.stereo);
-        spread(&self.stereo, data, self.channels);
+        spread_stereo(&self.stereo, data, self.channels);
         self.load.record(start.elapsed(), frames);
         self.publish(latency);
     }
@@ -136,18 +161,6 @@ impl Renderer {
             .ok_or(MeasureGap::NoTimestamp);
         if let Ok(mut live) = self.shared.live.try_lock() {
             *live = report;
-        }
-    }
-}
-
-fn spread(stereo: &[f32], data: &mut [f32], channels: usize) {
-    let pairs = stereo.as_chunks::<STEREO>().0;
-    for (out, pair) in data.chunks_exact_mut(channels).zip(pairs) {
-        if channels == 1 {
-            out[0] = f32::midpoint(pair[0], pair[1]);
-        } else {
-            out[..STEREO].copy_from_slice(pair);
-            out[STEREO..].fill(0.0);
         }
     }
 }
@@ -177,7 +190,7 @@ impl StreamLink {
 
 struct Supervisor<S, F> {
     open: F,
-    stream: Option<(S, SyncSender<AudioCommand>)>,
+    stream: Option<(S, ControlPorts)>,
     events: Sender<Event>,
     shared: Arc<Shared>,
     desired: CommandMemory,
@@ -188,7 +201,7 @@ struct Supervisor<S, F> {
 
 impl<S, F> Supervisor<S, F>
 where
-    F: FnMut(Receiver<AudioCommand>, StreamLink) -> Result<S, OutputFault>,
+    F: FnMut(RenderPorts, StreamLink) -> Result<S, OutputFault>,
 {
     fn new(open: F, events: Sender<Event>, shared: Arc<Shared>) -> Self {
         Self {
@@ -260,7 +273,7 @@ where
     }
 
     fn reopen(&mut self, now: Duration) {
-        let (commands, receiver) = mpsc::sync_channel(COMMAND_SLOTS);
+        let (control, render) = ports();
         self.generation = self.generation.wrapping_add(1);
         *lock(&self.shared.live) = PlayerReport::default();
         let link = StreamLink {
@@ -268,9 +281,9 @@ where
             shared: Arc::clone(&self.shared),
             generation: self.generation,
         };
-        match (self.open)(receiver, link) {
+        match (self.open)(render, link) {
             Ok(stream) => {
-                self.stream = Some((stream, commands));
+                self.stream = Some((stream, control));
                 self.pending = self.desired.replay().collect();
                 self.recovery.opened(now);
                 *lock(&self.shared.status) = (self.recovery.state(), None);
@@ -280,11 +293,15 @@ where
     }
 
     fn forward(&mut self) {
-        let Some((_, commands)) = self.stream.as_ref() else {
+        let Some((_, control)) = self.stream.as_ref() else {
             return;
         };
-        while let Some(command) = self.pending.pop_front() {
-            match commands.try_send(command) {
+        control.retired.try_iter().for_each(drop);
+        for _ in 0..COMMAND_SLOTS {
+            let Some(command) = self.pending.pop_front() else {
+                return;
+            };
+            match control.commands.try_send(command) {
                 Ok(()) => {}
                 Err(TrySendError::Full(command) | TrySendError::Disconnected(command)) => {
                     self.pending.push_front(command);
@@ -343,16 +360,13 @@ impl Drop for AudioOutput {
     }
 }
 
-fn open_stream(
-    commands: Receiver<AudioCommand>,
-    link: StreamLink,
-) -> Result<cpal::Stream, OutputFault> {
+fn open_stream(ports: RenderPorts, link: StreamLink) -> Result<cpal::Stream, OutputFault> {
     let device = cpal::default_host()
         .default_output_device()
         .ok_or(OutputFault::NoDevice)?;
     let config = f32_config(&device)?;
     let shared = Arc::clone(&link.shared);
-    let mut renderer = Renderer::new(commands, shared, config.sample_rate, config.channels)?;
+    let mut renderer = Renderer::new(ports, shared, config.sample_rate, config.channels)?;
     let stream = device
         .build_output_stream(
             config,
@@ -403,22 +417,20 @@ mod tests {
     }
 
     type Shelf = Rc<RefCell<Bench>>;
-    type Opener = Box<dyn FnMut(Receiver<AudioCommand>, StreamLink) -> Result<(), OutputFault>>;
+    type Opener = Box<dyn FnMut(RenderPorts, StreamLink) -> Result<(), OutputFault>>;
 
     fn bench() -> (Supervisor<(), Opener>, Receiver<Event>, Shelf) {
         let shelf = Shelf::default();
         let shared = Arc::new(Shared::default());
         let (events, receiver) = mpsc::channel();
         let slots = Rc::clone(&shelf);
-        let open: Opener = Box::new(move |commands, link| {
+        let open: Opener = Box::new(move |ports, link| {
             let mut bench = slots.borrow_mut();
             if let Some(fault) = bench.fault {
                 return Err(fault);
             }
             let shared = Arc::clone(&link.shared);
-            bench
-                .renderers
-                .push(Renderer::new(commands, shared, RATE, 2)?);
+            bench.renderers.push(Renderer::new(ports, shared, RATE, 2)?);
             bench.links.push(link);
             Ok(())
         });
@@ -540,6 +552,28 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_sequence_is_freed_by_the_supervisor() -> Result<(), String> {
+        let empty = || -> Result<Arc<PreparedSequence>, String> {
+            let mut header = b"SEQ1".to_vec();
+            header.resize(32, 0);
+            let sequence = PreparedSequence::from_bytes(header);
+            sequence.map(Arc::new).ok_or(String::from("refused header"))
+        };
+        let (mut supervisor, _receiver, shelf) = bench();
+        let first = empty()?;
+        let watch = Arc::downgrade(&first);
+        supervisor.step(ms(0));
+        supervisor.command(AudioCommand::Play(first));
+        supervisor.command(AudioCommand::Play(empty()?));
+        supervisor.step(ms(1));
+        fill(&shelf, 16);
+        assert_eq!(watch.strong_count(), 1);
+        supervisor.step(ms(2));
+        assert_eq!(watch.strong_count(), 0);
+        Ok(())
+    }
+
+    #[test]
     fn every_backend_error_has_a_class() {
         let faults = [
             (
@@ -557,16 +591,5 @@ mod tests {
         for (kind, fault) in faults {
             assert_eq!(classify(kind), StreamEvent::Fault(fault));
         }
-    }
-
-    #[test]
-    fn stereo_spreads_over_the_device_channels() {
-        let stereo = [0.5, -0.25, 1.0, 0.0];
-        let mut mono = [9.0; 2];
-        spread(&stereo, &mut mono, 1);
-        assert_eq!(mono, [0.125, 0.5]);
-        let mut quad = [9.0; 8];
-        spread(&stereo, &mut quad, 4);
-        assert_eq!(quad, [0.5, -0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
     }
 }

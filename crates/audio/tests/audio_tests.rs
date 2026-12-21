@@ -1,25 +1,12 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use playdqmj1_audio::{
-    AdsrEnvelope, AudioQuality, DS_CHANNELS, DecodedWave, DsSynth, EnvStage, SeqEvent, SseqPlayer,
+    AdsrEnvelope, AudioQuality, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer,
+    extract_sequence,
 };
 use playdqmj1_core::formats::audio::Sdat;
-use playdqmj1_core::formats::audio::wave::PcmWave;
 use playdqmj1_core::nds::Rom;
-
-#[test]
-fn pcm_waves_scale_to_unit_range_and_keep_their_loop() {
-    let pcm = PcmWave {
-        sample_rate: 0,
-        loops: true,
-        loop_start: 1,
-        samples: vec![i16::MIN, 0, i16::MAX],
-    };
-    let wave = DecodedWave::from_pcm(&pcm, 16);
-    assert_eq!(wave.sample_rate, 1);
-    assert_eq!(wave.loop_start_sample, 1);
-    assert_eq!(wave.samples[0], -1.0);
-    assert_eq!(wave.samples[1], 0.0);
-    assert!(wave.samples[2] < 1.0 && wave.samples[2] > 0.999);
-}
 
 #[test]
 fn adsr_envelope_progresses_through_all_stages() {
@@ -99,42 +86,45 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
 
     let mut synth = DsSynth::new(48_000);
     assert_eq!(synth.quality(), AudioQuality::Ultra);
-    let mut loaded = false;
     for quality in [
         AudioQuality::Ultra,
         AudioQuality::High,
         AudioQuality::Classic,
     ] {
         synth.set_quality(quality);
-        for seq_idx in 0..sdat.sequences().len() {
-            if synth.load_sdat_sequence(&sdat, seq_idx) {
-                let mut pcm = vec![0.0f32; 48_000];
-                synth.render_interleaved(&mut pcm);
-                assert!(
-                    pcm.iter()
-                        .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
-                );
-                if pcm.iter().any(|&s| s.abs() > 1e-4) {
-                    loaded = true;
-                    break;
-                }
+        let mut audible = false;
+        for (index, info) in sdat.sequences().iter().enumerate() {
+            if info.is_none() {
+                continue;
             }
+            let sequence = extract_sequence(sdat.index(), index, |range| {
+                raw_sdat.get(range).map(Cow::Borrowed)
+            })
+            .map_err(|e| format!("sequence {index}: {e}"))?;
+            assert_eq!(sequence.rejected_waves(), 0);
+            assert_eq!(sequence.rejected_instruments(), 0);
+            synth.play(Arc::new(sequence));
+            let mut pcm = vec![0.0f32; 9_600];
+            synth.render_interleaved(&mut pcm);
+            assert!(
+                pcm.iter()
+                    .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+            );
+            audible |= pcm.iter().any(|&s| s.abs() > 1e-4);
         }
+        assert!(audible);
     }
-    assert!(loaded);
     Ok(())
 }
 
 #[test]
-fn player_rejects_commands_without_valid_sdat_and_accepts_quality() {
+fn player_refuses_a_whole_archive_and_accepts_quality() {
     use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality};
     let mut player = AudioPlayer::new(48_000);
-    player.apply(AudioCommand::Play(0));
     player.apply(AudioCommand::LoadSdat(vec![0; 16]));
-    player.apply(AudioCommand::Play(0));
     player.apply(AudioCommand::SetQuality(AudioQuality::Classic));
     let report = player.report();
-    assert_eq!(report.rejected_commands, 3);
+    assert_eq!(report.rejected_commands, 1);
     assert_eq!(
         report.metrics.map(|m| m.quality),
         Some(AudioQuality::Classic)
@@ -148,9 +138,6 @@ fn player_rejects_commands_without_valid_sdat_and_accepts_quality() {
 fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
     use playdqmj1_audio::{AudioCommand, AudioQuality};
     let commands = [
-        AudioCommand::LoadSdat(vec![b'S', b'D', b'A', b'T', 9]),
-        AudioCommand::LoadSdat(Vec::new()),
-        AudioCommand::Play(33),
         AudioCommand::SetQuality(AudioQuality::Classic),
         AudioCommand::SetQuality(AudioQuality::Ultra),
     ];
@@ -159,6 +146,7 @@ fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
         assert_eq!(AudioCommand::from_parts(tag, payload), Some(command));
     }
     assert_eq!(AudioCommand::from_parts(0, Vec::new()), None);
+    assert_eq!(AudioCommand::from_parts(1, b"SDAT".to_vec()), None);
     assert_eq!(AudioCommand::from_parts(2, vec![0, 0, 0]), None);
     assert_eq!(AudioCommand::from_parts(3, vec![7]), None);
     assert_eq!(AudioCommand::from_parts(3, Vec::new()), None);
@@ -170,7 +158,7 @@ fn player_reports_round_trip_through_words() {
     let empty = PlayerReport::default();
     assert_eq!(PlayerReport::from_words(&empty.to_words()), Some(empty));
     let mut player = AudioPlayer::new(48_000);
-    player.apply(AudioCommand::Play(4));
+    player.apply(AudioCommand::LoadSdat(Vec::new()));
     let report = player.report();
     assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
     let mut words = report.to_words();

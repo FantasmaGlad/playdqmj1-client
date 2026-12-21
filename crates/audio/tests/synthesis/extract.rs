@@ -1,0 +1,162 @@
+use std::sync::Arc;
+
+use playdqmj1_audio::{AudioCommand, AudioPlayer, ExtractError, PreparedSequence};
+
+use crate::archive::{Patch, Wave, sdat, sdat_with_bank};
+use crate::{
+    ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, SAMPLE_RATE, WAVE_KIND, extract, held_note,
+    patch, render,
+};
+
+fn wave(encoding: u8, loop_start: u16, data: Vec<u8>) -> Wave {
+    Wave {
+        encoding,
+        loops: true,
+        sample_rate: 0,
+        loop_start,
+        data,
+    }
+}
+
+fn pcm16(samples: &[i16]) -> Wave {
+    let data = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    wave(PCM16, 1, data)
+}
+
+fn playing(index: u16) -> Patch {
+    Patch {
+        wave: index,
+        ..patch(WAVE_KIND)
+    }
+}
+
+fn small() -> Result<PreparedSequence, ExtractError> {
+    let waves = [pcm16(&[1_000, -1_000, 500, 0]), wave(ADPCM, 1, vec![0; 12])];
+    let patches = [playing(0), playing(1), patch(PSG_KIND), patch(NOISE_KIND)];
+    let bytecode = [&[0x81, 1, 40, 90, 3][..], &held_note(BASE_KEY)].concat();
+    extract(&sdat(&bytecode, &patches, &waves), 0)
+}
+
+#[test]
+fn only_the_waves_the_bank_names_are_extracted() -> Result<(), ExtractError> {
+    let waves = [
+        pcm16(&[7; 4_000]),
+        pcm16(&[i16::MIN, 0, i16::MAX, 5]),
+        pcm16(&[9; 4_000]),
+    ];
+    let archive = sdat(&held_note(BASE_KEY), &[playing(1), playing(1)], &waves);
+    let sequence = extract(&archive, 0)?;
+    assert!(sequence.byte_len() < 128, "{}", sequence.byte_len());
+    assert_eq!(sequence.bytecode(), held_note(BASE_KEY));
+    let used = sequence.resolve(1, BASE_KEY).map(|patch| patch.wave);
+    assert_eq!(used, Some(0));
+    let Some(wave) = used.and_then(|index| sequence.wave(index)) else {
+        unreachable!("the bank names one wave");
+    };
+    assert_eq!((wave.sample_rate, wave.source_bits), (1, 16));
+    assert_eq!((wave.loops, wave.loop_start, wave.len), (true, 2, 4));
+    let view = wave.view(sequence.samples());
+    let levels = view.map(|v| [v.at(0), v.at(1), v.at(2)]);
+    assert_eq!(levels, Some([-1.0, 0.0, 32_767.0 / 32_768.0]));
+    assert_eq!(sequence.wave(1), None);
+    Ok(())
+}
+
+#[test]
+fn split_and_drum_instruments_resolve_like_their_bank() -> Result<(), ExtractError> {
+    let voices = [playing(0), playing(1), patch(PSG_KIND)];
+    let entries: Vec<u8> = voices.into_iter().flat_map(Patch::entry).collect();
+    let split = [&[40, 60, 127, 0, 0, 0, 0, 0][..], &entries].concat();
+    let drums = [&[126, 128][..], &entries].concat();
+    let archive = sdat_with_bank(
+        &held_note(BASE_KEY),
+        &[(17, split), (16, drums)],
+        &[pcm16(&[1; 4]), pcm16(&[2; 4])],
+    );
+    let sequence = extract(&archive, 0)?;
+    let voice = |program, key| sequence.resolve(program, key).map(|p| (p.kind, p.wave));
+    for (key, expected) in [
+        (0, (WAVE_KIND, 0)),
+        (40, (WAVE_KIND, 0)),
+        (41, (WAVE_KIND, 1)),
+        (60, (WAVE_KIND, 1)),
+        (61, (PSG_KIND, 0)),
+        (127, (PSG_KIND, 0)),
+    ] {
+        assert_eq!(voice(0, key), Some(expected), "{key}");
+    }
+    assert_eq!(voice(1, 125), None);
+    assert_eq!(voice(1, 126), Some((WAVE_KIND, 0)));
+    assert_eq!(voice(1, 127), Some((WAVE_KIND, 1)));
+    Ok(())
+}
+
+#[test]
+fn unusable_waves_and_unknown_sequences_are_reported() -> Result<(), ExtractError> {
+    let looped_past_its_end = wave(PCM16, 40, vec![0; 8]);
+    let waves = [looped_past_its_end, wave(9, 0, vec![0; 8]), pcm16(&[1; 4])];
+    let patches = [playing(0), playing(1), playing(2), playing(3)];
+    let archive = sdat(&held_note(BASE_KEY), &patches, &waves);
+    let sequence = extract(&archive, 0)?;
+    assert_eq!(sequence.rejected_waves(), 2);
+    assert_eq!(sequence.rejected_instruments(), 0);
+    let index = |program| sequence.resolve(program, 0).map(|patch| patch.wave);
+    assert_eq!(index(2), Some(0));
+    for program in [0, 1, 3] {
+        assert!(index(program).is_some_and(|i| sequence.wave(i).is_none()));
+    }
+    assert_eq!(index(4), None);
+    assert_eq!(extract(&archive, 1), Err(ExtractError::UnknownSequence(1)));
+    Ok(())
+}
+
+#[test]
+fn a_sequence_crosses_the_worklet_boundary_unchanged() -> Result<(), ExtractError> {
+    let sequence = Arc::new(small()?);
+    let (tag, payload) = AudioCommand::Play(Arc::clone(&sequence)).into_parts();
+    assert_eq!(tag, 2);
+    assert_eq!(payload.len(), sequence.byte_len());
+    assert_eq!(
+        AudioCommand::from_parts(tag, payload),
+        Some(AudioCommand::Play(sequence))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_replaced_sequence_is_handed_back() -> Result<(), ExtractError> {
+    let mut player = AudioPlayer::new(SAMPLE_RATE);
+    let first = Arc::new(small()?);
+    assert_eq!(player.apply(AudioCommand::Play(Arc::clone(&first))), None);
+    render(&mut player, 1_024);
+    let second = AudioCommand::Play(Arc::new(small()?));
+    assert_eq!(player.apply(second), Some(Arc::clone(&first)));
+    assert_eq!(Arc::strong_count(&first), 1);
+    Ok(())
+}
+
+#[test]
+fn damaged_payloads_are_refused_or_play_without_a_panic() -> Result<(), ExtractError> {
+    let bytes = small()?.into_bytes();
+    let samples = bytes.len() - 40;
+    for len in 0..samples {
+        assert_eq!(PreparedSequence::from_bytes(bytes[..len].to_vec()), None);
+    }
+    let mut refused = 0;
+    for at in 0..samples {
+        for value in [0, 0x7F, 0x80, 0xFF] {
+            let mut damaged = bytes.clone();
+            damaged[at] = value;
+            let Some(sequence) = PreparedSequence::from_bytes(damaged) else {
+                refused += 1;
+                continue;
+            };
+            let mut player = AudioPlayer::new(SAMPLE_RATE);
+            player.apply(AudioCommand::Play(Arc::new(sequence)));
+            let pcm = render(&mut player, 1_100);
+            assert!(pcm.iter().all(|s| (-1.0..=1.0).contains(s)), "{at}");
+        }
+    }
+    assert!(refused > 0);
+    Ok(())
+}

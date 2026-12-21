@@ -1,13 +1,11 @@
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use playdqmj1_core::formats::audio::Sdat;
-use playdqmj1_core::formats::audio::sbnk::{Instrument, InstrumentRecord, NotePatch, Sbnk};
-use playdqmj1_core::formats::audio::sseq::Sseq;
-use playdqmj1_core::formats::audio::swar::{Swar, WaveEncoding};
-use playdqmj1_core::formats::audio::wave::decode_wave;
+use playdqmj1_core::formats::audio::sbnk::NotePatch;
 
-use crate::channel::{AudioQuality, DecodedWave, VoiceChannel, VoiceSource};
+use crate::channel::{AudioQuality, VoiceChannel, VoiceSource};
 use crate::envelope::AdsrEnvelope;
+use crate::prepared::{NOISE_KIND, PSG_KIND, PreparedSequence};
 use crate::psg::{NoiseLfsr, PsgOsc};
 use crate::report::{OUTPUT_BITS, OUTPUT_CHANNELS};
 use crate::sequencer::{SeqEvent, SseqPlayer, TrackControl};
@@ -31,26 +29,25 @@ pub struct AudioMetrics {
     pub output_bits: u8,
 }
 
-const PSG_KIND: u8 = 2;
-const NOISE_KIND: u8 = 3;
-const NO_WAVE_ARCHIVE: u16 = 0xFFFF;
+#[derive(Debug, Clone)]
+struct SharedBytecode(Arc<PreparedSequence>);
+
+impl AsRef<[u8]> for SharedBytecode {
+    fn as_ref(&self) -> &[u8] {
+        self.0.bytecode()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DsSynth {
     sample_rate: u32,
     quality: AudioQuality,
-    active_sseq_id: Option<u16>,
-    active_sbnk_id: Option<u16>,
-    waves: Vec<DecodedWave>,
-    instruments: Vec<Option<Instrument>>,
-    archive_base: [usize; 4],
-    rejected_waves: u32,
-    rejected_instruments: u32,
+    sequence: Option<Arc<PreparedSequence>>,
     missed_notes: u32,
     missing_waves: u32,
     frames_rendered: u64,
     source_bits: u64,
-    player: Option<SseqPlayer>,
+    player: Option<SseqPlayer<SharedBytecode>>,
     channels: [VoiceChannel; DS_CHANNELS],
     tick_accumulator: f64,
     events_scratch: Vec<SeqEvent>,
@@ -61,13 +58,7 @@ impl DsSynth {
         Self {
             sample_rate: sample_rate.clamp(8_000, 192_000),
             quality: AudioQuality::Ultra,
-            active_sseq_id: None,
-            active_sbnk_id: None,
-            waves: Vec::new(),
-            instruments: Vec::new(),
-            archive_base: [0; 4],
-            rejected_waves: 0,
-            rejected_instruments: 0,
+            sequence: None,
             missed_notes: 0,
             missing_waves: 0,
             frames_rendered: 0,
@@ -91,29 +82,23 @@ impl DsSynth {
         self.quality
     }
 
-    pub fn load_sdat_sequence(&mut self, sdat: &Sdat<'_>, seq_index: usize) -> bool {
-        let Some(Some(seq_info)) = sdat.sequences().get(seq_index) else {
-            return false;
-        };
-        let Ok(seq_raw) = sdat.file_data(seq_info.file_id) else {
-            return false;
-        };
-        let Ok(sseq) = Sseq::parse(seq_raw) else {
-            return false;
-        };
+    pub fn play(&mut self, sequence: Arc<PreparedSequence>) -> Option<Arc<PreparedSequence>> {
         for ch in &mut self.channels {
             ch.active = false;
         }
-        self.load_bank(sdat, seq_info.bank_id);
-        self.active_sseq_id = Some(seq_index as u16);
-        self.active_sbnk_id = Some(seq_info.bank_id);
-        self.player = Some(SseqPlayer::new(sseq.bytecode().to_vec()));
+        self.missed_notes = 0;
+        self.missing_waves = 0;
+        self.player = Some(SseqPlayer::new(SharedBytecode(Arc::clone(&sequence))));
         self.tick_accumulator = 0.0;
-        true
+        self.sequence.replace(sequence)
     }
 
     pub fn render_interleaved(&mut self, output: &mut [f32]) {
         let sr_f64 = f64::from(self.sample_rate);
+        let sequence = self.sequence.clone();
+        let samples = sequence
+            .as_deref()
+            .map_or(&[][..], PreparedSequence::samples);
         for frame in output.as_chunks_mut::<2>().0 {
             let bpm = f64::from(self.player.as_ref().map_or(120, SseqPlayer::tempo_bpm));
             let ticks_per_sec = (bpm * 48.0) / 60.0;
@@ -123,7 +108,7 @@ impl DsSynth {
                 self.tick_accumulator -= samples_per_tick;
                 self.tick_sequencer(samples_per_tick);
             }
-            let (left, right) = self.mix_frame();
+            let (left, right) = self.mix_frame(samples);
             frame[0] = left;
             frame[1] = right;
             self.frames_rendered += 1;
@@ -155,17 +140,13 @@ impl DsSynth {
         self.events_scratch = events;
     }
 
-    fn mix_frame(&mut self) -> (f32, f32) {
+    fn mix_frame(&mut self, samples: &[[u8; 2]]) -> (f32, f32) {
         let sample_rate = self.sample_rate as f32;
         let mut left = 0.0f32;
         let mut right = 0.0f32;
-        for ch in &mut self.channels {
-            let (l, r) = ch.render_sample(
-                &self.waves,
-                sample_rate,
-                self.quality,
-                &mut self.source_bits,
-            );
+        for ch in self.channels.iter_mut().filter(|ch| ch.active) {
+            let (l, r) =
+                ch.render_sample(samples, sample_rate, self.quality, &mut self.source_bits);
             left += l;
             right += r;
         }
@@ -178,14 +159,15 @@ impl DsSynth {
     }
 
     pub fn metrics(&self) -> AudioMetrics {
+        let sequence = self.sequence.as_deref();
         AudioMetrics {
-            active_sseq_id: self.active_sseq_id,
-            active_sbnk_id: self.active_sbnk_id,
+            active_sseq_id: sequence.map(PreparedSequence::sequence_id),
+            active_sbnk_id: sequence.map(PreparedSequence::bank_id),
             active_channels: self.channels.iter().filter(|c| c.active).count(),
             sample_rate: self.sample_rate,
             quality: self.quality,
-            rejected_waves: self.rejected_waves,
-            rejected_instruments: self.rejected_instruments,
+            rejected_waves: sequence.map_or(0, PreparedSequence::rejected_waves),
+            rejected_instruments: sequence.map_or(0, PreparedSequence::rejected_instruments),
             missed_notes: self.missed_notes,
             missing_waves: self.missing_waves,
             frames_rendered: self.frames_rendered,
@@ -193,71 +175,6 @@ impl DsSynth {
             output_channels: OUTPUT_CHANNELS,
             output_bits: OUTPUT_BITS,
         }
-    }
-
-    fn load_bank(&mut self, sdat: &Sdat<'_>, bank_id: u16) {
-        self.waves.clear();
-        self.instruments.clear();
-        self.archive_base = [0; 4];
-        self.rejected_waves = 0;
-        self.rejected_instruments = 0;
-        self.missed_notes = 0;
-        self.missing_waves = 0;
-        let Some(Some(bank)) = sdat.banks().get(usize::from(bank_id)) else {
-            return;
-        };
-        for (slot, &archive) in bank.wave_archives.iter().enumerate() {
-            self.archive_base[slot] = self.waves.len();
-            if archive != NO_WAVE_ARCHIVE {
-                self.load_archive(sdat, archive);
-            }
-        }
-        let Some(sbnk) = sdat
-            .file_data(bank.file_id)
-            .ok()
-            .and_then(|raw| Sbnk::parse(raw).ok())
-        else {
-            self.rejected_instruments += 1;
-            return;
-        };
-        for record in sbnk.instruments() {
-            let instrument = record.as_ref().map(InstrumentRecord::instrument);
-            if matches!(instrument, Some(Err(_))) {
-                self.rejected_instruments += 1;
-            }
-            self.instruments.push(instrument.and_then(Result::ok));
-        }
-    }
-
-    fn load_archive(&mut self, sdat: &Sdat<'_>, archive: u16) {
-        let Some(swar) = sdat
-            .wave_archives()
-            .get(usize::from(archive))
-            .and_then(Option::as_ref)
-            .and_then(|info| sdat.file_data(info.file_id).ok())
-            .and_then(|raw| Swar::parse(raw).ok())
-        else {
-            self.rejected_waves += 1;
-            return;
-        };
-        for swav in swar.waves() {
-            if let Ok(wave) = decode_wave(swav) {
-                self.waves
-                    .push(DecodedWave::from_pcm(&wave, source_bits(swav.encoding)));
-            } else {
-                self.rejected_waves += 1;
-                self.waves.push(DecodedWave::default());
-            }
-        }
-    }
-
-    fn wave_index(&self, patch: &NotePatch) -> Option<usize> {
-        let base = self.archive_base.get(usize::from(patch.wave_archive))?;
-        let index = base + usize::from(patch.wave);
-        self.waves
-            .get(index)
-            .is_some_and(|wave| !wave.samples.is_empty())
-            .then_some(index)
     }
 
     fn apply_track_control(&mut self, ctrl: TrackControl) {
@@ -283,12 +200,12 @@ impl DsSynth {
                 lfsr: NoiseLfsr::new(),
             }),
             _ => {
-                let wave_index = self.wave_index(patch)?;
-                let wave_rate = f64::from(self.waves[wave_index].sample_rate);
+                let wave = self.sequence.as_deref()?.wave(patch.wave)?;
+                let wave_rate = f64::from(wave.sample_rate);
                 let semitones = f64::from(note) - f64::from(patch.base_key);
                 let freq_ratio = pow2_f64(semitones / 12.0);
                 Some(VoiceSource::Wave {
-                    wave_index,
+                    wave,
                     pos: 0.0,
                     base_step: (wave_rate * freq_ratio) / f64::from(self.sample_rate),
                 })
@@ -311,11 +228,9 @@ impl DsSynth {
             .position(|c| !c.active)
             .unwrap_or(usize::from(track) % DS_CHANNELS);
         let patch = self
-            .instruments
-            .get(usize::from(program))
-            .and_then(Option::as_ref)
-            .and_then(|inst| inst.resolve(note))
-            .copied();
+            .sequence
+            .as_deref()
+            .and_then(|sequence| sequence.resolve(program, note));
         let Some(patch) = patch else {
             self.missed_notes = self.missed_notes.saturating_add(1);
             return;
@@ -349,15 +264,6 @@ impl DsSynth {
             envelope: env,
             source,
         };
-    }
-}
-
-const fn source_bits(encoding: WaveEncoding) -> u8 {
-    match encoding {
-        WaveEncoding::ImaAdpcm => 4,
-        WaveEncoding::Pcm8 => 8,
-        WaveEncoding::Pcm16 => 16,
-        WaveEncoding::Unknown(_) => 0,
     }
 }
 

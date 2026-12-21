@@ -1,8 +1,10 @@
 use core::time::Duration;
+use std::sync::Arc;
 
 use playdqmj1_audio::{
     AudioCommand, AudioQuality, CommandMemory, LoadMeter, MasterVolume, MeasureGap, OutputFault,
-    OutputNotice, OutputReport, OutputState, PlayerReport, Recovery, SynthesisLoad,
+    OutputNotice, OutputReport, OutputState, PlayerReport, PreparedSequence, Recovery,
+    SynthesisLoad, spread_stereo,
 };
 
 const fn ms(value: u64) -> Duration {
@@ -100,16 +102,25 @@ fn a_live_stream_without_progress_is_stalled() {
     assert!(recovery.is_stalled(480, ms(3_900)));
 }
 
+fn silence(sequence_id: u8) -> Option<Arc<PreparedSequence>> {
+    let mut bytes = b"SEQ1".to_vec();
+    bytes.push(sequence_id);
+    bytes.resize(32, 0);
+    PreparedSequence::from_bytes(bytes).map(Arc::new)
+}
+
 #[test]
-fn a_replay_restores_the_last_settings_before_the_sequence() {
+fn a_replay_restores_the_last_settings_before_the_sequence() -> Result<(), String> {
     let mut memory = CommandMemory::default();
     assert_eq!(memory.replay().count(), 0);
+    let first = silence(3).ok_or("an empty sequence is valid")?;
+    let last = silence(5).ok_or("an empty sequence is valid")?;
     for command in [
         AudioCommand::LoadSdat(vec![1]),
-        AudioCommand::Play(3),
+        AudioCommand::Play(first),
         AudioCommand::SetMasterVolume(MasterVolume::MUTE),
         AudioCommand::SetQuality(AudioQuality::High),
-        AudioCommand::Play(5),
+        AudioCommand::Play(Arc::clone(&last)),
         AudioCommand::SetQuality(AudioQuality::Classic),
     ] {
         memory.remember(&command);
@@ -120,10 +131,10 @@ fn a_replay_restores_the_last_settings_before_the_sequence() {
         [
             AudioCommand::SetQuality(AudioQuality::Classic),
             AudioCommand::SetMasterVolume(MasterVolume::MUTE),
-            AudioCommand::LoadSdat(vec![1]),
-            AudioCommand::Play(5),
+            AudioCommand::Play(last),
         ]
     );
+    Ok(())
 }
 
 #[test]
@@ -172,4 +183,15 @@ fn output_reports_round_trip_through_words_and_refuse_unknown_codes() {
         unknown[index] = code;
         assert_eq!(PlayerReport::from_words(&unknown), None);
     }
+}
+
+#[test]
+fn stereo_spreads_over_the_device_channels() {
+    let stereo = [0.5, -0.25, 1.0, 0.0];
+    let mut mono = [9.0; 2];
+    spread_stereo(&stereo, &mut mono, 1);
+    assert_eq!(mono, [0.125, 0.5]);
+    let mut quad = [9.0; 8];
+    spread_stereo(&stereo, &mut quad, 4);
+    assert_eq!(quad, [0.5, -0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
 }

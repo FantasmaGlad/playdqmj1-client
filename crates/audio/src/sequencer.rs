@@ -88,16 +88,16 @@ impl TrackState {
 }
 
 #[derive(Debug, Clone)]
-pub struct SseqPlayer {
-    bytecode: Vec<u8>,
+pub struct SseqPlayer<B> {
+    bytecode: B,
     tracks: [TrackState; MAX_TRACKS],
     tempo_bpm: u16,
 }
 
-impl SseqPlayer {
-    pub fn new(bytecode: Vec<u8>) -> Self {
+impl<B: AsRef<[u8]>> SseqPlayer<B> {
+    pub fn new(bytecode: B) -> Self {
         let mut tracks = core::array::from_fn(|_| TrackState::inactive());
-        if !bytecode.is_empty() {
+        if !bytecode.as_ref().is_empty() {
             tracks[0].active = true;
         }
         Self {
@@ -139,7 +139,7 @@ impl SseqPlayer {
         {
             steps += 1;
             let pc = self.tracks[track_idx].pc;
-            let Some(&cmd) = self.bytecode.get(pc) else {
+            let Some(&cmd) = self.bytecode.as_ref().get(pc) else {
                 self.tracks[track_idx].active = false;
                 break;
             };
@@ -175,7 +175,7 @@ impl SseqPlayer {
             0x93 => {
                 let child = usize::from(self.read_u8(track_idx).unwrap_or(0));
                 let target = self.read_u24(track_idx).unwrap_or(0);
-                if child < MAX_TRACKS && target < self.bytecode.len() {
+                if child < MAX_TRACKS && target < self.bytecode.as_ref().len() {
                     self.tracks[child].active = true;
                     self.tracks[child].pc = target;
                     self.tracks[child].wait_ticks = 0;
@@ -183,14 +183,14 @@ impl SseqPlayer {
             }
             0x94 => {
                 let target = self.read_u24(track_idx).unwrap_or(0);
-                if target < self.bytecode.len() {
+                if target < self.bytecode.as_ref().len() {
                     self.tracks[track_idx].pc = target;
                 }
             }
             0x95 => {
                 let target = self.read_u24(track_idx).unwrap_or(0);
                 let depth = self.tracks[track_idx].call_depth;
-                if depth < 4 && target < self.bytecode.len() {
+                if depth < 4 && target < self.bytecode.as_ref().len() {
                     self.tracks[track_idx].call_stack[depth] = self.tracks[track_idx].pc;
                     self.tracks[track_idx].call_depth = depth + 1;
                     self.tracks[track_idx].pc = target;
@@ -258,7 +258,7 @@ impl SseqPlayer {
 
     fn read_u8(&mut self, track_idx: usize) -> Option<u8> {
         let pc = self.tracks[track_idx].pc;
-        let byte = *self.bytecode.get(pc)?;
+        let byte = *self.bytecode.as_ref().get(pc)?;
         self.tracks[track_idx].pc = pc + 1;
         Some(byte)
     }

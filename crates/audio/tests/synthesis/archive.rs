@@ -43,21 +43,30 @@ pub fn sseq(bytecode: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn sbnk(patches: &[Patch]) -> Vec<u8> {
-    let table_end = 60 + patches.len() * 4;
-    let total = table_end + patches.len() * 10;
+impl Patch {
+    pub fn record(self) -> Vec<u8> {
+        let [low, high] = self.wave.to_le_bytes();
+        vec![low, high, 0, 0, self.base_key, 127, 127, 127, 127, self.pan]
+    }
+
+    pub fn entry(self) -> Vec<u8> {
+        [vec![self.kind, 0], self.record()].concat()
+    }
+}
+
+pub fn sbnk(records: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    let mut start = 60 + records.len() * 4;
+    let total = start + records.iter().map(|(_, r)| r.len()).sum::<usize>();
     let mut out = nitro_header(*b"SBNK", total);
     out.extend(block_header(*b"DATA", total - 16));
     out.extend([0; 32]);
-    out.extend(u32_bytes(patches.len()));
-    for (index, patch) in patches.iter().enumerate() {
-        let offset = u32_bytes(table_end + index * 10);
-        out.extend([patch.kind, offset[0], offset[1], 0]);
+    out.extend(u32_bytes(records.len()));
+    for (kind, record) in records {
+        let offset = u32_bytes(start);
+        out.extend([*kind, offset[0], offset[1], 0]);
+        start += record.len();
     }
-    for patch in patches {
-        out.extend(patch.wave.to_le_bytes());
-        out.extend([0, 0, patch.base_key, 127, 127, 127, 127, patch.pan]);
-    }
+    out.extend(records.iter().flat_map(|(_, record)| record));
     out
 }
 
@@ -109,7 +118,12 @@ fn info_block() -> Vec<u8> {
 }
 
 pub fn sdat(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> Vec<u8> {
-    let files = [sseq(bytecode), sbnk(patches), swar(waves)];
+    let records: Vec<(u8, Vec<u8>)> = patches.iter().map(|p| (p.kind, p.record())).collect();
+    sdat_with_bank(bytecode, &records, waves)
+}
+
+pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]) -> Vec<u8> {
+    let files = [sseq(bytecode), sbnk(records), swar(waves)];
     let info = info_block();
     let fat_offset = HEADER_LEN + info.len();
     let fat_len = 12 + files.len() * 16;

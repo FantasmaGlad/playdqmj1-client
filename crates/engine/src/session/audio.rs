@@ -1,7 +1,11 @@
 use core::ops::Range;
+use std::sync::Arc;
 
-use playdqmj1_audio::{AudioCommand, OutputReport, OutputState, PlayerReport};
-use playdqmj1_core::formats::audio::Sdat;
+use playdqmj1_audio::{
+    AudioCommand, ExtractError, OutputReport, OutputState, PlayerReport, PreparedSequence,
+    extract_sequence,
+};
+use playdqmj1_core::formats::audio::{SDAT_HEADER_LEN, SdatIndex};
 
 use super::Session;
 use crate::rom_store::RomStore;
@@ -14,11 +18,11 @@ impl Session {
     }
 
     pub fn select_sequence(&mut self, index: usize) -> bool {
-        let Some(&(id, _)) = self.rom.sequences.get(index) else {
+        if index >= self.rom.sequences.len() {
             return false;
-        };
-        self.audio_outbox.push(AudioCommand::Play(id));
+        }
         self.sequence_index = Some(index);
+        self.rom.sdat_pending = true;
         true
     }
 
@@ -27,28 +31,33 @@ impl Session {
     }
 
     pub fn drain_audio_commands(&mut self) -> Vec<AudioCommand> {
-        let mut commands: Vec<AudioCommand> = self.take_sdat().into_iter().collect();
-        commands.append(&mut self.audio_outbox);
-        commands
+        core::iter::from_fn(|| self.next_audio_command()).collect()
     }
 
     pub fn next_audio_command(&mut self) -> Option<AudioCommand> {
-        self.take_sdat()
-            .or_else(|| (!self.audio_outbox.is_empty()).then(|| self.audio_outbox.remove(0)))
+        if self.audio_outbox.is_empty() {
+            return self.take_play();
+        }
+        Some(self.audio_outbox.remove(0))
     }
 
-    pub fn take_sdat_range(&mut self) -> Option<Range<usize>> {
+    pub const fn take_sdat_range(&mut self) -> Option<Range<usize>> {
+        None
+    }
+
+    fn take_play(&mut self) -> Option<AudioCommand> {
         if !core::mem::take(&mut self.rom.sdat_pending) {
             return None;
         }
+        let &(id, _) = self.rom.sequences.get(self.sequence_index?)?;
         let store = self.rom.store.as_ref()?;
-        store.file_range_by_path(store.index().profile().sdat_path)
-    }
-
-    fn take_sdat(&mut self) -> Option<AudioCommand> {
-        let range = self.take_sdat_range()?;
-        let raw = self.rom.store.as_ref()?.read(range)?;
-        Some(AudioCommand::LoadSdat(raw.into_owned()))
+        match SoundArchive::open(store).and_then(|archive| archive.sequence(id)) {
+            Ok(sequence) => Some(AudioCommand::Play(Arc::new(sequence))),
+            Err(err) => {
+                self.log.push(format!("sequence {id} rejected: {err}"));
+                None
+            }
+        }
     }
 
     pub fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
@@ -80,21 +89,50 @@ impl Session {
     }
 }
 
+struct SoundArchive<'s> {
+    store: &'s RomStore,
+    start: usize,
+    index: SdatIndex,
+}
+
+impl<'s> SoundArchive<'s> {
+    fn open(store: &'s RomStore) -> Result<Self, ExtractError> {
+        let path = store.index().profile().sdat_path;
+        let archive = store.file_range_by_path(path).unwrap_or_default();
+        let head = |len: usize| {
+            let end = archive.end.min(archive.start.saturating_add(len));
+            store.read(archive.start..end).unwrap_or_default()
+        };
+        let head_len = SdatIndex::head_len(&head(SDAT_HEADER_LEN)).map_err(ExtractError::Format)?;
+        let index =
+            SdatIndex::parse(&head(head_len), archive.len()).map_err(ExtractError::Format)?;
+        Ok(Self {
+            store,
+            start: archive.start,
+            index,
+        })
+    }
+
+    fn sequence(&self, id: usize) -> Result<PreparedSequence, ExtractError> {
+        extract_sequence(&self.index, id, |range| {
+            self.store
+                .read(self.start + range.start..self.start + range.end)
+        })
+    }
+}
+
 pub(super) fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
-    let path = store.index().profile().sdat_path;
-    let Some(Ok(raw)) = store.file_by_path(path) else {
+    let Ok(SoundArchive { index: sounds, .. }) = SoundArchive::open(store) else {
         return Vec::new();
     };
-    let Ok(sdat) = Sdat::parse(&raw) else {
-        return Vec::new();
-    };
-    let symbols = sdat.sequence_symbols();
-    sdat.sequences()
+    let symbols = sounds.sequence_symbols();
+    sounds
+        .sequences()
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
             let info = entry.as_ref()?;
-            let file = sdat.file_data(info.file_id).ok()?;
+            let file = sounds.file_range(info.file_id).ok()?;
             (file.len() > MIN_SEQUENCE_BYTES).then(|| {
                 let label = symbols
                     .get(index)

@@ -1,47 +1,8 @@
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use alloc::vec::Vec;
-
-use playdqmj1_core::formats::audio::wave::PcmWave;
-
 use crate::envelope::AdsrEnvelope;
+use crate::prepared::{Wave, WaveView};
 use crate::psg::{NoiseLfsr, PsgOsc};
-
-const PCM_ONE: f32 = 32_768.0;
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DecodedWave {
-    pub sample_rate: u32,
-    pub loops: bool,
-    pub loop_start_sample: usize,
-    pub source_bits: u8,
-    pub samples: Vec<f32>,
-}
-
-impl DecodedWave {
-    pub fn from_pcm(wave: &PcmWave, source_bits: u8) -> Self {
-        Self {
-            sample_rate: u32::from(wave.sample_rate).max(1),
-            loops: wave.loops,
-            loop_start_sample: wave.loop_start,
-            source_bits,
-            samples: wave
-                .samples
-                .iter()
-                .map(|&s| f32::from(s) / PCM_ONE)
-                .collect(),
-        }
-    }
-
-    fn bits_between(&self, start: usize, end: usize) -> u64 {
-        let end = if self.loops {
-            end
-        } else {
-            end.min(self.samples.len())
-        };
-        end.saturating_sub(start) as u64 * u64::from(self.source_bits)
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AudioQuality {
@@ -75,7 +36,7 @@ impl AudioQuality {
 #[derive(Debug, Clone)]
 pub enum VoiceSource {
     Wave {
-        wave_index: usize,
+        wave: Wave,
         pos: f64,
         base_step: f64,
     },
@@ -130,7 +91,7 @@ impl VoiceChannel {
 
     pub fn render_sample(
         &mut self,
-        waves: &[DecodedWave],
+        samples: &[[u8; 2]],
         sample_rate: f32,
         quality: AudioQuality,
         source_bits: &mut u64,
@@ -150,7 +111,8 @@ impl VoiceChannel {
             return (0.0, 0.0);
         }
         let pitch_mult = self.compute_pitch_multiplier(sample_rate, quality);
-        let Some(sample) = self.source_sample(waves, pitch_mult, sample_rate, quality, source_bits)
+        let Some(sample) =
+            self.source_sample(samples, pitch_mult, sample_rate, quality, source_bits)
         else {
             self.active = false;
             return (0.0, 0.0);
@@ -167,7 +129,7 @@ impl VoiceChannel {
 
     fn source_sample(
         &mut self,
-        waves: &[DecodedWave],
+        samples: &[[u8; 2]],
         pitch_mult: f64,
         sample_rate: f32,
         quality: AudioQuality,
@@ -175,20 +137,19 @@ impl VoiceChannel {
     ) -> Option<f32> {
         match &mut self.source {
             VoiceSource::Wave {
-                wave_index,
+                wave,
                 pos,
                 base_step,
             } => {
-                let wave = waves.get(*wave_index).filter(|w| !w.samples.is_empty())?;
-                let out = sample_wave(wave, *pos, quality);
+                let view = wave.view(samples)?;
+                let out = sample_wave(&view, *pos, quality);
                 let start = *pos as usize;
                 *pos += (*base_step) * pitch_mult;
                 *source_bits += wave.bits_between(start, *pos as usize);
-                if (*pos as usize) >= wave.samples.len() {
-                    if wave.loops {
-                        let loop_len = (wave.samples.len() - wave.loop_start_sample).max(1) as f64;
-                        *pos = (wave.loop_start_sample as f64)
-                            + ((*pos - wave.samples.len() as f64) % loop_len);
+                if (*pos as usize) >= view.len() {
+                    if view.loops {
+                        let loop_len = (view.len() - view.loop_start).max(1) as f64;
+                        *pos = (view.loop_start as f64) + ((*pos - view.len() as f64) % loop_len);
                     } else {
                         self.active = false;
                     }
@@ -216,23 +177,23 @@ impl VoiceChannel {
     }
 }
 
-fn sample_wave(wave: &DecodedWave, pos: f64, quality: AudioQuality) -> f32 {
-    let len = wave.samples.len();
+fn sample_wave(wave: &WaveView<'_>, pos: f64, quality: AudioQuality) -> f32 {
+    let len = wave.len();
     let base = (pos as usize).min(len - 1);
     match quality {
-        AudioQuality::Classic => wave.samples[base],
+        AudioQuality::Classic => wave.at(base),
         AudioQuality::High => {
             let frac = (pos - (base as f64)).clamp(0.0, 1.0) as f32;
-            let s0 = wave.samples[base];
-            let s1 = wave.samples[next_index(wave, base, 1)];
+            let s0 = wave.at(base);
+            let s1 = wave.at(next_index(wave, base, 1));
             s0 + (s1 - s0) * frac
         }
         AudioQuality::Ultra => {
             let frac = (pos - (base as f64)).clamp(0.0, 1.0) as f32;
-            let xm1 = wave.samples[prev_index(wave, base)];
-            let x0 = wave.samples[base];
-            let x1 = wave.samples[next_index(wave, base, 1)];
-            let x2 = wave.samples[next_index(wave, base, 2)];
+            let xm1 = wave.at(prev_index(wave, base));
+            let x0 = wave.at(base);
+            let x1 = wave.at(next_index(wave, base, 1));
+            let x2 = wave.at(next_index(wave, base, 2));
             let c0 = x0;
             let c1 = 0.5 * (x1 - xm1);
             let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
@@ -242,25 +203,25 @@ fn sample_wave(wave: &DecodedWave, pos: f64, quality: AudioQuality) -> f32 {
     }
 }
 
-fn prev_index(wave: &DecodedWave, idx: usize) -> usize {
+fn prev_index(wave: &WaveView<'_>, idx: usize) -> usize {
     if idx > 0 {
         idx - 1
     } else if wave.loops {
-        wave.samples.len() - 1
+        wave.len() - 1
     } else {
         0
     }
 }
 
-fn next_index(wave: &DecodedWave, idx: usize, offset: usize) -> usize {
+fn next_index(wave: &WaveView<'_>, idx: usize, offset: usize) -> usize {
     let target = idx + offset;
-    if target < wave.samples.len() {
+    if target < wave.len() {
         target
     } else if wave.loops {
-        let loop_len = (wave.samples.len() - wave.loop_start_sample).max(1);
-        wave.loop_start_sample + ((target - wave.samples.len()) % loop_len)
+        let loop_len = (wave.len() - wave.loop_start).max(1);
+        wave.loop_start + ((target - wave.len()) % loop_len)
     } else {
-        wave.samples.len() - 1
+        wave.len() - 1
     }
 }
 

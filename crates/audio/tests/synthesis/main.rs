@@ -1,8 +1,15 @@
 mod archive;
+mod extract;
 mod mixing;
 mod report;
 
-use playdqmj1_audio::{AudioCommand, AudioPlayer};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use playdqmj1_audio::{
+    AudioCommand, AudioPlayer, ExtractError, PreparedSequence, extract_sequence,
+};
+use playdqmj1_core::formats::audio::Sdat;
 
 use archive::{Patch, Wave};
 
@@ -17,12 +24,18 @@ const NOISE_KIND: u8 = 3;
 
 fn start(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> AudioPlayer {
     let mut player = AudioPlayer::new(SAMPLE_RATE);
-    player.apply(AudioCommand::LoadSdat(archive::sdat(
-        bytecode, patches, waves,
-    )));
-    player.apply(AudioCommand::Play(0));
-    assert_eq!(player.report().rejected_commands, 0);
+    match extract(&archive::sdat(bytecode, patches, waves), 0) {
+        Ok(sequence) => assert_eq!(player.apply(AudioCommand::Play(Arc::new(sequence))), None),
+        Err(err) => unreachable!("the generated archive must be valid: {err}"),
+    }
     player
+}
+
+fn extract(archive: &[u8], sequence: usize) -> Result<PreparedSequence, ExtractError> {
+    let sdat = Sdat::parse(archive).map_err(ExtractError::Format)?;
+    extract_sequence(sdat.index(), sequence, |range| {
+        archive.get(range).map(Cow::Borrowed)
+    })
 }
 
 fn render(player: &mut AudioPlayer, frames: usize) -> Vec<f32> {
