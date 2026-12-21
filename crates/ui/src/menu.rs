@@ -1,7 +1,7 @@
 use core::fmt;
 
 use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Words};
-use playdqmj1_engine::{Key, SettingChange, SettingKind, Settings};
+use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings};
 
 use crate::menu_layout::{
     ARROW_COLUMNS, COST_COLUMNS, COST_LABEL_COLUMNS, COST_LINE, COST_LINES, HINT_LINE,
@@ -17,6 +17,7 @@ const HINTS: [&str; 2] = ["Up/Down select  Left/Right change", "Esc close"];
 const NONE: &str = "n/a (no rom loaded)";
 const NOT_MEASURED: &str = "not measured yet";
 const NO_TIMESTAMP: &str = "GPU n/a: no timestamp received";
+const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
 const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,10 +27,11 @@ pub enum MenuRow {
     Music,
 }
 
-const ROWS: [MenuRow; 5] = [
+const ROWS: [MenuRow; 6] = [
     MenuRow::Setting(SettingKind::Display),
     MenuRow::Setting(SettingKind::Quality),
     MenuRow::Setting(SettingKind::Vsync),
+    MenuRow::Setting(SettingKind::Volume),
     MenuRow::Model,
     MenuRow::Music,
 ];
@@ -96,7 +98,9 @@ impl EscMenu {
             let selected = row == self.selected();
             page.setting(SETTINGS_LINE + index, row, view, selected);
         }
-        if let MenuRow::Setting(kind) = self.selected() {
+        if let MenuRow::Setting(kind) = self.selected()
+            && SettingKind::RENDERING.contains(&kind)
+        {
             page.costs(kind, view);
         }
         for (index, hint) in HINTS.into_iter().enumerate() {
@@ -128,9 +132,26 @@ impl Page<'_> {
             color,
             format_args!("{marker:<MARKER_COLUMNS$}{label:<LABEL_COLUMNS$}<"),
         );
-        let (gap, tail) = clipped_tail(value, width);
-        self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
+        if row == MenuRow::Setting(SettingKind::Volume) {
+            self.volume(line, color, view.settings.volume);
+        } else {
+            let (gap, tail) = clipped_tail(value, width);
+            self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
+        }
         self.print(line, VALUE_COLUMN + width, color, format_args!(" >"));
+    }
+
+    fn volume(&mut self, line: usize, color: Rgba, volume: MasterVolume) {
+        let steps = usize::from(MasterVolume::MAX_STEP);
+        let cells = (self.layout.value_columns - VOLUME_TEXT_COLUMNS).min(steps);
+        let filled = (usize::from(volume.step()) * cells).div_ceil(steps);
+        let empty = cells - filled;
+        self.print(
+            line,
+            VALUE_COLUMN,
+            color,
+            format_args!("[{:=<filled$}{:.<empty$}]{:>4}%", "", "", volume.id()),
+        );
     }
 
     fn costs(&mut self, kind: SettingKind, view: MenuView<'_>) {

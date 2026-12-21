@@ -27,6 +27,32 @@
         "unlocked"
       ]
     },
+    "master_volume": {
+      "type": "string",
+      "enum": [
+        "0",
+        "5",
+        "10",
+        "15",
+        "20",
+        "25",
+        "30",
+        "35",
+        "40",
+        "45",
+        "50",
+        "55",
+        "60",
+        "65",
+        "70",
+        "75",
+        "80",
+        "85",
+        "90",
+        "95",
+        "100"
+      ]
+    },
     "unavailable_field": {
       "type": "object",
       "properties": {
@@ -658,12 +684,16 @@
         },
         "vsync_mode": {
           "$ref": "#/$defs/vsync_mode"
+        },
+        "master_volume": {
+          "$ref": "#/$defs/master_volume"
         }
       },
       "required": [
         "display_mode",
         "quality_preset",
-        "vsync_mode"
+        "vsync_mode",
+        "master_volume"
       ],
       "additionalProperties": false
     },
@@ -738,6 +768,32 @@
             },
             "value": {
               "$ref": "#/$defs/vsync_mode"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "master_volume"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/master_volume"
             }
           },
           "required": [

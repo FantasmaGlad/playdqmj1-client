@@ -34,7 +34,7 @@ pub struct FrameCost {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ActiveConfiguration {
-    settings: Settings,
+    configuration: usize,
     frame_index: u64,
     frames: u32,
     elapsed_ms: f32,
@@ -68,8 +68,9 @@ impl CostTable {
             self.conditions = conditions;
             self.active = None;
         }
-        if self.settle(settings, frame) {
-            let entry = &mut self.entries[configuration(settings)];
+        let configuration = configuration(settings);
+        if self.settle(configuration, frame) {
+            let entry = &mut self.entries[configuration];
             *entry = Some(averaged(*entry, frame.cpu_ms, gpu_ms));
         }
     }
@@ -78,15 +79,15 @@ impl CostTable {
         self.entries[configuration(settings)]
     }
 
-    fn settle(&mut self, settings: Settings, frame: FrameCost) -> bool {
+    fn settle(&mut self, configuration: usize, frame: FrameCost) -> bool {
         let previous = self.active.filter(|active| {
-            active.settings == settings
+            active.configuration == configuration
                 && active.frame_index.checked_add(1) == Some(frame.frame_index)
         });
         let (frames, elapsed_ms) = previous.map_or((0, 0.0), |a| (a.frames, a.elapsed_ms));
         let settled = frames >= SETTLE_FRAMES && elapsed_ms >= SETTLE_MS;
         self.active = Some(ActiveConfiguration {
-            settings,
+            configuration,
             frame_index: frame.frame_index,
             frames: frames.saturating_add(1),
             elapsed_ms: if previous.is_some() {
@@ -100,7 +101,7 @@ impl CostTable {
 }
 
 fn configuration(settings: Settings) -> usize {
-    SettingKind::ALL.into_iter().fold(0, |index, kind| {
+    SettingKind::RENDERING.into_iter().fold(0, |index, kind| {
         let changes = kind.changes();
         let value = settings.value_id(kind);
         let position = changes

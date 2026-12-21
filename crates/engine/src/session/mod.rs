@@ -148,9 +148,10 @@ impl Session {
             settings: Settings::default(),
             clock: DsClock::default(),
             orbit: Orbit::default(),
-            audio_outbox: vec![AudioCommand::SetQuality(audio_quality(
-                Settings::default().quality,
-            ))],
+            audio_outbox: vec![
+                AudioCommand::SetQuality(audio_quality(Settings::default().quality)),
+                AudioCommand::SetMasterVolume(Settings::default().volume),
+            ],
             audio_report: None,
             log: EventLog::default(),
             frame_times: FrameTimes::default(),
@@ -282,9 +283,15 @@ impl Session {
     pub fn apply(&mut self, change: SettingChange) {
         let filter = self.filter();
         self.settings.apply(change);
-        if let SettingChange::Quality(preset) = change {
-            self.audio_outbox
-                .push(AudioCommand::SetQuality(audio_quality(preset)));
+        match change {
+            SettingChange::Quality(preset) => self
+                .audio_outbox
+                .push(AudioCommand::SetQuality(audio_quality(preset))),
+            SettingChange::Volume(volume) => {
+                self.audio_outbox
+                    .push(AudioCommand::SetMasterVolume(volume));
+            }
+            SettingChange::Display(_) | SettingChange::Vsync(_) => {}
         }
         if self.filter() != filter {
             self.scene_revision = self.scene_revision.wrapping_add(1);

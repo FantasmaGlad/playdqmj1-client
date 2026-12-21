@@ -5,8 +5,7 @@ use playdqmj1_audio::PlayerReport;
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayMode, Key, PlatformReport, QualityPreset, Session,
-    SettingChange, VsyncMode, Window,
+    BUILD_VERSION, Display, Key, PlatformReport, Session, SettingChange, VsyncMode, Window,
 };
 use playdqmj1_gfx::GpuContext;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -132,16 +131,12 @@ impl PlayDqmj1Session {
         self.session().report_audio(PlayerReport::default(), None);
     }
 
-    pub fn set_display_mode(&mut self, mode: &str) -> bool {
-        self.apply(DisplayMode::from_id(mode).map(SettingChange::Display))
-    }
-
-    pub fn set_quality(&mut self, preset: &str) -> bool {
-        self.apply(QualityPreset::from_id(preset).map(SettingChange::Quality))
-    }
-
-    pub fn set_vsync(&mut self, mode: &str) -> bool {
-        self.apply(VsyncMode::from_id(mode).map(SettingChange::Vsync))
+    pub fn set_setting(&mut self, setting: &str, value: &str) -> bool {
+        let Some(change) = SettingChange::from_ids(setting, value) else {
+            return false;
+        };
+        self.session().apply(change);
+        true
     }
 
     pub fn settings_json(&self) -> String {
@@ -271,14 +266,6 @@ impl PlayDqmj1Session {
 impl PlayDqmj1Session {
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
-    }
-
-    fn apply(&mut self, change: Option<SettingChange>) -> bool {
-        let Some(change) = change else {
-            return false;
-        };
-        self.session().apply(change);
-        true
     }
 
     const fn surface_stats(&self) -> Option<SurfaceStats> {

@@ -2,8 +2,8 @@ use playdqmj1_engine::diagnostics::{
     CostConditions, CostTable, EventLog, FrameCost, Metric, ModelStats,
 };
 use playdqmj1_engine::{
-    DisplayMode, FrameStats, Key, PlatformReport, QualityPreset, Session, SettingChange,
-    SettingKind, Settings, VsyncMode,
+    DisplayMode, FrameStats, Key, MasterVolume, PlatformReport, QualityPreset, Session,
+    SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -299,6 +299,15 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert!(ui.overlay().len() < panel);
 }
 
+fn volume_id(event: UiEvent) -> &'static str {
+    match event {
+        UiEvent::SettingChanged(change) if change.kind() == SettingKind::Volume => {
+            change.value_id()
+        }
+        _ => "another event",
+    }
+}
+
 #[test]
 fn esc_menu_cycles_settings_and_reports_each_change() {
     let mut ui = frontend();
@@ -327,6 +336,9 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.key_down(Key::Left).map(volume_id), Some("95"));
+    assert_eq!(ui.key_down(Key::Right).map(volume_id), Some("100"));
+    assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.menu.selected(), MenuRow::Model);
     assert_eq!(ui.key_down(Key::Right), None);
     assert_eq!(ui.session.model_index(), None);
@@ -350,6 +362,8 @@ fn menu_wraps_both_directions() {
         Some(MenuAction::Music { forward: false })
     );
     assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Volume));
     assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Vsync));
     assert_eq!(
@@ -401,6 +415,12 @@ fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> CostTable {
     costs
 }
 
+const VOLUMES: [MasterVolume; 3] = [MasterVolume::MUTE, HALF_VOLUME, MasterVolume::FULL];
+const HALF_VOLUME: MasterVolume = match MasterVolume::from_step(10) {
+    Some(volume) => volume,
+    None => MasterVolume::MUTE,
+};
+
 fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
     let layout = MenuLayout::for_surface(size);
     let panel = layout.panel;
@@ -429,14 +449,15 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
         for costs in [&CostTable::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..5 {
+                for _ in 0..6 {
                     for display in DisplayMode::ALL {
-                        for quality in QualityPreset::ALL {
+                        for (quality, volume) in QualityPreset::ALL.into_iter().zip(VOLUMES) {
                             let view = MenuView {
                                 settings: Settings {
                                     display,
                                     quality,
                                     vsync: VsyncMode::Unlocked,
+                                    volume,
                                 },
                                 costs,
                                 cpu_scope: "frame_with_present_wait",
@@ -450,6 +471,38 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
+    const VOLUME_LINE: usize = 5;
+    const VALUE_COLUMN: usize = 12;
+    let costs = CostTable::default();
+    for size in SURFACES {
+        let layout = MenuLayout::for_surface(size);
+        let (arrow, top) = layout.cell(VOLUME_LINE, VALUE_COLUMN + layout.value_columns + 1);
+        let glyphs = |volume| {
+            let mut painter = Painter::new(FontAtlas::embedded());
+            let view = MenuView {
+                settings: Settings::default().with(SettingChange::Volume(volume)),
+                costs: &costs,
+                cpu_scope: "tick_frame",
+                model: None,
+                music: None,
+            };
+            EscMenu::default().draw(&mut painter, view, &layout);
+            let row = painter.quads().iter().copied();
+            row.filter(|quad| i32::from(quad.rect[1]) == top)
+                .collect::<Vec<OverlayQuad>>()
+        };
+        let rows = VOLUMES.map(glyphs);
+        for row in &rows {
+            let beyond = row.iter().filter(|q| i32::from(q.rect[0]) >= arrow - 1);
+            assert_eq!(beyond.count(), 1, "{size:?}");
+        }
+        assert_ne!(rows[0], rows[1], "{size:?}");
+        assert_ne!(rows[1], rows[2], "{size:?}");
     }
 }
 

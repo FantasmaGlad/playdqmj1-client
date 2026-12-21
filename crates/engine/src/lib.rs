@@ -26,4 +26,6 @@ pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionErro
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
 pub use tool_scene::Orbit;
 
+pub use playdqmj1_audio::MasterVolume;
+
 pub const BUILD_VERSION: &str = env!("PLAYDQMJ1_BUILD_VERSION");

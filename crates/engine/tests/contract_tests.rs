@@ -8,8 +8,8 @@ use playdqmj1_engine::diagnostics::{
     SurfaceStats, cause,
 };
 use playdqmj1_engine::{
-    DisplayMode, FrameStats, ModelSummary, PlatformReport, QualityPreset, RomSummary, Session,
-    SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, FrameStats, MasterVolume, ModelSummary, PlatformReport, QualityPreset, RomSummary,
+    Session, SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::{DrawStats, SurfaceCounters};
 use serde_json::{Map, Value};
@@ -260,19 +260,10 @@ fn probe_report() -> PlatformReport {
 #[test]
 fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
     let root = schema()?;
-    let ids = |values: Vec<&str>| values.into_iter().map(str::to_owned).collect::<Vec<_>>();
-    assert_eq!(
-        enum_ids(&root, "display_mode")?,
-        ids(DisplayMode::ALL.iter().map(|v| v.id()).collect())
-    );
-    assert_eq!(
-        enum_ids(&root, "quality_preset")?,
-        ids(QualityPreset::ALL.iter().map(|v| v.id()).collect())
-    );
-    assert_eq!(
-        enum_ids(&root, "vsync_mode")?,
-        ids(VsyncMode::ALL.iter().map(|v| v.id()).collect())
-    );
+    for kind in SettingKind::ALL {
+        let engine: Vec<&str> = kind.changes().iter().map(|c| c.value_id()).collect();
+        assert_eq!(enum_ids(&root, kind.id())?, engine, "{}", kind.id());
+    }
     Ok(())
 }
 
@@ -285,14 +276,16 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
                     display,
                     quality,
                     vsync,
+                    volume: MasterVolume::MUTE,
                 };
                 assert_valid("settings", &settings_json(&settings))?;
-                for kind in SettingKind::ALL {
-                    let change = settings.cycled(kind, true);
-                    assert_valid("ui_event", &setting_changed_json(change))?;
-                }
             }
         }
+    }
+    for change in SettingKind::ALL.iter().flat_map(|kind| kind.changes()) {
+        assert_valid("ui_event", &setting_changed_json(*change))?;
+        let settings = Settings::default().with(*change);
+        assert_valid("settings", &settings_json(&settings))?;
     }
     let event = setting_changed_json(SettingChange::Display(DisplayMode::DualWindow));
     assert_eq!(
@@ -584,7 +577,8 @@ fn a_changed_value_must_belong_to_its_setting() -> Result<(), String> {
         ("display_mode", "ultra"),
         ("quality_preset", "auto"),
         ("vsync_mode", "adaptive"),
-        ("master_volume", "100"),
+        ("master_volume", "7"),
+        ("gamma", "100"),
     ] {
         assert!(
             assert_valid("ui_event", &event(setting, value)).is_err(),
