@@ -1,18 +1,25 @@
-use playdqmj1_engine::diagnostics::{CostConditions, DebugSnapshot, FrameCost, Reading};
+use playdqmj1_engine::diagnostics::{
+    CostConditions, DebugSnapshot, FrameCost, MEMORY_NOT_SAMPLED, ONE_PERCENT_SAMPLES, Reading,
+};
 use playdqmj1_engine::{
-    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
+    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, VsyncMode,
+    Window,
 };
 use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_gfx::{MaskImage, SurfaceError};
 
+use crate::chart::Charts;
+use crate::chart::layout::ChartsLayout;
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-use crate::f3_panel::{draw_frame_graph, draw_panel, snapshot_lines};
+use crate::f3_panel::{draw_panel, snapshot_lines};
 use crate::font::FontAtlas;
 use crate::menu::{EscMenu, MenuAction, MenuView};
 use crate::menu_layout::MenuLayout;
 use crate::painter::{Painter, pixels};
 
 const UI_SCALE_ROWS: u32 = 540;
+const UI_SCALE_WIDTH: u32 = 500;
+const MIB: f32 = 1_048_576.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiEvent {
@@ -32,6 +39,7 @@ pub struct Frontend {
     pub flags: DebugFlags,
     pub menu: EscMenu,
     chord: F3Chord,
+    charts: Charts,
     painter: Painter,
     menu_layout: Option<((u32, u32), MenuLayout)>,
 }
@@ -43,6 +51,7 @@ impl Frontend {
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
             chord: F3Chord::default(),
+            charts: Charts::default(),
             painter: Painter::new(FontAtlas::embedded()),
             menu_layout: None,
         }
@@ -111,12 +120,15 @@ impl Frontend {
 
     pub fn build_overlay(&mut self, snapshot: Option<&DebugSnapshot>, size: (u32, u32)) {
         self.painter.clear();
-        self.painter.scale = pixels(size.1 / UI_SCALE_ROWS).max(1);
+        self.painter.scale = pixels((size.1 / UI_SCALE_ROWS).min(size.0 / UI_SCALE_WIDTH)).max(1);
         if let Some(snapshot) = snapshot.filter(|_| self.flags.visible) {
             let lines = snapshot_lines(snapshot);
-            let bottom = draw_panel(&mut self.painter, &lines, &self.session.log);
+            draw_panel(&mut self.painter, &lines, &self.session.log);
             if self.flags.show_graphs {
-                draw_frame_graph(&mut self.painter, &self.session.history, bottom);
+                let layout = ChartsLayout::for_surface(size, self.painter.scale);
+                let period = display_period(snapshot);
+                self.charts
+                    .draw(&mut self.painter, &self.session.history, period, &layout);
             }
         }
         if self.menu.open {
@@ -172,11 +184,23 @@ impl Frontend {
         platform: impl FnOnce() -> PlatformReport,
     ) {
         self.session.advance(timing.dt_ms, timing.cpu_ms);
-        let snapshot = self
-            .flags
-            .visible
-            .then(|| self.session.snapshot(platform()));
+        let report = self.flags.visible.then(platform);
+        self.sample_memory(report.as_ref());
+        let snapshot = report.map(|report| self.session.snapshot(report));
         self.build_overlay(snapshot.as_ref(), size);
+    }
+
+    fn sample_memory(&mut self, report: Option<&PlatformReport>) {
+        let readings = &mut self.session.readings;
+        let Some(report) = report else {
+            readings.module_memory_mib = MEMORY_NOT_SAMPLED;
+            readings.gpu_memory_mib = MEMORY_NOT_SAMPLED;
+            return;
+        };
+        let mebibytes = |bytes: u64| bytes as f32 / MIB;
+        let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
+        readings.module_memory_mib = report.memory_bytes.map(mebibytes).ok_or(report.target);
+        readings.gpu_memory_mib = gpu.map(mebibytes).ok_or("no surface");
     }
 
     pub fn end_frame(
@@ -210,6 +234,12 @@ impl Frontend {
             },
         );
     }
+}
+
+fn display_period(snapshot: &DebugSnapshot) -> Option<f32> {
+    let stats = snapshot.fps?;
+    let locked = snapshot.vsync_mode == VsyncMode::Auto.id();
+    (locked && stats.samples >= ONE_PERCENT_SAMPLES).then_some(stats.median_ms)
 }
 
 const fn step(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {

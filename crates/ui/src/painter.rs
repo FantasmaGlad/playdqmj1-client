@@ -6,7 +6,7 @@ use crate::font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
 
 pub type Rgba = [u8; 4];
 
-const GLYPH_ADVANCE: i32 = GLYPH_SIZE.cast_signed();
+pub const GLYPH_ADVANCE: i32 = GLYPH_SIZE.cast_signed();
 pub const LINE_ADVANCE: i32 = GLYPH_ADVANCE + 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

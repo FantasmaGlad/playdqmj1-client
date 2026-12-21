@@ -1,22 +1,12 @@
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, HISTORY_BUCKETS, History, Metric, ONE_PERCENT_SAMPLES,
-    POINT_ONE_PERCENT_SAMPLES,
+    DebugSnapshot, EventLog, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
 };
 
-use crate::painter::{Painter, Rect, Rgba, pixels};
+use crate::painter::{Painter, Rect, pixels};
+use crate::palette::{MUTED, PANEL, TEXT};
 
-const TEXT: Rgba = [0xF0, 0xF0, 0xF0, 0xFF];
-const MUTED: Rgba = [0xA8, 0xB0, 0xB8, 0xFF];
-const PANEL: Rgba = [0x00, 0x00, 0x00, 0xB0];
-const GRAPH_BAR: Rgba = [0x50, 0xD0, 0x70, 0xFF];
-const GRAPH_SLOW: Rgba = [0xE0, 0x60, 0x40, 0xFF];
 const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
-const GRAPH_HEIGHT: i32 = 48;
-const GRAPH_GROUP: usize = 3;
-const GRAPH_SAMPLES: usize = HISTORY_BUCKETS / GRAPH_GROUP;
-const GRAPH_FULL_SCALE_MS: f32 = 33.3;
-const SLOW_FRAME_MS: f32 = 16.7;
 const MIB: f64 = 1_048_576.0;
 const NA: &str = "n/a";
 
@@ -150,7 +140,7 @@ fn audio_line(s: &DebugSnapshot) -> String {
     )
 }
 
-pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) -> i32 {
+pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) {
     let line_height = painter.line_height();
     let log_count = log.len().min(LOG_LINES);
     let skip = log.len() - log_count;
@@ -177,39 +167,5 @@ pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) -> i3
     for (line, color) in texts.chain(log.lines().skip(skip).map(|line| (line, MUTED))) {
         painter.print((MARGIN, y), columns, color, format_args!("{line}"));
         y += line_height;
-    }
-    height
-}
-
-pub fn draw_frame_graph(painter: &mut Painter, history: &History, top: i32) {
-    let bar = painter.scale;
-    let height = GRAPH_HEIGHT * painter.scale;
-    painter.rect(
-        Rect {
-            x: 0,
-            y: top,
-            width: pixels(GRAPH_SAMPLES) * bar + MARGIN * 2,
-            height: height + MARGIN * 2,
-        },
-        PANEL,
-    );
-    let columns = history.columns(Metric::FramePeriod, GRAPH_GROUP);
-    for (i, bucket) in columns.enumerate() {
-        let ms = bucket.max;
-        let bar_height = ((ms / GRAPH_FULL_SCALE_MS).min(1.0) * height as f32).round() as i32;
-        let color = if ms > SLOW_FRAME_MS {
-            GRAPH_SLOW
-        } else {
-            GRAPH_BAR
-        };
-        painter.rect(
-            Rect {
-                x: MARGIN + pixels(i) * bar,
-                y: top + MARGIN + height - bar_height,
-                width: bar,
-                height: bar_height,
-            },
-            color,
-        );
     }
 }

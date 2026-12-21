@@ -1,0 +1,304 @@
+pub mod axis;
+pub mod layout;
+pub mod plot;
+
+use core::fmt;
+
+use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric};
+
+use crate::chart::axis::{Axis, AxisScale};
+use crate::chart::layout::{ChartArea, ChartsLayout};
+use crate::chart::plot::Plot;
+use crate::painter::{Painter, Rect, Rgba, pixels};
+use crate::palette::{MUTED, PANEL, SERIES, TEXT};
+
+pub const CPU_BUDGET_MS: f32 = 4.0;
+const WIDE_TICK_SECONDS: usize = 2;
+const SMALL_TICK_SECONDS: usize = 5;
+const WIDE_PLOT: i32 = 400;
+const SWATCH: i32 = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Peak,
+    Total,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Series {
+    metric: Metric,
+    label: &'static str,
+    color: Rgba,
+    level: Level,
+}
+
+type References = [Option<(&'static str, f32)>; 2];
+
+#[derive(Debug, Clone, Copy)]
+pub struct Chart {
+    title: &'static str,
+    floor: f32,
+    series: &'static [Series],
+}
+
+impl Chart {
+    fn references(&self, display_period_ms: Option<f32>) -> References {
+        if self.series[0].metric != Metric::FramePeriod {
+            return [None; 2];
+        }
+        [
+            Some(("budget", CPU_BUDGET_MS)),
+            display_period_ms.map(|period| ("vsync", period)),
+        ]
+    }
+}
+
+const fn peak(metric: Metric, label: &'static str, color: Rgba) -> Series {
+    Series {
+        metric,
+        label,
+        color,
+        level: Level::Peak,
+    }
+}
+
+const DROPPED: Series = Series {
+    metric: Metric::DroppedFrames,
+    label: "Dropped",
+    color: SERIES[0],
+    level: Level::Total,
+};
+
+pub const CHARTS: [Chart; 5] = [
+    Chart {
+        title: "Frame time (ms)",
+        floor: CPU_BUDGET_MS + 1.0,
+        series: &[
+            peak(Metric::FramePeriod, "Frame", SERIES[0]),
+            peak(Metric::Cpu, "CPU", SERIES[1]),
+            peak(Metric::Gpu, "GPU", SERIES[2]),
+        ],
+    },
+    Chart {
+        title: "Audio DSP load (%)",
+        floor: 5.0,
+        series: &[peak(Metric::AudioLoad, "Load", SERIES[0])],
+    },
+    Chart {
+        title: "Audio rate (kbit/s)",
+        floor: 100.0,
+        series: &[peak(Metric::AudioRate, "Rate", SERIES[0])],
+    },
+    Chart {
+        title: "Memory (MiB)",
+        floor: 1.0,
+        series: &[
+            peak(Metric::ModuleMemory, "Module", SERIES[0]),
+            peak(Metric::GpuMemory, "GPU", SERIES[2]),
+        ],
+    },
+    Chart {
+        title: "DS frames dropped (frames)",
+        floor: 5.0,
+        series: &[DROPPED],
+    },
+];
+
+#[derive(Debug, Clone, Default)]
+pub struct Charts {
+    scales: [AxisScale; CHARTS.len()],
+    columns: Vec<Bucket>,
+}
+
+impl Charts {
+    pub fn draw(
+        &mut self,
+        painter: &mut Painter,
+        history: &History,
+        display_period_ms: Option<f32>,
+        layout: &ChartsLayout,
+    ) {
+        painter.scale = layout.scale;
+        for (index, chart) in CHARTS.iter().enumerate() {
+            let area = layout.charts[index];
+            let shown = usize::try_from(area.plot.width / layout.scale).unwrap_or(0);
+            let group = HISTORY_BUCKETS.div_ceil(shown.max(1));
+            self.columns.clear();
+            for series in chart.series {
+                self.columns.extend(history.columns(series.metric, group));
+            }
+            let count = self.columns.len() / chart.series.len();
+            let highest = chart
+                .series
+                .iter()
+                .zip(self.columns.chunks(count))
+                .flat_map(|(series, columns)| columns.iter().map(|b| series.level.of(b)))
+                .fold(chart.floor, f32::max);
+            let axis = self.scales[index].follow(highest, history.head());
+            let mut view = ChartView {
+                chart,
+                painter,
+                history,
+                area,
+                axis,
+            };
+            let references = chart.references(display_period_ms);
+            view.header(references);
+            view.plot(&self.columns, count, references);
+        }
+    }
+}
+
+impl Level {
+    const fn of(self, bucket: &Bucket) -> f32 {
+        match self {
+            Self::Peak => bucket.max,
+            Self::Total => bucket.sum,
+        }
+    }
+
+    fn center(self, bucket: &Bucket) -> f32 {
+        match self {
+            Self::Peak => bucket.mean().unwrap_or(0.0),
+            Self::Total => bucket.sum,
+        }
+    }
+}
+
+struct ChartView<'a> {
+    chart: &'a Chart,
+    painter: &'a mut Painter,
+    history: &'a History,
+    area: ChartArea,
+    axis: Axis,
+}
+
+impl ChartView<'_> {
+    fn header(&mut self, references: References) {
+        self.painter.rect(self.area.frame, PANEL);
+        let (left, top) = self.area.text;
+        let advance = self.painter.advance();
+        let right = self.area.frame.x + self.area.frame.width;
+        let columns_from = |x: i32| usize::try_from((right - x) / advance).unwrap_or(0);
+        let title = format_args!("{}", self.chart.title);
+        let mut x = left;
+        x += pixels(self.painter.print((x, top), columns_from(x), TEXT, title)) * advance;
+        for (name, value) in references.into_iter().flatten() {
+            let text = format_args!("  -- {name} {}", Rounded(value));
+            x += pixels(self.painter.print((x, top), columns_from(x), MUTED, text)) * advance;
+        }
+        let (mut x, mut y) = (left, top + self.painter.line_height());
+        for series in self.chart.series {
+            let size = SWATCH * self.painter.scale;
+            let swatch = Rect {
+                x,
+                y: y + self.painter.scale,
+                width: size,
+                height: size,
+            };
+            self.painter.rect(swatch, series.color);
+            let text = x + advance;
+            let printed = self.legend(series, (text, y), columns_from(text));
+            if self.area.legend_lines > 1 {
+                y += self.painter.line_height();
+            } else {
+                x = text + pixels(printed + 2) * advance;
+            }
+        }
+    }
+
+    fn is_unavailable(&self) -> bool {
+        let mut series = self.chart.series.iter();
+        series.all(|series| self.history.total(series.metric).count == 0)
+    }
+
+    fn legend(&mut self, series: &Series, at: (i32, i32), columns: usize) -> usize {
+        let label = series.label;
+        let total = self.history.total(series.metric);
+        let text = match (total.mean(), series.level) {
+            (None, _) if self.is_unavailable() => {
+                let text = format_args!("{label} n/a");
+                return self.painter.print(at, columns, TEXT, text);
+            }
+            (None, _) => {
+                let cause = self.history.cause(series.metric).unwrap_or("no sample");
+                return self.painter.print(
+                    at,
+                    columns,
+                    TEXT,
+                    format_args!("{label} n/a ({cause})"),
+                );
+            }
+            (Some(mean), Level::Peak) => (Rounded(mean), "max", Rounded(total.max)),
+            (Some(_), Level::Total) => (Rounded(total.sum), "worst frame", Rounded(total.max)),
+        };
+        let (value, name, highest) = text;
+        let line = format_args!("{label} {value} {name} {highest}");
+        self.painter.print(at, columns, TEXT, line)
+    }
+
+    fn plot(&mut self, columns: &[Bucket], count: usize, references: References) {
+        let empty = self.is_unavailable();
+        let area = self.area.plot;
+        let mut plot = Plot {
+            painter: self.painter,
+            area,
+            axis: self.axis,
+        };
+        let wide = area.width / plot.painter.scale >= WIDE_PLOT;
+        plot.grid(if wide {
+            WIDE_TICK_SECONDS
+        } else {
+            SMALL_TICK_SECONDS
+        });
+        if empty {
+            let metric = self.chart.series[0].metric;
+            let cause = self.history.cause(metric).unwrap_or("no sample");
+            unavailable(plot.painter, area, cause);
+            return;
+        }
+        let drawn = || self.chart.series.iter().zip(columns.chunks(count));
+        for (series, columns) in drawn() {
+            plot.fill(columns, |b| series.level.center(b), series.color);
+        }
+        for (_, value) in references.into_iter().flatten() {
+            plot.reference(value);
+        }
+        for (series, columns) in drawn() {
+            plot.line(columns, |b| series.level.of(b), series.color);
+        }
+    }
+}
+
+fn unavailable(painter: &mut Painter, area: Rect, cause: &str) {
+    let columns = usize::try_from(area.width / painter.advance()).unwrap_or(0);
+    let (mut column, mut line) = (0, 0);
+    let left = area.x + painter.scale * SWATCH;
+    let top = area.y + area.height / 3;
+    for word in ["n/a:"].into_iter().chain(cause.split(' ')) {
+        let length = word.chars().count();
+        if column > 0 && column + length + 1 > columns {
+            column = 0;
+            line += 1;
+        }
+        let origin = (
+            left + pixels(column) * painter.advance(),
+            top + line * painter.line_height(),
+        );
+        painter.print(origin, columns, MUTED, format_args!("{word}"));
+        column += length + 1;
+    }
+}
+
+struct Rounded(f32);
+
+impl fmt::Display for Rounded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = match self.0 {
+            v if v.fract() == 0.0 || v >= 100.0 => 0,
+            v if v >= 10.0 => 1,
+            _ => 2,
+        };
+        write!(f, "{:.digits$}", self.0)
+    }
+}

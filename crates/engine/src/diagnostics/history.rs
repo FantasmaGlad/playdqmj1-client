@@ -30,16 +30,17 @@ pub struct Readings {
     pub gpu_memory_mib: Reading,
 }
 
+const NO_AUDIO: Reading = Err("no audio report");
+pub const MEMORY_NOT_SAMPLED: Reading = Err("F3 closed");
+
 impl Default for Readings {
     fn default() -> Self {
-        const NO_AUDIO: Reading = Err("not reported by the audio output");
-        const NO_MEMORY: Reading = Err("sampled only while F3 is open");
         Self {
             gpu_ms: Err("no frame rendered"),
             audio_load_percent: NO_AUDIO,
             audio_rate_kbit_s: NO_AUDIO,
-            module_memory_mib: NO_MEMORY,
-            gpu_memory_mib: NO_MEMORY,
+            module_memory_mib: MEMORY_NOT_SAMPLED,
+            gpu_memory_mib: MEMORY_NOT_SAMPLED,
         }
     }
 }
