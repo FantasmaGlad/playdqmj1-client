@@ -11,6 +11,7 @@ use playdqmj1_render::{
 use playdqmj1_ui::{
     BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, QualityPreset,
     VsyncMode,
+    report::{gpu_json, model_json, rom_summary_json, sha256_prefix_from_hex},
 };
 use wasm_bindgen::prelude::*;
 
@@ -23,6 +24,8 @@ pub struct PlayDqmj1Session {
     rom_bytes: Vec<u8>,
     rom_region: String,
     game_code: String,
+    rom_generation: u32,
+    rom_sha256_prefix: String,
     model_paths: Vec<String>,
     selected_model: String,
     playable_sequences: Vec<(usize, String)>,
@@ -63,6 +66,8 @@ impl PlayDqmj1Session {
             rom_bytes: Vec::new(),
             rom_region: String::from("UNLOADED"),
             game_code: String::new(),
+            rom_generation: 0,
+            rom_sha256_prefix: String::new(),
             model_paths: Vec::new(),
             selected_model: String::new(),
             playable_sequences: Vec::new(),
@@ -103,6 +108,8 @@ impl PlayDqmj1Session {
         let rom = Rom::parse(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
         self.rom_region = format!("{:?}", rom.profile().region);
         rom.header().game_code_str().clone_into(&mut self.game_code);
+        self.rom_generation = self.rom_generation.wrapping_add(1);
+        self.rom_sha256_prefix = String::from("pending");
         self.model_paths.clear();
         for entry in rom.nitrofs().entries() {
             if std::path::Path::new(&entry.path)
@@ -128,13 +135,27 @@ impl PlayDqmj1Session {
         if !self.model_paths.is_empty() {
             let _ = self.select_model(0);
         }
-        Ok(format!(
-            "{{\"region\":\"{}\",\"game_code\":\"{}\",\"models\":{},\"sequences\":{}}}",
-            self.rom_region,
-            self.game_code,
+        Ok(rom_summary_json(
+            &self.rom_region,
+            &self.game_code,
             self.model_paths.len(),
-            seq_count
+            seq_count,
         ))
+    }
+
+    pub fn rom_generation(&self) -> u32 {
+        self.rom_generation
+    }
+
+    pub fn set_rom_sha256(&mut self, generation: u32, hex: &str) -> bool {
+        if generation != self.rom_generation {
+            return false;
+        }
+        let Some(prefix) = sha256_prefix_from_hex(hex) else {
+            return false;
+        };
+        self.rom_sha256_prefix = prefix;
+        true
     }
 
     pub fn model_count(&self) -> usize {
@@ -199,9 +220,7 @@ impl PlayDqmj1Session {
         self.triangles = tris;
         self.active_textures = tex_count;
         self.vram_kb = (vram_bytes / 1024) as u32;
-        Ok(format!(
-            "{{\"model\":\"{path}\",\"triangles\":{tris},\"textures\":{tex_count}}}"
-        ))
+        Ok(model_json(&path, tris, tex_count))
     }
 
     pub fn sequence_count(&self) -> usize {
@@ -348,7 +367,7 @@ impl PlayDqmj1Session {
             version: BUILD_VERSION.to_owned(),
             target: "wasm32",
             rom_region: self.rom_region.clone(),
-            rom_sha256_prefix: self.game_code.clone(),
+            rom_sha256_prefix: self.rom_sha256_prefix.clone(),
             instance_id: self.instance_id,
             logic_tick: self.logic_tick,
             rng_seed: 0,
@@ -403,10 +422,7 @@ impl PlayDqmj1Session {
         self.gpu_backend.clone_from(&gpu.backend);
         self.gpu_adapter.clone_from(&gpu.adapter_name);
         self.gpu = Some(gpu);
-        Ok(format!(
-            "{{\"backend\":\"{}\",\"adapter\":\"{}\"}}",
-            self.gpu_backend, self.gpu_adapter
-        ))
+        Ok(gpu_json(&self.gpu_backend, &self.gpu_adapter))
     }
 
     pub async fn attach_secondary_canvas(
