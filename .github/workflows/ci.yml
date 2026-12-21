@@ -84,7 +84,7 @@ jobs:
           digest=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
           printf '%s  %s\n' "$digest" "$tmp/cli.tgz" | sha256sum --check -
           tar -xzf "$tmp/cli.tgz" -C "$tmp" "$package/wasm-bindgen"
-          binaryen=binaryen-version_131
+          binaryen="binaryen-version_131"
           curl --fail --silent --show-error --location --proto '=https' --retry 3 \
             "https://github.com/WebAssembly/binaryen/releases/download/version_131/$binaryen-x86_64-linux.tar.gz" -o "$tmp/binaryen.tgz"
           digest=b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db
