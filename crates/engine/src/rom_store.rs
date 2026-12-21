@@ -113,6 +113,16 @@ impl RomStore {
         read_range(self.source.as_ref(), "file", start, size)
     }
 
+    pub fn file_range_by_path(&self, path: &str) -> Option<Range<usize>> {
+        let entry = self.index.entry_by_path(path)?;
+        let range = self.index.file_range(usize::from(entry.file_id)).ok()?;
+        Some(range.start as usize..range.end as usize)
+    }
+
+    pub fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
+        self.source.read(range)
+    }
+
     pub fn file_by_path(&self, path: &str) -> Option<Result<Cow<'_, [u8]>, NdsError>> {
         let entry = self.index.entry_by_path(path)?;
         Some(self.file_by_id(entry.file_id))
