@@ -122,6 +122,7 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert!(ui.flags.show_graphs);
     assert!(ui.session.log.is_empty());
     ui.session.advance(16.0, 1.0);
+    ui.session.advance(16.0, 1.0);
     ui.build_overlay(Some(&snapshot), (1280, 720));
     let with_graph = ui.overlay().len();
     ui.key_down(Key::F3);
@@ -318,7 +319,7 @@ fn costs_are_measured_only_while_the_menu_is_open() {
     let run = |ui: &mut Frontend, frames: u32| {
         for _ in 0..frames {
             ui.begin_frame(timing, (1280, 720), report);
-            ui.end_frame(timing, (1280, 720), FrameStats::default(), Some(1.0));
+            ui.end_frame(timing, (1280, 720), FrameStats::default(), Ok(1.0));
         }
     };
     run(&mut ui, 100);

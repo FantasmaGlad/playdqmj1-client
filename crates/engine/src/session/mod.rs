@@ -14,7 +14,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimeRing, JsonObject, sha256_prefix, sha256_prefix_from_hex,
+    CostTable, EventLog, FrameTimeRing, History, JsonObject, Metric, Reading, Readings,
+    sha256_prefix, sha256_prefix_from_hex,
 };
 use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -23,6 +24,7 @@ use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
 
 const NANOS_PER_MS: f64 = 1_000_000.0;
+pub const PAUSE_MS: f32 = 1_000.0;
 const DIGEST_PENDING: &str = "pending";
 const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
 
@@ -119,6 +121,9 @@ pub struct Session {
     pub log: EventLog,
     pub ring: FrameTimeRing,
     pub costs: CostTable,
+    pub history: History,
+    pub readings: Readings,
+    pub pauses: u32,
     scene_revision: u32,
     steps: FrameSteps,
     pub frame_index: u64,
@@ -149,6 +154,9 @@ impl Session {
             log: EventLog::default(),
             ring: FrameTimeRing::new(),
             costs: CostTable::default(),
+            history: History::default(),
+            readings: Readings::default(),
+            pauses: 0,
             scene_revision: 0,
             steps: FrameSteps::default(),
             frame_index: 0,
@@ -294,22 +302,49 @@ impl Session {
     }
 
     pub fn advance(&mut self, dt_ms: f32, cpu_ms: f32) -> FrameSteps {
+        let first = self.frame_index == 0;
         self.frame_index = self.frame_index.saturating_add(1);
         self.last_cpu_ms = cpu_ms;
-        self.ring.push(dt_ms);
         self.progress_loading(SCAN_BYTES_PER_FRAME);
         let elapsed_ns = (f64::from(dt_ms.max(0.0)) * NANOS_PER_MS) as u64;
+        if !first {
+            self.history.advance(elapsed_ns);
+        }
+        if dt_ms >= PAUSE_MS {
+            self.pauses = self.pauses.saturating_add(u32::from(!first));
+            self.steps = self.clock.advance(0);
+            return self.steps;
+        }
+        let dropped = self.clock.dropped;
         self.steps = self.clock.advance(elapsed_ns);
         self.orbit.step(self.steps.steps);
+        if !first {
+            self.record_history(dt_ms, self.clock.dropped - dropped);
+        }
         self.steps
+    }
+
+    fn record_history(&mut self, dt_ms: f32, dropped: u64) {
+        self.ring.push(dt_ms);
+        let readings = self.readings;
+        let history = &mut self.history;
+        history.record(Metric::FramePeriod, Ok(dt_ms));
+        history.record(Metric::Cpu, Ok(self.last_cpu_ms));
+        history.record(Metric::Gpu, readings.gpu_ms);
+        history.record(Metric::AudioLoad, readings.audio_load_percent);
+        history.record(Metric::AudioRate, readings.audio_rate_kbit_s);
+        history.record(Metric::ModuleMemory, readings.module_memory_mib);
+        history.record(Metric::GpuMemory, readings.gpu_memory_mib);
+        history.count(Metric::DroppedFrames, dropped);
     }
 
     pub const fn alpha(&self) -> f32 {
         self.steps.alpha
     }
 
-    pub const fn record_frame(&mut self, stats: FrameStats) {
+    pub const fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
         self.last_frame = stats;
+        self.readings.gpu_ms = gpu_ms;
     }
 
     pub const fn is_loading(&self) -> bool {

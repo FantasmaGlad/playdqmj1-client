@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{CostConditions, DebugSnapshot, FrameCost};
+use playdqmj1_engine::diagnostics::{CostConditions, DebugSnapshot, FrameCost, Reading};
 use playdqmj1_engine::{
     Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
 };
@@ -159,7 +159,9 @@ impl Frontend {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         let frame = display.render(&self.session, self.painter.quads())?;
-        self.end_frame(timing, size, frame.stats, display.renderer.gpu_ms());
+        let renderer = &display.renderer;
+        let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
+        self.end_frame(timing, size, frame.stats, gpu_ms);
         Ok(frame)
     }
 
@@ -182,10 +184,10 @@ impl Frontend {
         timing: FrameTiming,
         size: (u32, u32),
         stats: FrameStats,
-        gpu_ms: Option<f32>,
+        gpu_ms: Reading,
     ) {
         let session = &mut self.session;
-        session.record_frame(stats);
+        session.record_frame(stats, gpu_ms);
         if !self.menu.open || session.is_loading() {
             return;
         }
@@ -204,7 +206,7 @@ impl Frontend {
                 frame_index: session.frame_index,
                 dt_ms: timing.dt_ms,
                 cpu_ms: timing.cpu_ms,
-                gpu_ms,
+                gpu_ms: gpu_ms.ok(),
             },
         );
     }
