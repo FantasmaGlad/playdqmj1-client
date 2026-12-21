@@ -1,7 +1,7 @@
 mod rom_source;
 mod surfaces;
 
-use playdqmj1_audio::PlayerReport;
+use playdqmj1_audio::{PlayerReport, TAG_LOAD_SDAT};
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::{
@@ -33,12 +33,22 @@ pub struct PlayDqmj1Session {
 pub struct AudioMessage {
     tag: u8,
     payload: Vec<u8>,
+    rom_start: usize,
+    rom_end: usize,
 }
 
 #[wasm_bindgen]
 impl AudioMessage {
     pub fn tag(&self) -> u8 {
         self.tag
+    }
+
+    pub fn rom_start(&self) -> usize {
+        self.rom_start
+    }
+
+    pub fn rom_end(&self) -> usize {
+        self.rom_end
     }
 
     pub fn take_payload(&mut self) -> Vec<u8> {
@@ -116,8 +126,21 @@ impl PlayDqmj1Session {
     }
 
     pub fn next_audio_command(&mut self) -> Option<AudioMessage> {
+        if let Some(range) = self.session().take_sdat_range() {
+            return Some(AudioMessage {
+                tag: TAG_LOAD_SDAT,
+                payload: Vec::new(),
+                rom_start: range.start,
+                rom_end: range.end,
+            });
+        }
         let (tag, payload) = self.session().next_audio_command()?.into_parts();
-        Some(AudioMessage { tag, payload })
+        Some(AudioMessage {
+            tag,
+            payload,
+            rom_start: 0,
+            rom_end: 0,
+        })
     }
 
     pub fn report_audio(&mut self, words: &[u32]) -> bool {
