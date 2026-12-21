@@ -6,17 +6,20 @@ use playdqmj1_core::formats::audio::Sdat;
 
 use crate::channel::AudioQuality;
 use crate::mixer::{AudioMetrics, DsSynth};
+use crate::volume::{MasterVolume, VolumeRamp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioCommand {
     LoadSdat(Vec<u8>),
     Play(usize),
     SetQuality(AudioQuality),
+    SetMasterVolume(MasterVolume),
 }
 
 pub const TAG_LOAD_SDAT: u8 = 1;
 const TAG_PLAY: u8 = 2;
 const TAG_SET_QUALITY: u8 = 3;
+const TAG_SET_MASTER_VOLUME: u8 = 4;
 const NO_ID: u32 = u32::MAX;
 pub const REPORT_WORDS: usize = 10;
 
@@ -46,6 +49,7 @@ impl AudioCommand {
                 u32::try_from(index).unwrap_or(NO_ID).to_le_bytes().to_vec(),
             ),
             Self::SetQuality(quality) => (TAG_SET_QUALITY, vec![quality_code(quality)]),
+            Self::SetMasterVolume(volume) => (TAG_SET_MASTER_VOLUME, vec![volume.step()]),
         }
     }
 
@@ -56,6 +60,9 @@ impl AudioCommand {
                 .ok()
                 .map(Self::Play),
             (TAG_SET_QUALITY, &[code]) => quality_of(u32::from(code)).map(Self::SetQuality),
+            (TAG_SET_MASTER_VOLUME, &[step]) => {
+                MasterVolume::from_step(step).map(Self::SetMasterVolume)
+            }
             _ => None,
         }
     }
@@ -142,14 +149,19 @@ impl PlayerReport {
 pub struct AudioPlayer {
     synth: DsSynth,
     sdat: Option<Vec<u8>>,
+    volume: VolumeRamp,
+    started: bool,
     rejected_commands: u32,
 }
 
 impl AudioPlayer {
     pub fn new(sample_rate: u32) -> Self {
+        let synth = DsSynth::new(sample_rate);
         Self {
-            synth: DsSynth::new(sample_rate),
+            volume: VolumeRamp::new(synth.sample_rate()),
+            synth,
             sdat: None,
+            started: false,
             rejected_commands: 0,
         }
     }
@@ -166,6 +178,10 @@ impl AudioPlayer {
                 self.synth.set_quality(quality);
                 true
             }
+            AudioCommand::SetMasterVolume(volume) => {
+                self.set_volume(volume);
+                true
+            }
         };
         if !accepted {
             self.rejected_commands = self.rejected_commands.saturating_add(1);
@@ -176,11 +192,23 @@ impl AudioPlayer {
         let Some(bytes) = self.sdat.as_deref() else {
             return false;
         };
-        Sdat::parse(bytes).is_ok_and(|sdat| self.synth.load_sdat_sequence(&sdat, index))
+        let loaded =
+            Sdat::parse(bytes).is_ok_and(|sdat| self.synth.load_sdat_sequence(&sdat, index));
+        self.started |= loaded;
+        loaded
+    }
+
+    fn set_volume(&mut self, volume: MasterVolume) {
+        if self.started {
+            self.volume.ramp_to(volume);
+        } else {
+            self.volume.jump_to(volume);
+        }
     }
 
     pub fn render(&mut self, out: &mut [f32]) {
         self.synth.render_interleaved(out);
+        self.volume.process(out);
     }
 
     pub fn report(&self) -> PlayerReport {

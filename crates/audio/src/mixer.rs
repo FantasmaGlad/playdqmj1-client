@@ -71,6 +71,10 @@ impl DsSynth {
         self.quality = quality;
     }
 
+    pub const fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
     pub fn quality(&self) -> AudioQuality {
         self.quality
     }

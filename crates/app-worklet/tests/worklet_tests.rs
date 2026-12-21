@@ -15,3 +15,12 @@ fn malformed_commands_are_counted_and_rendering_is_bounded() {
         Some(AudioQuality::High)
     );
 }
+
+#[test]
+fn a_volume_above_the_scale_is_refused_and_counted() {
+    let mut player = WorkletPlayer::new(48_000);
+    assert!(player.apply(4, vec![20]));
+    assert!(!player.apply(4, vec![21]));
+    let report = PlayerReport::from_words(&player.report());
+    assert_eq!(report.map(|r| r.rejected_commands), Some(1));
+}
