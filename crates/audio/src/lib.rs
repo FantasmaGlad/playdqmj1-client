@@ -24,7 +24,7 @@ pub use output::{
     LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport, OutputState, Recovery,
     SynthesisLoad, spread_stereo,
 };
-pub use player::{AudioCommand, AudioPlayer, TAG_LOAD_SDAT};
+pub use player::{AudioCommand, AudioPlayer};
 pub use prepared::PreparedSequence;
 pub use report::{AudioRates, OUTPUT_BITS, OUTPUT_CHANNELS, PlayerReport, REPORT_WORDS};
 pub use sequencer::{MAX_TICK_EVENTS, SeqEvent, SseqPlayer, TrackControl};

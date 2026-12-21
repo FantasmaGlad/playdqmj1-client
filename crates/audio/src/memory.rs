@@ -12,7 +12,6 @@ impl CommandMemory {
         let slot = match command {
             AudioCommand::SetQuality(_) => &mut self.quality,
             AudioCommand::SetMasterVolume(_) => &mut self.volume,
-            AudioCommand::LoadSdat(_) => return,
             AudioCommand::Play(_) => &mut self.sequence,
         };
         *slot = Some(command.clone());

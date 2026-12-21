@@ -132,13 +132,12 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
 }
 
 #[test]
-fn player_refuses_a_whole_archive_and_accepts_quality() {
+fn a_player_without_a_sequence_is_silent_and_accepts_quality() {
     use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality};
     let mut player = AudioPlayer::new(48_000);
-    player.apply(AudioCommand::LoadSdat(vec![0; 16]));
     player.apply(AudioCommand::SetQuality(AudioQuality::Classic));
     let report = player.report();
-    assert_eq!(report.rejected_commands, 1);
+    assert_eq!(report.rejected_commands, 0);
     assert_eq!(
         report.metrics.map(|m| m.quality),
         Some(AudioQuality::Classic)
@@ -168,12 +167,12 @@ fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
 
 #[test]
 fn player_reports_round_trip_through_words() {
-    use playdqmj1_audio::{AudioCommand, AudioPlayer, PlayerReport, REPORT_WORDS};
+    use playdqmj1_audio::{AudioPlayer, PlayerReport, REPORT_WORDS};
     let empty = PlayerReport::default();
     assert_eq!(PlayerReport::from_words(&empty.to_words()), Some(empty));
-    let mut player = AudioPlayer::new(48_000);
-    player.apply(AudioCommand::LoadSdat(Vec::new()));
-    let report = player.report();
+    let player = AudioPlayer::new(48_000);
+    let mut report = player.report();
+    report.rejected_commands = 1;
     assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
     let mut words = report.to_words();
     words[0] = 2;

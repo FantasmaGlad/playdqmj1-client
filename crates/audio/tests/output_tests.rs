@@ -116,7 +116,6 @@ fn a_replay_restores_the_last_settings_before_the_sequence() -> Result<(), Strin
     let first = silence(3).ok_or("an empty sequence is valid")?;
     let last = silence(5).ok_or("an empty sequence is valid")?;
     for command in [
-        AudioCommand::LoadSdat(vec![1]),
         AudioCommand::Play(first),
         AudioCommand::SetMasterVolume(MasterVolume::MUTE),
         AudioCommand::SetQuality(AudioQuality::High),

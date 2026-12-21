@@ -11,13 +11,11 @@ use crate::volume::{MasterVolume, VolumeRamp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioCommand {
-    LoadSdat(Vec<u8>),
     Play(Arc<PreparedSequence>),
     SetQuality(AudioQuality),
     SetMasterVolume(MasterVolume),
 }
 
-pub const TAG_LOAD_SDAT: u8 = 1;
 const TAG_PLAY: u8 = 2;
 const TAG_SET_QUALITY: u8 = 3;
 const TAG_SET_MASTER_VOLUME: u8 = 4;
@@ -25,7 +23,6 @@ const TAG_SET_MASTER_VOLUME: u8 = 4;
 impl AudioCommand {
     pub fn into_parts(self) -> (u8, Vec<u8>) {
         match self {
-            Self::LoadSdat(bytes) => (TAG_LOAD_SDAT, bytes),
             Self::Play(sequence) => (TAG_PLAY, Arc::unwrap_or_clone(sequence).into_bytes()),
             Self::SetQuality(quality) => (TAG_SET_QUALITY, vec![quality_code(quality)]),
             Self::SetMasterVolume(volume) => (TAG_SET_MASTER_VOLUME, vec![volume.step()]),
@@ -51,7 +48,6 @@ pub struct AudioPlayer {
     synth: DsSynth,
     volume: VolumeRamp,
     started: bool,
-    rejected_commands: u32,
 }
 
 impl AudioPlayer {
@@ -61,7 +57,6 @@ impl AudioPlayer {
             volume: VolumeRamp::new(synth.sample_rate()),
             synth,
             started: false,
-            rejected_commands: 0,
         }
     }
 
@@ -71,9 +66,6 @@ impl AudioPlayer {
 
     pub fn apply(&mut self, command: AudioCommand) -> Option<Arc<PreparedSequence>> {
         match command {
-            AudioCommand::LoadSdat(_) => {
-                self.rejected_commands = self.rejected_commands.saturating_add(1);
-            }
             AudioCommand::Play(sequence) => {
                 self.started = true;
                 return self.synth.play(sequence);
@@ -101,7 +93,7 @@ impl AudioPlayer {
         PlayerReport {
             metrics: Some(self.synth.metrics()),
             master_volume: Some(self.volume.volume()),
-            rejected_commands: self.rejected_commands,
+            rejected_commands: 0,
             output: OutputReport::default(),
         }
     }

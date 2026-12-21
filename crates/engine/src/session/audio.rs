@@ -1,4 +1,3 @@
-use core::ops::Range;
 use std::sync::Arc;
 
 use playdqmj1_audio::{
@@ -22,7 +21,7 @@ impl Session {
             return false;
         }
         self.sequence_index = Some(index);
-        self.rom.sdat_pending = true;
+        self.rom.play_pending = true;
         true
     }
 
@@ -41,12 +40,8 @@ impl Session {
         Some(self.audio_outbox.remove(0))
     }
 
-    pub const fn take_sdat_range(&mut self) -> Option<Range<usize>> {
-        None
-    }
-
     fn take_play(&mut self) -> Option<AudioCommand> {
-        if !core::mem::take(&mut self.rom.sdat_pending) {
+        if !core::mem::take(&mut self.rom.play_pending) {
             return None;
         }
         let &(id, _) = self.rom.sequences.get(self.sequence_index?)?;

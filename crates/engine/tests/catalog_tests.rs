@@ -98,7 +98,7 @@ impl RomSource for CountingSource {
 }
 
 #[test]
-fn the_sound_archive_is_copied_only_when_audio_pulls_it() -> Result<(), String> {
+fn a_selected_sequence_reads_only_its_own_sound_data() -> Result<(), String> {
     let rom_path = Path::new(ROM);
     if !rom_path.exists() {
         return Ok(());
@@ -106,68 +106,33 @@ fn the_sound_archive_is_copied_only_when_audio_pulls_it() -> Result<(), String> 
     let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
     let read = Rc::new(Cell::new(0));
     let mut session = Session::new(0);
-    let source = CountingSource {
-        bytes: bytes.clone(),
-        read: Rc::clone(&read),
-    };
-    session
-        .load_rom(Box::new(source))
-        .map_err(|e| e.to_string())?;
-    session
-        .load_rom(Box::new(CountingSource {
+    for bytes in [bytes.clone(), bytes] {
+        let source = CountingSource {
             bytes,
             read: Rc::clone(&read),
-        }))
-        .map_err(|e| e.to_string())?;
+        };
+        session
+            .load_rom(Box::new(source))
+            .map_err(|e| e.to_string())?;
+    }
     let before = read.get();
-    let Some(AudioCommand::LoadSdat(sdat)) = session.next_audio_command() else {
-        return Err(String::from(
-            "the first audio command must load the sound archive",
-        ));
+    assert!(session.select_sequence(2));
+    assert!(session.select_sequence(1));
+    assert_eq!(read.get(), before);
+    let commands = session.drain_audio_commands();
+    assert!(read.get() - before < 1 << 20);
+    let Some((AudioCommand::Play(sequence), settings)) = commands.split_last() else {
+        return Err(String::from("the selected sequence must be played last"));
     };
-    assert_eq!(read.get() - before, sdat.len());
-    let rest: Vec<AudioCommand> = core::iter::from_fn(|| session.next_audio_command()).collect();
-    let plays = rest
-        .iter()
-        .filter(|command| matches!(command, AudioCommand::Play(_)))
-        .count();
-    assert_eq!(plays, 1);
+    assert_eq!(
+        usize::from(sequence.sequence_id()),
+        session.sequences()[1].0
+    );
     assert!(
-        !rest
+        !settings
             .iter()
-            .any(|command| matches!(command, AudioCommand::LoadSdat(_)))
+            .any(|command| matches!(command, AudioCommand::Play(_)))
     );
     assert_eq!(session.drain_audio_commands().len(), 0);
-    Ok(())
-}
-
-#[test]
-fn the_sound_archive_range_replaces_its_copy_without_reading_it() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
-    let read = Rc::new(Cell::new(0));
-    let mut session = Session::new(0);
-    session
-        .load_rom(Box::new(CountingSource {
-            bytes: bytes.clone(),
-            read: Rc::clone(&read),
-        }))
-        .map_err(|e| e.to_string())?;
-    let before = read.get();
-    let range = session
-        .take_sdat_range()
-        .ok_or_else(|| String::from("the sound archive must be pending"))?;
-    assert_eq!(read.get(), before);
-    assert_eq!(&bytes[range.start..range.start + 4], b"SDAT");
-    assert_eq!(session.take_sdat_range(), None);
-    let commands = session.drain_audio_commands();
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(command, AudioCommand::LoadSdat(_)))
-    );
     Ok(())
 }

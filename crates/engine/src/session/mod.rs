@@ -100,7 +100,7 @@ struct RomState {
     game_code: String,
     sha256_prefix: String,
     sequences: Vec<(usize, String)>,
-    sdat_pending: bool,
+    play_pending: bool,
 }
 
 #[derive(Debug)]
@@ -171,11 +171,9 @@ impl Session {
         self.rom.catalog = ModelCatalog::default();
         self.rom.scan = Some(CatalogScan::default());
         self.rom.sequences = playable_sequences(&store);
-        self.rom.sdat_pending = !self.rom.sequences.is_empty();
+        self.rom.play_pending = !self.rom.sequences.is_empty();
         let files = store.entries().len();
         self.rom.store = Some(store);
-        self.audio_outbox
-            .retain(|command| !matches!(command, AudioCommand::Play(_)));
         self.sequence_index = None;
         self.select_sequence(0);
         self.model = None;
