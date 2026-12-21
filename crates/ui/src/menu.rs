@@ -9,10 +9,9 @@ use crate::menu_layout::{
     TITLE_LINE,
 };
 use crate::painter::{Painter, Rgba};
+use crate::palette::{MUTED, TEXT};
 
-const TEXT: Rgba = [0xF0, 0xF0, 0xF0, 0xFF];
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
-const MUTED: Rgba = [0xA8, 0xB0, 0xB8, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
 const HINTS: [&str; 2] = ["Up/Down select  Left/Right change", "Esc close"];
 const NONE: &str = "n/a (no rom loaded)";

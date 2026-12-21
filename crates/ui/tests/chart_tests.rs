@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{History, Metric};
 use playdqmj1_gfx::overlay::OverlayQuad;
-use playdqmj1_ui::palette::SERIES;
+use playdqmj1_ui::palette::{MUTED, PANEL, SERIES, TEXT};
 use playdqmj1_ui::{Axis, AxisScale, Charts, ChartsLayout, FontAtlas, Painter, Rect};
 
 const FRAME_NS: u64 = 16_666_667;
@@ -137,6 +137,46 @@ fn one_slow_frame_reaches_its_height_and_a_pause_leaves_a_hole() {
         hole.is_some_and(|width| (118..=121).contains(&width)),
         "{hole:?}"
     );
+}
+
+fn luminance([red, green, blue]: [f32; 3]) -> f32 {
+    let linear = |channel: f32| {
+        let share = channel / 255.0;
+        if share <= 0.04045 {
+            share / 12.92
+        } else {
+            ((share + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+}
+
+#[test]
+fn chart_inks_keep_their_contrast_over_any_scene() {
+    let opacity = f32::from(PANEL[3]) / 255.0;
+    for scene in [0.0, 128.0, 255.0] {
+        let surface = luminance([scene * (1.0 - opacity); 3]);
+        let contrast = |[red, green, blue, _]: [u8; 4]| {
+            let ink = luminance([red, green, blue].map(f32::from));
+            (ink + 0.05) / (surface + 0.05)
+        };
+        for color in SERIES {
+            assert!(contrast(color) >= 3.0, "{color:?} over {scene}");
+        }
+        assert!(contrast(TEXT) >= 7.0 && contrast(MUTED) >= 4.5);
+    }
+}
+
+#[test]
+fn a_value_over_its_limit_is_drawn_thicker() {
+    let layout = ChartsLayout::for_surface((1280, 720), 1);
+    let plot = layout.charts[0].plot;
+    let height = |value: f32| {
+        let lines = strokes(&drawn(&history(600, |_| value), &layout), plot, SERIES[1]);
+        lines.iter().map(|[.., height]| *height).max()
+    };
+    assert_eq!(height(3.9), Some(2));
+    assert_eq!(height(4.1), Some(6));
 }
 
 #[test]

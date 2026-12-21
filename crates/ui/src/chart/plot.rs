@@ -7,6 +7,7 @@ use crate::palette::{BASELINE, FILL_ALPHA, GRID, MUTED};
 const DASH: i32 = 6;
 const DASH_PERIOD: i32 = 10;
 const LABEL_GAP: i32 = 4;
+const OVER_LIMIT_WIDTH: i32 = 3;
 pub const Y_LABEL_COLUMNS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,15 +105,26 @@ impl Plot<'_> {
         runs.finish();
     }
 
-    pub fn line(&mut self, columns: &[Bucket], value: impl Fn(&Bucket) -> f32, color: Rgba) {
-        let thickness = self.painter.scale + 1;
+    pub fn line(
+        &mut self,
+        columns: &[Bucket],
+        value: impl Fn(&Bucket) -> f32,
+        limit: f32,
+        color: Rgba,
+    ) {
+        let thin = self.painter.scale + 1;
+        let bottom = self.area.y + self.area.height;
         let mut previous: Option<i32> = None;
         let mut runs = Runs::new(self, columns.len(), color);
         for (index, bucket) in columns.iter().enumerate() {
-            let y = (bucket.count > 0).then(|| runs.plot.y(value(bucket)));
+            let level = (bucket.count > 0).then(|| value(bucket));
+            let y = level.map(|level| runs.plot.y(level));
+            let over = level.is_some_and(|level| level > limit);
+            let thickness = if over { thin * OVER_LIMIT_WIDTH } else { thin };
             let stroke = y.map(|y| {
                 let from = previous.unwrap_or(y);
-                (y.min(from), y.max(from) + thickness)
+                let below = (y + thickness).max(from + thin);
+                (y.min(from), below.min(bottom))
             });
             runs.extend(index, stroke);
             previous = y;
@@ -121,7 +133,7 @@ impl Plot<'_> {
     }
 
     fn y(&self, value: f32) -> i32 {
-        let height = self.area.height - self.painter.scale;
+        let height = self.area.height - self.painter.scale - 1;
         let share = (value / self.axis.top).clamp(0.0, 1.0);
         self.area.y + height - (share * height as f32).round() as i32
     }

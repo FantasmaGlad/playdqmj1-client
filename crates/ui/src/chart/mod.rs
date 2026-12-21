@@ -33,6 +33,8 @@ struct Series {
 }
 
 type References = [Option<(&'static str, f32)>; 2];
+const MISSED_REFRESH: f32 = 1.5;
+const OVER_LIMIT_KEY: &str = "  thick: over the limit";
 
 #[derive(Debug, Clone, Copy)]
 pub struct Chart {
@@ -187,6 +189,10 @@ impl ChartView<'_> {
             let text = format_args!("  -- {name} {}", Rounded(value));
             x += pixels(self.painter.print((x, top), columns_from(x), MUTED, text)) * advance;
         }
+        if references[0].is_some() && columns_from(x) > OVER_LIMIT_KEY.len() {
+            let text = format_args!("{OVER_LIMIT_KEY}");
+            self.painter.print((x, top), columns_from(x), MUTED, text);
+        }
         let (mut x, mut y) = (left, top + self.painter.line_height());
         for series in self.chart.series {
             let size = SWATCH * self.painter.scale;
@@ -202,7 +208,7 @@ impl ChartView<'_> {
             if self.area.legend_lines > 1 {
                 y += self.painter.line_height();
             } else {
-                x = text + pixels(printed + 2) * advance;
+                x = text + pixels(printed + 1) * advance;
             }
         }
     }
@@ -265,9 +271,20 @@ impl ChartView<'_> {
             plot.reference(value);
         }
         for (series, columns) in drawn() {
-            plot.line(columns, |b| series.level.of(b), series.color);
+            let limit = limit_of(series.metric, references);
+            plot.line(columns, |b| series.level.of(b), limit, series.color);
         }
     }
+}
+
+fn limit_of(metric: Metric, references: References) -> f32 {
+    let [budget, period] = references.map(|reference| reference.map(|(_, value)| value));
+    match metric {
+        Metric::Cpu | Metric::Gpu => budget,
+        Metric::FramePeriod => period.map(|period| period * MISSED_REFRESH),
+        _ => None,
+    }
+    .unwrap_or(f32::INFINITY)
 }
 
 fn unavailable(painter: &mut Painter, area: Rect, cause: &str) {
