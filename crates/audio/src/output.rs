@@ -20,7 +20,7 @@ pub enum OutputFault {
 }
 
 impl OutputFault {
-    const ALL: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::NoDevice,
         Self::DeviceUnavailable,
         Self::DeviceBusy,
@@ -53,6 +53,16 @@ pub enum OutputState {
     Down(OutputFault),
 }
 
+impl OutputState {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Live => "live",
+            Self::Down(fault) => fault.id(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputNotice {
     Rerouted,
@@ -80,7 +90,7 @@ pub enum MeasureGap {
 }
 
 impl MeasureGap {
-    const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::OutputClosed,
         Self::FirstWindow,
         Self::NoTimestamp,

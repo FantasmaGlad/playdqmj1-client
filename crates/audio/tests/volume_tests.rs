@@ -15,6 +15,7 @@ fn every_step_keeps_a_stable_id_and_a_strictly_louder_gain() -> Result<(), Strin
         assert_eq!(current.step(), step);
         assert_eq!(current.id(), (u32::from(step) * 5).to_string());
         assert_eq!(MasterVolume::from_id(current.id()), Some(current));
+        assert_eq!(current.percent().to_string(), current.id());
         if let Some(quieter) = previous {
             assert!(current.gain() > quieter);
         }

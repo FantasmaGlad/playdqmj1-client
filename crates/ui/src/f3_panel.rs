@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
-    Reading, Shown, Words, cause,
+    Reading, Shown, SynthesisLoad, Words, cause,
 };
 
 use crate::painter::{Painter, Rect, pixels};
@@ -10,6 +10,7 @@ use crate::text_flow::TextFlow;
 pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
 const MIB: f64 = 1_048_576.0;
+const PPM: f32 = 10_000.0;
 
 pub fn draw_panel(
     painter: &mut Painter,
@@ -145,16 +146,33 @@ fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 }
 
 fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
-    let audio = match &s.audio {
-        Ok(audio) => audio,
-        Err(cause) => {
-            flow.line()
-                .item(TEXT, format_args!("Audio n/a ({})", Words(cause)));
-            return;
-        }
+    let volume = &s.audio_volume_percent;
+    flow.line()
+        .item(TEXT, format_args!("Audio {}", Words(s.audio_output)))
+        .item(TEXT, format_args!("volume {}%", Shown(volume)));
+    let load = |ppm: fn(&SynthesisLoad) -> u32| map(&s.audio_load, |l| ppm(l) as f32 / PPM);
+    let (mean, peak) = (load(|l| l.mean_ppm), load(|l| l.max_ppm));
+    let latency = map(&s.audio_latency_us, |us| *us as f32 / 1_000.0);
+    match &s.audio_rates {
+        Ok(rates) => flow
+            .item(
+                TEXT,
+                format_args!("source {} kbit/s", rates.source_bits_per_second / 1_000),
+            )
+            .item(
+                TEXT,
+                format_args!("output {} kbit/s", rates.output_bits_per_second / 1_000),
+            ),
+        Err(cause) => flow.item(TEXT, format_args!("rate n/a ({})", Words(cause))),
+    };
+    flow.item(TEXT, format_args!("load {:.2}%", Shown(&mean)))
+        .item(TEXT, format_args!("peak {:.2}%", Shown(&peak)))
+        .item(TEXT, format_args!("latency {}", Milliseconds(&latency)));
+    let Ok(audio) = &s.audio else {
+        return;
     };
     flow.line()
-        .item(TEXT, format_args!("Audio seq {}", Shown(&audio.sseq_id)))
+        .item(TEXT, format_args!("Seq {}", Shown(&audio.sseq_id)))
         .item(TEXT, format_args!("bank {}", Shown(&audio.sbnk_id)))
         .item(TEXT, format_args!("{} ch", audio.active_channels))
         .item(TEXT, format_args!("{} Hz", audio.sample_rate))
@@ -189,7 +207,8 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
                 TEXT,
                 format_args!("instruments {}", audio.rejected_instruments),
             )
-            .item(TEXT, format_args!("missed notes {}", audio.missed_notes));
+            .item(TEXT, format_args!("missed notes {}", audio.missed_notes))
+            .item(TEXT, format_args!("missing waves {}", audio.missing_waves));
     }
 }
 

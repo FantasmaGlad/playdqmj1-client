@@ -1,5 +1,6 @@
 use core::fmt::Display;
 
+use playdqmj1_audio::{AudioRates, SynthesisLoad};
 use playdqmj1_gfx::SurfaceCounters;
 
 use crate::diagnostics::frame_times::FpsStats;
@@ -32,6 +33,7 @@ pub struct AudioStats {
     pub rejected_waves: u32,
     pub rejected_instruments: u32,
     pub missed_notes: u32,
+    pub missing_waves: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +96,11 @@ pub struct DebugSnapshot {
     pub vsync_mode: &'static str,
     pub texture_filter: &'static str,
     pub audio: Measure<AudioStats>,
+    pub audio_output: &'static str,
+    pub audio_volume_percent: Measure<u8>,
+    pub audio_load: Measure<SynthesisLoad>,
+    pub audio_latency_us: Measure<u32>,
+    pub audio_rates: Measure<AudioRates>,
     pub audio_rejected_commands: Measure<u32>,
     pub wasm_memory_bytes: Measure<u64>,
 }
@@ -139,6 +146,49 @@ impl Fields {
         self.measure(key, value, |json, value| json.fixed(key, value, digits))
     }
 
+    fn audio(self, s: &DebugSnapshot) -> Self {
+        let (audio, load, rates) = (s.audio, s.audio_load, s.audio_rates);
+        self.number("audio_sseq_id", audio.and_then(|a| a.sseq_id))
+            .number("audio_sbnk_id", audio.and_then(|a| a.sbnk_id))
+            .number("audio_active_channels", audio.map(|a| a.active_channels))
+            .number("audio_sample_rate", audio.map(|a| a.sample_rate))
+            .number("audio_underruns", audio.and_then(|a| a.output_underruns))
+            .string("audio_interpolation", audio.map(|a| a.interpolation))
+            .string("audio_pan_law", audio.map(|a| a.pan_law))
+            .number("audio_modulation", audio.map(|a| a.modulation))
+            .number("audio_rejected_commands", s.audio_rejected_commands)
+            .number("audio_rejected_waves", audio.map(|a| a.rejected_waves))
+            .number(
+                "audio_rejected_instruments",
+                audio.map(|a| a.rejected_instruments),
+            )
+            .number("audio_missed_notes", audio.map(|a| a.missed_notes))
+            .number("audio_missing_waves", audio.map(|a| a.missing_waves))
+            .string("audio_output", Ok(s.audio_output))
+            .number("audio_volume_percent", s.audio_volume_percent)
+            .fixed("audio_load_percent", load.map(|l| percent(l.mean_ppm)), 3)
+            .fixed(
+                "audio_load_max_percent",
+                load.map(|l| percent(l.max_ppm)),
+                3,
+            )
+            .fixed(
+                "audio_latency_ms",
+                s.audio_latency_us.map(|us| us as f32 / 1_000.0),
+                2,
+            )
+            .fixed(
+                "audio_source_kbit_s",
+                rates.map(|r| kilobits(r.source_bits_per_second)),
+                1,
+            )
+            .fixed(
+                "audio_output_kbit_s",
+                rates.map(|r| kilobits(r.output_bits_per_second)),
+                1,
+            )
+    }
+
     fn finish(self) -> String {
         let gaps = self
             .gaps
@@ -155,6 +205,14 @@ impl Fields {
     }
 }
 
+fn percent(ppm: u32) -> f32 {
+    ppm as f32 / 10_000.0
+}
+
+fn kilobits(bits: u64) -> f32 {
+    bits as f32 / 1_000.0
+}
+
 fn enough(low: Option<f32>) -> Reading {
     low.ok_or(cause::NOT_ENOUGH_FRAMES)
 }
@@ -169,7 +227,7 @@ impl DebugSnapshot {
         let model = borrowed(&self.model);
         let backend = borrowed(&self.gpu_backend).map(String::as_str);
         let adapter = borrowed(&self.gpu_adapter).map(String::as_str);
-        let (fps, surface, audio) = (self.fps, self.surface, self.audio);
+        let (fps, surface) = (self.fps, self.surface);
         let (counters, memory) = (self.surface_counters, self.gpu_memory);
         Fields {
             json: JsonObject::new(),
@@ -232,21 +290,7 @@ impl DebugSnapshot {
         .string("quality_preset", Ok(self.quality_preset))
         .string("vsync_mode", Ok(self.vsync_mode))
         .string("texture_filter", Ok(self.texture_filter))
-        .number("audio_sseq_id", audio.and_then(|a| a.sseq_id))
-        .number("audio_sbnk_id", audio.and_then(|a| a.sbnk_id))
-        .number("audio_active_channels", audio.map(|a| a.active_channels))
-        .number("audio_sample_rate", audio.map(|a| a.sample_rate))
-        .number("audio_underruns", audio.and_then(|a| a.output_underruns))
-        .string("audio_interpolation", audio.map(|a| a.interpolation))
-        .string("audio_pan_law", audio.map(|a| a.pan_law))
-        .number("audio_modulation", audio.map(|a| a.modulation))
-        .number("audio_rejected_commands", self.audio_rejected_commands)
-        .number("audio_rejected_waves", audio.map(|a| a.rejected_waves))
-        .number(
-            "audio_rejected_instruments",
-            audio.map(|a| a.rejected_instruments),
-        )
-        .number("audio_missed_notes", audio.map(|a| a.missed_notes))
+        .audio(self)
         .measure(
             "camera_target",
             model.map(|m| m.camera_target),

@@ -1,9 +1,13 @@
 use core::fmt;
 
+use playdqmj1_audio::{MeasureGap, OutputFault};
+
 pub type Measure<T> = Result<T, &'static str>;
 pub type Reading = Measure<f32>;
 
 pub mod cause {
+    use super::{MeasureGap, OutputFault};
+
     pub const NO_FRAME: &str = "no_frame";
     pub const AFTER_PAUSE: &str = "after_pause";
     pub const NOT_ENOUGH_FRAMES: &str = "not_enough_frames";
@@ -22,7 +26,7 @@ pub mod cause {
     pub const NATIVE_TARGET: &str = "native_target";
     pub const F3_CLOSED: &str = "f3_closed";
 
-    pub const SNAPSHOT: [&str; 16] = [
+    const OWN: [&str; 16] = [
         NO_FRAME,
         AFTER_PAUSE,
         NOT_ENOUGH_FRAMES,
@@ -40,6 +44,12 @@ pub mod cause {
         NOT_REPORTED,
         NATIVE_TARGET,
     ];
+
+    pub fn snapshot() -> impl Iterator<Item = &'static str> {
+        OWN.into_iter()
+            .chain(MeasureGap::ALL.map(MeasureGap::id))
+            .chain(OutputFault::ALL.map(OutputFault::id))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

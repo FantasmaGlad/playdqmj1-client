@@ -3,7 +3,7 @@ mod snapshot;
 
 pub use snapshot::PlatformReport;
 
-use audio::playable_sequences;
+use audio::{RateWindow, playable_sequences};
 
 use core::fmt;
 
@@ -118,6 +118,7 @@ pub struct Session {
     pub orbit: Orbit,
     audio_outbox: Vec<AudioCommand>,
     audio_report: Option<PlayerReport>,
+    audio_rates: RateWindow,
     pub log: EventLog,
     pub frame_times: FrameTimes,
     pub costs: CostTable,
@@ -153,6 +154,7 @@ impl Session {
                 AudioCommand::SetMasterVolume(Settings::default().volume),
             ],
             audio_report: None,
+            audio_rates: RateWindow::default(),
             log: EventLog::default(),
             frame_times: FrameTimes::default(),
             costs: CostTable::default(),

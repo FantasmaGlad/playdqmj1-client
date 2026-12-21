@@ -6,6 +6,8 @@ pub mod measure;
 pub mod report;
 pub mod snapshot;
 
+pub use playdqmj1_audio::{AudioRates, SynthesisLoad};
+
 pub use cost::{CostConditions, CostTable, FrameCost, OptionCost, SETTLE_FRAMES, SETTLE_MS};
 pub use frame_times::{FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES};
 pub use history::{

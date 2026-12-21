@@ -1,15 +1,46 @@
 use std::sync::Arc;
 
 use playdqmj1_audio::{
-    AudioCommand, ExtractError, OutputReport, OutputState, PlayerReport, PreparedSequence,
-    extract_sequence,
+    AudioCommand, AudioRates, ExtractError, MeasureGap, OutputReport, OutputState, PlayerReport,
+    PreparedSequence, extract_sequence,
 };
 use playdqmj1_core::formats::audio::{SDAT_HEADER_LEN, SdatIndex};
 
 use super::Session;
+use crate::diagnostics::{Measure, cause};
 use crate::rom_store::RomStore;
 
 const MIN_SEQUENCE_BYTES: usize = 64;
+const RATE_WINDOWS_PER_SECOND: u64 = 4;
+const PPM_PER_PERCENT: f32 = 10_000.0;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct RateWindow {
+    base: Option<PlayerReport>,
+    rates: Option<AudioRates>,
+}
+
+impl RateWindow {
+    fn follow(&mut self, report: &PlayerReport) {
+        let frames = |report: &PlayerReport| report.metrics.map(|m| m.frames_rendered);
+        let elapsed = self.base.as_ref().and_then(frames).and_then(|then| {
+            let now = frames(report)?;
+            now.checked_sub(then)
+        });
+        let Some(elapsed) = elapsed else {
+            *self = Self {
+                base: report.metrics.is_some().then_some(*report),
+                rates: None,
+            };
+            return;
+        };
+        let rate = report.metrics.map_or(0, |m| u64::from(m.sample_rate));
+        if elapsed * RATE_WINDOWS_PER_SECOND >= rate {
+            self.rates = self.base.and_then(|base| report.rates_since(&base));
+            self.base = Some(*report);
+        }
+    }
+}
 
 impl Session {
     pub fn sequences(&self) -> &[(usize, String)] {
@@ -57,8 +88,33 @@ impl Session {
 
     pub fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
         self.log_output_change(self.audio_output(), report.output);
+        self.audio_rates.follow(&report);
         self.audio_report = Some(report);
         self.audio_underruns = underruns;
+        self.readings.audio_load_percent = report
+            .output
+            .load
+            .map(|load| load.mean_ppm as f32 / PPM_PER_PERCENT)
+            .map_err(MeasureGap::id);
+        self.readings.audio_rate_kbit_s = self
+            .audio_rates()
+            .map(|rates| rates.source_bits_per_second as f32 / 1000.0);
+    }
+
+    pub fn audio_rates(&self) -> Measure<AudioRates> {
+        match self.audio_rates.rates {
+            Some(rates) => Ok(rates),
+            None if self.audio_metrics().is_some() => Err(MeasureGap::FirstWindow.id()),
+            None => Err(self.audio_gap()),
+        }
+    }
+
+    pub fn audio_gap(&self) -> &'static str {
+        match self.audio_report.map(|report| report.output.state) {
+            Some(OutputState::Closed) => MeasureGap::OutputClosed.id(),
+            Some(OutputState::Down(fault)) => fault.id(),
+            Some(OutputState::Live) | None => cause::NO_AUDIO_REPORT,
+        }
     }
 
     pub fn audio_output(&self) -> OutputReport {
@@ -141,9 +197,54 @@ pub(super) fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
 
 #[cfg(test)]
 mod tests {
-    use playdqmj1_audio::{OutputFault, OutputNotice};
+    use playdqmj1_audio::{AudioPlayer, OutputFault, OutputNotice, SynthesisLoad};
 
     use super::*;
+
+    fn played(frames_rendered: u64, source_bits: u64) -> PlayerReport {
+        let player = AudioPlayer::new(48_000);
+        let mut report = player.report();
+        report.output = OutputReport {
+            load: Ok(SynthesisLoad {
+                mean_ppm: 5_000,
+                max_ppm: 9_000,
+            }),
+            ..OutputReport::without_measures(OutputState::Live)
+        };
+        if let Some(metrics) = report.metrics.as_mut() {
+            metrics.frames_rendered = frames_rendered;
+            metrics.source_bits = source_bits;
+        }
+        report
+    }
+
+    #[test]
+    fn rates_cover_a_quarter_of_a_second_and_name_why_they_are_missing() {
+        let mut session = Session::new(0);
+        assert_eq!(session.audio_rates(), Err("no_audio_report"));
+        session.report_audio(played(1_000, 0), None);
+        session.report_audio(played(12_999, 90_000), None);
+        assert_eq!(session.audio_rates(), Err("first_window_incomplete"));
+        session.report_audio(played(13_000, 100_000), None);
+        let expected = AudioRates {
+            output_bits_per_second: 3_072_000,
+            source_bits_per_second: 400_000,
+        };
+        assert_eq!(session.audio_rates(), Ok(expected));
+        assert_eq!(session.readings.audio_rate_kbit_s, Ok(400.0));
+        assert_eq!(session.readings.audio_load_percent, Ok(0.5));
+        session.report_audio(played(14_000, 100_000), None);
+        assert_eq!(session.audio_rates(), Ok(expected));
+        session.report_audio(played(500, 0), None);
+        assert_eq!(session.audio_rates(), Err("first_window_incomplete"));
+        let down = PlayerReport {
+            output: OutputReport::without_measures(OutputState::Down(OutputFault::NoDevice)),
+            ..PlayerReport::default()
+        };
+        session.report_audio(down, None);
+        assert_eq!(session.audio_rates(), Err("no_default_device"));
+        assert_eq!(session.readings.audio_load_percent, Err("output_closed"));
+    }
 
     #[test]
     fn output_changes_are_logged_once_and_a_lost_output_drops_its_measures() {

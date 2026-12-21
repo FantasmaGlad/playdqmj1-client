@@ -102,6 +102,13 @@
             "audio_rejected_waves",
             "audio_rejected_instruments",
             "audio_missed_notes",
+            "audio_missing_waves",
+            "audio_volume_percent",
+            "audio_load_percent",
+            "audio_load_max_percent",
+            "audio_latency_ms",
+            "audio_source_kbit_s",
+            "audio_output_kbit_s",
             "camera_target",
             "wasm_memory_bytes"
           ]
@@ -124,7 +131,20 @@
             "no_sequence",
             "no_audio_report",
             "not_reported",
-            "native_target"
+            "native_target",
+            "output_closed",
+            "first_window_incomplete",
+            "no_playback_timestamp",
+            "no_clock_in_audio_worklet",
+            "measured_by_page",
+            "no_default_device",
+            "device_unavailable",
+            "device_busy",
+            "host_unavailable",
+            "permission_denied",
+            "unsupported_config",
+            "stream_failed",
+            "stream_stalled"
           ]
         }
       },
@@ -515,6 +535,70 @@
           ],
           "minimum": 0
         },
+        "audio_missing_waves": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_output": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "live",
+            "no_default_device",
+            "device_unavailable",
+            "device_busy",
+            "host_unavailable",
+            "permission_denied",
+            "unsupported_config",
+            "stream_failed",
+            "stream_stalled"
+          ]
+        },
+        "audio_volume_percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_load_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_load_max_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_latency_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_source_kbit_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_output_kbit_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
         "camera_target": {
           "type": [
             "array",
@@ -598,6 +682,14 @@
         "audio_rejected_waves",
         "audio_rejected_instruments",
         "audio_missed_notes",
+        "audio_missing_waves",
+        "audio_output",
+        "audio_volume_percent",
+        "audio_load_percent",
+        "audio_load_max_percent",
+        "audio_latency_ms",
+        "audio_source_kbit_s",
+        "audio_output_kbit_s",
         "camera_target",
         "wasm_memory_bytes",
         "unavailable"

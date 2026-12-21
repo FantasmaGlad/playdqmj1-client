@@ -4,8 +4,8 @@ use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract::{copy_snapshot_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure, ModelStats, RomStats,
-    SurfaceStats, cause,
+    AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure,
+    ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
 use playdqmj1_engine::{
     DisplayMode, FrameStats, MasterVolume, ModelSummary, PlatformReport, QualityPreset, RomSummary,
@@ -371,6 +371,18 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             rejected_waves: 8,
             rejected_instruments: 9,
             missed_notes: 10,
+            missing_waves: 12,
+        }),
+        audio_output: "live",
+        audio_volume_percent: Ok(85),
+        audio_load: Ok(SynthesisLoad {
+            mean_ppm: 3_100,
+            max_ppm: 12_500,
+        }),
+        audio_latency_us: Ok(21_340),
+        audio_rates: Ok(AudioRates {
+            output_bits_per_second: 3_072_000,
+            source_bits_per_second: 267_432,
         }),
         audio_rejected_commands: Ok(11),
         wasm_memory_bytes: Ok(33_554_432),
@@ -437,6 +449,14 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"audio_rejected_instruments\":9",
         "\"audio_missed_notes\":10",
         "\"audio_rejected_commands\":11",
+        "\"audio_missing_waves\":12",
+        "\"audio_output\":\"live\"",
+        "\"audio_volume_percent\":85",
+        "\"audio_load_percent\":0.310",
+        "\"audio_load_max_percent\":1.250",
+        "\"audio_latency_ms\":21.34",
+        "\"audio_source_kbit_s\":267.4",
+        "\"audio_output_kbit_s\":3072.0",
         "\"wasm_memory_bytes\":33554432",
         "\"camera_target\":[1.000,2.000,3.000]",
     ] {
@@ -499,6 +519,10 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
 fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String> {
     let mut snap = measured_snapshot(Ok(FULL_FPS));
     snap.audio = Err(cause::NO_AUDIO_REPORT);
+    snap.audio_volume_percent = Err(cause::NO_AUDIO_REPORT);
+    snap.audio_load = Err("output_closed");
+    snap.audio_latency_us = Err("output_closed");
+    snap.audio_rates = Err(cause::NO_AUDIO_REPORT);
     let json = snap.to_json();
     assert_gaps_match_nulls(&json)?;
     for key in [
@@ -510,6 +534,13 @@ fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String>
         "audio_interpolation",
         "audio_pan_law",
         "audio_modulation",
+        "audio_missing_waves",
+        "audio_volume_percent",
+        "audio_load_percent",
+        "audio_load_max_percent",
+        "audio_latency_ms",
+        "audio_source_kbit_s",
+        "audio_output_kbit_s",
     ] {
         let expected = format!("\"{key}\":null");
         assert!(json.contains(&expected), "{expected} missing from {json}");
@@ -598,7 +629,7 @@ fn schema_lists_exactly_the_snapshot_causes() -> Result<(), String> {
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    assert_eq!(listed, cause::SNAPSHOT);
+    assert_eq!(listed, cause::snapshot().collect::<Vec<&str>>());
     Ok(())
 }
 

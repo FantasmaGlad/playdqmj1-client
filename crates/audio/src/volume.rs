@@ -23,6 +23,10 @@ impl MasterVolume {
         self.0
     }
 
+    pub const fn percent(self) -> u8 {
+        self.0 * (100 / Self::MAX_STEP)
+    }
+
     pub const fn id(self) -> &'static str {
         IDS[self.0 as usize]
     }

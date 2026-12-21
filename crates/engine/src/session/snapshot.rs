@@ -1,3 +1,5 @@
+use playdqmj1_audio::{MasterVolume, MeasureGap};
+
 use crate::BUILD_VERSION;
 use crate::diagnostics::{
     AudioStats, DebugSnapshot, GpuReport, Measure, ModelStats, Reading, SurfaceStats, cause,
@@ -68,6 +70,11 @@ impl Session {
             vsync_mode: settings.vsync.id(),
             texture_filter: self.filter().as_str(),
             audio: self.audio_stats(),
+            audio_output: self.audio_output().state.id(),
+            audio_volume_percent: self.audio_volume_percent(),
+            audio_load: self.audio_output().load.map_err(MeasureGap::id),
+            audio_latency_us: self.audio_output().latency_us.map_err(MeasureGap::id),
+            audio_rates: self.audio_rates(),
             audio_rejected_commands: self
                 .audio_report
                 .map(|report| report.rejected_commands)
@@ -120,7 +127,7 @@ impl Session {
     }
 
     fn audio_stats(&self) -> Measure<AudioStats> {
-        let audio = self.audio_metrics().ok_or(cause::NO_AUDIO_REPORT)?;
+        let audio = self.audio_metrics().ok_or(self.audio_gap())?;
         Ok(AudioStats {
             sseq_id: audio.active_sseq_id.ok_or(cause::NO_SEQUENCE),
             sbnk_id: audio.active_sbnk_id.ok_or(cause::NO_SEQUENCE),
@@ -133,6 +140,14 @@ impl Session {
             rejected_waves: audio.rejected_waves,
             rejected_instruments: audio.rejected_instruments,
             missed_notes: audio.missed_notes,
+            missing_waves: audio.missing_waves,
         })
+    }
+
+    fn audio_volume_percent(&self) -> Measure<u8> {
+        self.audio_report
+            .and_then(|report| report.master_volume)
+            .map(MasterVolume::percent)
+            .ok_or(self.audio_gap())
     }
 }
