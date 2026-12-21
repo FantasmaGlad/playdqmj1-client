@@ -3,6 +3,7 @@ pub mod context;
 pub mod gpu_model;
 pub mod math;
 pub mod model;
+pub mod overlay;
 pub mod pipeline;
 pub mod surface;
 pub mod timing;
@@ -16,6 +17,7 @@ pub use model::{
     Bounds, Draw, IndexData, MaterialState, MaterialTextures, MeshError, ModelMesh, Vertex,
     build_model_mesh, decode_material_textures,
 };
+pub use overlay::{MaskImage, OVERLAY_SHADER_WGSL, OverlayPipeline, OverlayVertex};
 pub use pipeline::{
     COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT, DEPTH_FORMAT, DEPTH_TEXEL_BYTES, DS_SHADER_WGSL,
     DepthTarget, DsPipeline, FilterMode, SceneUniforms, VIEW_SLOTS,

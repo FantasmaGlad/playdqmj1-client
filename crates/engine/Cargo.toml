@@ -7,8 +7,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+playdqmj1-audio = { version = "0.1.0", path = "../audio" }
 playdqmj1-core.workspace = true
 playdqmj1-gfx = { version = "0.1.0", path = "../gfx" }
+
+[dev-dependencies]
+serde_json = "1.0.145"
 
 [lints]
 workspace = true

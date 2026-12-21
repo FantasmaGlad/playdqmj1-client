@@ -4,7 +4,7 @@ pub const DEFAULT_MAX_CATCH_UP: u32 = 4;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const FRAME_UNIT: u128 = DS_FRAME_CYCLES * NANOS_PER_SECOND;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameSteps {
     pub steps: u32,
     pub alpha: f32,

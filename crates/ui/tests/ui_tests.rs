@@ -1,189 +1,190 @@
+use playdqmj1_engine::diagnostics::CostTable;
+use playdqmj1_engine::{
+    DisplayMode, Key, PlatformReport, QualityPreset, Session, SettingChange, SettingKind, Settings,
+    VsyncMode,
+};
 use playdqmj1_ui::{
-    AudioStats, DebugOverlay, DebugSnapshot, F3Action, F3Shortcut, FRAME_RING_LEN, FpsStats,
-    FrameTimeRing, GpuMemoryStats, SurfaceStats,
+    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, Painter, UiEvent,
 };
 
-#[test]
-fn f3_shortcuts_toggle_all_debug_flags_and_clear_log() -> Result<(), String> {
-    let mut overlay = DebugOverlay::new();
-    overlay.push_log(String::from("boot"));
-    assert_eq!(overlay.log_lines.len(), 1);
-
-    let combos = [
-        ("F3", F3Action::StateChanged),
-        ("F3+P", F3Action::StateChanged),
-        ("F3+G", F3Action::StateChanged),
-        ("F3+B", F3Action::StateChanged),
-        ("F3+R", F3Action::StateChanged),
-        ("F3+C", F3Action::CopyJson),
-        ("F3+D", F3Action::ClearedLog),
-    ];
-    for (combo, expected) in combos {
-        let shortcut =
-            F3Shortcut::from_combo(combo).ok_or_else(|| format!("unknown combo {combo}"))?;
-        assert_eq!(overlay.handle_shortcut(shortcut), expected);
-    }
-
-    assert!(overlay.flags.visible);
-    assert!(overlay.flags.show_graphs);
-    assert!(overlay.flags.show_grid);
-    assert!(overlay.flags.show_hitboxes);
-    assert!(overlay.flags.show_replay);
-    assert_eq!(overlay.log_lines.len(), 0);
-    Ok(())
+fn frontend() -> Frontend {
+    Frontend::new(Session::new(48_000, 0))
 }
 
-fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
-    DebugSnapshot {
-        version: String::from("0.1.0+abcdef0"),
-        target: "wasm32",
-        rom_region: String::from("AJRP"),
-        rom_sha256_prefix: String::from("9c6295eb"),
-        rom_files: 2_048,
-        instance_id: 0,
-        frame_index: 120,
-        gpu_backend: String::from("BrowserWebGpu"),
-        gpu_adapter: String::from("GPU \"Test\""),
-        fps,
-        cpu_ms: 1.25,
-        cpu_scope: "tick_frame call",
-        gpu_ms: Some(0.75),
-        gpu_timing: "timestamp_query",
-        draw_calls: Some(1),
-        triangles: Some(4_096),
-        ds_frames: 120,
-        ds_frames_dropped: 3,
-        surface_skipped: 0,
-        surface_reconfigured: 1,
-        gpu_memory: Some(GpuMemoryStats {
-            textures: 3,
-            allocated_bytes: 3_686_512,
-        }),
-        model_path: String::from("data/model.nsbmd"),
-        model_triangles: 4_096,
-        model_textures: 4,
-        surface: Some(SurfaceStats {
-            width: 1280,
-            height: 720,
-            dpi_scale: 1.0,
-        }),
-        display_mode: "adaptive",
-        quality_preset: "ultra",
-        vsync_mode: "unlocked",
-        texture_filter: "linear",
-        audio: AudioStats {
-            sseq_id: Some(1),
-            sbnk_id: Some(1),
-            active_channels: 8,
-            sample_rate: 48_000,
-            output_underruns: Some(2),
-            interpolation: "4-point cubic",
-            pan_law: "equal-power",
-            modulation: true,
+fn report() -> PlatformReport {
+    PlatformReport {
+        target: "native",
+        cpu_scope: "tick_frame",
+        gpu: None,
+        surface: None,
+        memory_bytes: None,
+    }
+}
+
+#[test]
+fn embedded_atlas_holds_ascii_latin_and_a_solid_cell() {
+    let atlas = FontAtlas::embedded();
+    let image = atlas.image();
+    assert_eq!(image.width, 16 * GLYPH_SIZE);
+    assert_eq!(image.height, 13 * GLYPH_SIZE);
+    assert_eq!(image.coverage.len(), (image.width * image.height) as usize);
+    let covered = |uv: playdqmj1_ui::GlyphUv| {
+        let x0 = (uv.min[0] * image.width as f32) as u32;
+        let y0 = (uv.min[1] * image.height as f32) as u32;
+        (0..GLYPH_SIZE)
+            .flat_map(|dy| (0..GLYPH_SIZE).map(move |dx| (dx, dy)))
+            .filter(|(dx, dy)| image.coverage[((y0 + dy) * image.width + x0 + dx) as usize] > 0)
+            .count()
+    };
+    assert_eq!(covered(atlas.glyph(' ')), 0);
+    assert!(covered(atlas.glyph('A')) > 10);
+    assert!(covered(atlas.glyph('\u{e9}')) > 5);
+    assert_eq!(atlas.glyph('\u{3042}'), atlas.glyph('?'));
+    let solid = atlas.solid();
+    assert_eq!(solid.min, solid.max);
+}
+
+#[test]
+fn painter_emits_two_triangles_per_visible_glyph_and_rect() {
+    let mut painter = Painter::new(FontAtlas::embedded());
+    painter.scale = 2.0;
+    let width = painter.text(4.0, 4.0, "F3 ok", [255; 4]);
+    assert!((width - 5.0 * 16.0).abs() < f32::EPSILON);
+    assert_eq!(painter.vertices().len(), 4 * 6);
+    painter.rect(
+        playdqmj1_ui::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
         },
-        camera_target: Some([1.0, 2.0, 3.0]),
-        wasm_memory_bytes: Some(33_554_432),
-    }
+        [0, 0, 0, 128],
+    );
+    assert_eq!(painter.vertices().len(), 5 * 6);
+    painter.clear();
+    assert_eq!(painter.vertices().len(), 0);
 }
 
 #[test]
-fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
-    let mut ring = FrameTimeRing::new();
-    for i in 0..120u16 {
-        let ms = if i == 119 { 20.0 } else { 4.166 };
-        ring.push(ms);
-    }
-    let stats = ring
-        .fps_stats()
-        .ok_or_else(|| String::from("a filled ring must report fps"))?;
-    assert!((stats.instant - 50.0).abs() < 0.5);
-    assert!((stats.min - 50.0).abs() < 0.5);
-    assert!(stats.one_percent_low <= 241.0);
-
-    let json = measured_snapshot(Some(stats)).to_json();
-    assert!(json.starts_with('{'));
-    assert!(json.ends_with('}'));
-    for expected in [
-        "\"rom_region\":\"AJRP\"",
-        "\"quality_preset\":\"ultra\"",
-        "\"vsync_mode\":\"unlocked\"",
-        "\"ds_frames_dropped\":3",
-        "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
-        "\"gpu_ms\":0.750",
-        "\"gpu_timing\":\"timestamp_query\"",
-        "\"draw_calls\":1",
-        "\"gpu_allocated_bytes\":3686512",
-        "\"audio_underruns\":2",
-        "\"texture_filter\":\"linear\"",
-        "\"audio_interpolation\":\"4-point cubic\"",
-        "\"audio_modulation\":true",
-        "\"wasm_memory_bytes\":33554432",
-        "\"camera_target\":[1.000,2.000,3.000]",
-    ] {
-        assert!(json.contains(expected), "{expected} missing from {json}");
-    }
-    Ok(())
+fn f3_alone_toggles_and_f3_chords_do_not() {
+    let mut chord = F3Chord::default();
+    chord.press();
+    assert!(chord.release());
+    chord.press();
+    assert_eq!(
+        chord.combine(Key::Letter(b'P')),
+        Some(F3Shortcut::ToggleGraphs)
+    );
+    assert!(!chord.release());
+    assert_eq!(chord.combine(Key::Letter(b'P')), None);
+    chord.press();
+    assert_eq!(chord.combine(Key::Letter(b'Z')), None);
+    assert!(chord.release());
 }
 
 #[test]
-fn full_ring_reports_tail_lows_and_frame_jitter() -> Result<(), String> {
-    let mut ring = FrameTimeRing::new();
-    for i in 0..FRAME_RING_LEN + 10 {
-        ring.push(if i % 200 == 0 { 50.0 } else { 10.0 });
-    }
-    let stats = ring
-        .fps_stats()
-        .ok_or_else(|| String::from("filled ring"))?;
-    assert_eq!(stats.samples, FRAME_RING_LEN);
-    assert!((stats.one_percent_low - 100.0).abs() < 0.01);
-    assert!((stats.point_one_percent_low - 20.0).abs() < 0.01);
-    assert!((stats.jitter_ms - 400.0 / 999.0).abs() < 0.001);
-    Ok(())
+fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
+    let mut ui = frontend();
+    ui.session.log.push("boot");
+    ui.build_overlay(None, (1280, 720));
+    assert_eq!(ui.overlay().len(), 0);
+    assert_eq!(ui.key_down(Key::F3), None);
+    ui.key_up(Key::F3);
+    assert!(ui.flags.visible);
+    let snapshot = ui.session.snapshot(report());
+    ui.build_overlay(Some(&snapshot), (1280, 720));
+    let panel = ui.overlay().len();
+    assert!(panel > 0);
+    ui.key_down(Key::F3);
+    assert_eq!(ui.key_down(Key::Letter(b'C')), Some(UiEvent::CopySnapshot));
+    assert_eq!(ui.key_down(Key::Letter(b'P')), None);
+    assert_eq!(ui.key_down(Key::Letter(b'D')), None);
+    ui.key_up(Key::F3);
+    assert!(ui.flags.visible);
+    assert!(ui.flags.show_graphs);
+    assert!(ui.session.log.is_empty());
+    ui.session.advance(16.0, 1.0);
+    ui.build_overlay(Some(&snapshot), (1280, 720));
+    let with_graph = ui.overlay().len();
+    ui.key_down(Key::F3);
+    ui.key_down(Key::Letter(b'P'));
+    ui.key_up(Key::F3);
+    ui.build_overlay(Some(&snapshot), (1280, 720));
+    assert!(ui.overlay().len() < with_graph);
+    assert!(ui.overlay().len() < panel);
 }
 
 #[test]
-fn empty_frame_ring_reports_no_fps() {
-    assert_eq!(FrameTimeRing::new().fps_stats(), None);
+fn esc_menu_cycles_settings_and_reports_each_change() {
+    let mut ui = frontend();
+    assert_eq!(ui.key_down(Key::Right), None);
+    assert_eq!(ui.key_down(Key::Escape), None);
+    assert!(ui.menu.open);
+    assert_eq!(
+        ui.key_down(Key::Right),
+        Some(UiEvent::SettingChanged(SettingChange::Display(
+            DisplayMode::ClassicDs
+        )))
+    );
+    assert_eq!(ui.session.settings().display, DisplayMode::ClassicDs);
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(
+        ui.key_down(Key::Left),
+        Some(UiEvent::SettingChanged(SettingChange::Quality(
+            QualityPreset::High
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(
+        ui.key_down(Key::Enter),
+        Some(UiEvent::SettingChanged(SettingChange::Vsync(
+            VsyncMode::Unlocked
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.menu.selected(), SettingKind::Display);
+    ui.build_overlay(None, (1280, 720));
+    assert_ne!(ui.overlay().len(), 0);
+    assert_eq!(ui.key_down(Key::Escape), None);
+    assert!(!ui.menu.open);
 }
 
 #[test]
-fn missing_measurements_serialize_as_null_with_their_cause() {
-    let mut snap = measured_snapshot(None);
-    snap.gpu_ms = None;
-    snap.gpu_timing = "unsupported";
-    snap.draw_calls = None;
-    snap.triangles = None;
-    snap.gpu_memory = None;
-    snap.surface = None;
-    snap.audio.output_underruns = None;
-    snap.wasm_memory_bytes = None;
-    snap.camera_target = None;
-    let json = snap.to_json();
-    for expected in [
-        "\"fps_instant\":null",
-        "\"gpu_ms\":null",
-        "\"gpu_timing\":\"unsupported\"",
-        "\"draw_calls\":null",
-        "\"triangles\":null",
-        "\"gpu_allocated_bytes\":null",
-        "\"width\":null",
-        "\"audio_underruns\":null",
-        "\"wasm_memory_bytes\":null",
-        "\"camera_target\":null",
-    ] {
-        assert!(json.contains(expected), "{expected} missing from {json}");
+fn menu_wraps_both_directions() {
+    let mut menu = EscMenu::default();
+    let settings = Settings::default();
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), SettingKind::Vsync);
+    assert_eq!(
+        menu.handle(Key::Left, settings),
+        Some(SettingChange::Vsync(VsyncMode::Unlocked))
+    );
+    assert_eq!(
+        settings.cycled(SettingKind::Display, false),
+        SettingChange::Display(DisplayMode::DualWindow)
+    );
+}
+
+#[test]
+fn option_costs_follow_the_active_values_only() {
+    let mut costs = CostTable::default();
+    let mut settings = Settings::default();
+    for _ in 0..10 {
+        costs.record(&settings, 2.0, Some(1.0));
     }
-    for removed in [
-        "rng_seed",
-        "rng_calls",
-        "battle_turn",
-        "league",
-        "replay_active",
-        "net_rtt_ms",
-        "heap_mib",
-        "opfs_cached_assets",
-        "control_bridge",
-    ] {
-        assert!(!json.contains(removed), "{removed} has no producer");
-    }
+    settings.apply(SettingChange::Quality(QualityPreset::Classic));
+    costs.record(&settings, 4.0, None);
+    let ultra = costs
+        .get(SettingKind::Quality, "ultra")
+        .map(|c| (c.frames, c.cpu_ms, c.gpu_ms));
+    assert_eq!(ultra, Some((10, 2.0, Some(1.0))));
+    let classic = costs
+        .get(SettingKind::Quality, "classic")
+        .map(|c| (c.frames, c.cpu_ms, c.gpu_ms));
+    assert_eq!(classic, Some((1, 4.0, None)));
+    assert_eq!(costs.get(SettingKind::Quality, "high"), None);
+    let adaptive = costs
+        .get(SettingKind::Display, "adaptive")
+        .map(|c| c.frames);
+    assert_eq!(adaptive, Some(11));
 }

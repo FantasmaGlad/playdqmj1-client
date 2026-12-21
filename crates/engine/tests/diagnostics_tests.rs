@@ -1,0 +1,248 @@
+use playdqmj1_engine::diagnostics::report::gpu_json;
+use playdqmj1_engine::diagnostics::{
+    AudioStats, DebugSnapshot, FRAME_RING_LEN, FpsStats, FrameTimeRing, GpuMemoryStats, JsonObject,
+    SurfaceStats, escape_json, sha256_prefix, sha256_prefix_from_hex,
+};
+use playdqmj1_engine::{ModelSummary, RomSummary};
+
+#[test]
+fn escape_json_keeps_control_characters_as_unicode_escapes() {
+    assert_eq!(escape_json("a\"b\\c"), "a\\\"b\\\\c");
+    assert_eq!(
+        escape_json("x\u{1}y\u{1f}z\u{7f}"),
+        "x\\u0001y\\u001fz\\u007f"
+    );
+    assert_eq!(
+        escape_json("line\nfeed\ttab\rret"),
+        "line\\nfeed\\ttab\\rret"
+    );
+}
+
+#[test]
+fn rom_summary_escapes_rom_supplied_strings() {
+    assert_eq!(
+        RomSummary {
+            region: "eur",
+            game_code: String::from("AJ\"P"),
+            models: 3,
+            sequences: 2,
+        }
+        .to_json(),
+        "{\"region\":\"eur\",\"game_code\":\"AJ\\\"P\",\"models\":3,\"sequences\":2}"
+    );
+}
+
+#[test]
+fn model_report_escapes_nitrofs_paths() {
+    assert_eq!(
+        ModelSummary {
+            label: String::from("data/a\"b\\c.nsbmd"),
+            triangles: 12,
+            textures: 1,
+        }
+        .to_json(),
+        "{\"model\":\"data/a\\\"b\\\\c.nsbmd\",\"triangles\":12,\"textures\":1}"
+    );
+}
+
+#[test]
+fn gpu_report_escapes_adapter_names() {
+    assert_eq!(
+        gpu_json("WebGPU", "Vendor \"X\"\u{2}"),
+        "{\"backend\":\"WebGPU\",\"adapter\":\"Vendor \\\"X\\\"\\u0002\"}"
+    );
+}
+
+#[test]
+fn sha256_prefix_is_first_four_bytes_in_lowercase_hex() {
+    let mut digest = [0u8; 32];
+    digest[..5].copy_from_slice(&[0x9c, 0x62, 0x95, 0xeb, 0xff]);
+    assert_eq!(sha256_prefix(&digest), "9c6295eb");
+}
+
+#[test]
+fn sha256_hex_is_validated_before_use() {
+    let full = "9C6295EB".to_owned() + &"0".repeat(56);
+    assert_eq!(sha256_prefix_from_hex(&full).as_deref(), Some("9c6295eb"));
+    for bad in [
+        String::new(),
+        "9c6295eb".to_owned(),
+        "g".repeat(64),
+        "0".repeat(63),
+        "0".repeat(65),
+        "\u{e9}".repeat(32),
+    ] {
+        assert_eq!(sha256_prefix_from_hex(&bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn json_object_writes_non_finite_numbers_as_null() {
+    let json = JsonObject::new()
+        .fixed("nan", f32::NAN, 2)
+        .fixed("inf", f32::INFINITY, 2)
+        .fixed("ok", 1.5, 2)
+        .fixed_array("v", &[1.0, f32::NAN], 1)
+        .opt_number("none", None::<u32>)
+        .finish();
+    assert_eq!(
+        json,
+        "{\"nan\":null,\"inf\":null,\"ok\":1.50,\"v\":[1.0,null],\"none\":null}"
+    );
+}
+
+fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
+    DebugSnapshot {
+        version: String::from("0.1.0+abcdef0"),
+        target: "wasm32",
+        rom_region: String::from("AJRP"),
+        rom_sha256_prefix: String::from("9c6295eb"),
+        rom_files: 2_048,
+        instance_id: 0,
+        frame_index: 120,
+        gpu_backend: String::from("BrowserWebGpu"),
+        gpu_adapter: String::from("GPU \"Test\""),
+        fps,
+        cpu_ms: 1.25,
+        cpu_scope: "tick_frame call",
+        gpu_ms: Some(0.75),
+        gpu_timing: "timestamp_query",
+        draw_calls: Some(1),
+        triangles: Some(4_096),
+        overlay_triangles: Some(640),
+        ds_frames: 120,
+        ds_frames_dropped: 3,
+        surface_skipped: 0,
+        surface_reconfigured: 1,
+        gpu_memory: Some(GpuMemoryStats {
+            textures: 3,
+            allocated_bytes: 3_686_512,
+        }),
+        model_path: String::from("data/model.nsbmd"),
+        model_triangles: 4_096,
+        model_textures: 4,
+        surface: Some(SurfaceStats {
+            width: 1280,
+            height: 720,
+            dpi_scale: 1.0,
+        }),
+        display_mode: "adaptive",
+        quality_preset: "ultra",
+        vsync_mode: "unlocked",
+        texture_filter: "linear",
+        audio: AudioStats {
+            sseq_id: Some(1),
+            sbnk_id: Some(1),
+            active_channels: 8,
+            sample_rate: 48_000,
+            output_underruns: Some(2),
+            interpolation: "cubic4",
+            pan_law: "equal_power",
+            modulation: true,
+        },
+        camera_target: Some([1.0, 2.0, 3.0]),
+        wasm_memory_bytes: Some(33_554_432),
+    }
+}
+
+#[test]
+fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
+    let mut ring = FrameTimeRing::new();
+    for i in 0..120u16 {
+        let ms = if i == 119 { 20.0 } else { 4.166 };
+        ring.push(ms);
+    }
+    let stats = ring
+        .fps_stats()
+        .ok_or_else(|| String::from("a filled ring must report fps"))?;
+    assert!((stats.instant - 50.0).abs() < 0.5);
+    assert!((stats.min - 50.0).abs() < 0.5);
+    assert!(stats.one_percent_low <= 241.0);
+
+    let json = measured_snapshot(Some(stats)).to_json();
+    assert!(json.starts_with('{'));
+    assert!(json.ends_with('}'));
+    for expected in [
+        "\"rom_region\":\"AJRP\"",
+        "\"quality_preset\":\"ultra\"",
+        "\"vsync_mode\":\"unlocked\"",
+        "\"ds_frames_dropped\":3",
+        "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
+        "\"gpu_ms\":0.750",
+        "\"gpu_timing\":\"timestamp_query\"",
+        "\"draw_calls\":1",
+        "\"gpu_allocated_bytes\":3686512",
+        "\"audio_underruns\":2",
+        "\"texture_filter\":\"linear\"",
+        "\"audio_interpolation\":\"cubic4\"",
+        "\"audio_modulation\":true",
+        "\"wasm_memory_bytes\":33554432",
+        "\"camera_target\":[1.000,2.000,3.000]",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn full_ring_reports_tail_lows_and_frame_jitter() -> Result<(), String> {
+    let mut ring = FrameTimeRing::new();
+    for i in 0..FRAME_RING_LEN + 10 {
+        ring.push(if i % 200 == 0 { 50.0 } else { 10.0 });
+    }
+    let stats = ring
+        .fps_stats()
+        .ok_or_else(|| String::from("filled ring"))?;
+    assert_eq!(stats.samples, FRAME_RING_LEN);
+    assert!((stats.one_percent_low - 100.0).abs() < 0.01);
+    assert!((stats.point_one_percent_low - 20.0).abs() < 0.01);
+    assert!((stats.jitter_ms - 400.0 / 999.0).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn empty_frame_ring_reports_no_fps() {
+    assert_eq!(FrameTimeRing::new().fps_stats(), None);
+}
+
+#[test]
+fn missing_measurements_serialize_as_null_with_their_cause() {
+    let mut snap = measured_snapshot(None);
+    snap.gpu_ms = None;
+    snap.gpu_timing = "unsupported";
+    snap.draw_calls = None;
+    snap.triangles = None;
+    snap.gpu_memory = None;
+    snap.surface = None;
+    snap.audio.output_underruns = None;
+    snap.wasm_memory_bytes = None;
+    snap.camera_target = None;
+    let json = snap.to_json();
+    for expected in [
+        "\"fps_instant\":null",
+        "\"gpu_ms\":null",
+        "\"gpu_timing\":\"unsupported\"",
+        "\"draw_calls\":null",
+        "\"triangles\":null",
+        "\"gpu_allocated_bytes\":null",
+        "\"width\":null",
+        "\"audio_underruns\":null",
+        "\"wasm_memory_bytes\":null",
+        "\"camera_target\":null",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    for removed in [
+        "rng_seed",
+        "rng_calls",
+        "battle_turn",
+        "league",
+        "replay_active",
+        "net_rtt_ms",
+        "heap_mib",
+        "opfs_cached_assets",
+        "control_bridge",
+    ] {
+        assert!(!json.contains(removed), "{removed} has no producer");
+    }
+}
