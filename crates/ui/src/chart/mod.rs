@@ -4,7 +4,7 @@ pub mod plot;
 
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric};
+use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric, Words, cause};
 
 use crate::chart::axis::{Axis, AxisScale};
 use crate::chart::layout::{ChartArea, ChartsLayout};
@@ -213,6 +213,10 @@ impl ChartView<'_> {
         }
     }
 
+    fn cause(&self, metric: Metric) -> &'static str {
+        self.history.cause(metric).unwrap_or(cause::NOT_REPORTED)
+    }
+
     fn is_unavailable(&self) -> bool {
         let mut series = self.chart.series.iter();
         series.all(|series| self.history.total(series.metric).count == 0)
@@ -227,12 +231,12 @@ impl ChartView<'_> {
                 return self.painter.print(at, columns, TEXT, text);
             }
             (None, _) => {
-                let cause = self.history.cause(series.metric).unwrap_or("no sample");
+                let cause = self.cause(series.metric);
                 return self.painter.print(
                     at,
                     columns,
                     TEXT,
-                    format_args!("{label} n/a ({cause})"),
+                    format_args!("{label} n/a ({})", Words(cause)),
                 );
             }
             (Some(mean), Level::Peak) => (Rounded(mean), "max", Rounded(total.max)),
@@ -244,7 +248,8 @@ impl ChartView<'_> {
     }
 
     fn plot(&mut self, columns: &[Bucket], count: usize, references: References) {
-        let empty = self.is_unavailable();
+        let metric = self.chart.series[0].metric;
+        let missing = self.is_unavailable().then(|| self.cause(metric));
         let area = self.area.plot;
         let mut plot = Plot {
             painter: self.painter,
@@ -257,9 +262,7 @@ impl ChartView<'_> {
         } else {
             SMALL_TICK_SECONDS
         });
-        if empty {
-            let metric = self.chart.series[0].metric;
-            let cause = self.history.cause(metric).unwrap_or("no sample");
+        if let Some(cause) = missing {
             unavailable(plot.painter, area, cause);
             return;
         }
@@ -292,7 +295,7 @@ fn unavailable(painter: &mut Painter, area: Rect, cause: &str) {
     let (mut column, mut line) = (0, 0);
     let left = area.x + painter.scale * SWATCH;
     let top = area.y + area.height / 3;
-    for word in ["n/a:"].into_iter().chain(cause.split(' ')) {
+    for word in ["n/a:"].into_iter().chain(cause.split('_')) {
         let length = word.chars().count();
         if column > 0 && column + length + 1 > columns {
             column = 0;

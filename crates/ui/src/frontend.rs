@@ -1,5 +1,6 @@
 use playdqmj1_engine::diagnostics::{
     CostConditions, DebugSnapshot, FrameCost, MEMORY_NOT_SAMPLED, ONE_PERCENT_SAMPLES, Reading,
+    cause,
 };
 use playdqmj1_engine::{
     Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, VsyncMode,
@@ -11,7 +12,7 @@ use playdqmj1_gfx::{MaskImage, SurfaceError};
 use crate::chart::Charts;
 use crate::chart::layout::ChartsLayout;
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-use crate::f3_panel::{draw_panel, snapshot_lines};
+use crate::f3_panel::draw_panel;
 use crate::font::FontAtlas;
 use crate::menu::{EscMenu, MenuAction, MenuView};
 use crate::menu_layout::MenuLayout;
@@ -41,6 +42,7 @@ pub struct Frontend {
     chord: F3Chord,
     charts: Charts,
     painter: Painter,
+    scratch: String,
     menu_layout: Option<((u32, u32), MenuLayout)>,
 }
 
@@ -53,6 +55,7 @@ impl Frontend {
             chord: F3Chord::default(),
             charts: Charts::default(),
             painter: Painter::new(FontAtlas::embedded()),
+            scratch: String::new(),
             menu_layout: None,
         }
     }
@@ -122,10 +125,20 @@ impl Frontend {
         self.painter.clear();
         self.painter.scale = pixels((size.1 / UI_SCALE_ROWS).min(size.0 / UI_SCALE_WIDTH)).max(1);
         if let Some(snapshot) = snapshot.filter(|_| self.flags.visible) {
-            let lines = snapshot_lines(snapshot);
-            draw_panel(&mut self.painter, &lines, &self.session.log);
+            let layout = ChartsLayout::for_surface(size, self.painter.scale);
+            let height = if self.flags.show_graphs {
+                layout.top
+            } else {
+                pixels(size.1)
+            };
+            draw_panel(
+                &mut self.painter,
+                &mut self.scratch,
+                snapshot,
+                &self.session.log,
+                (layout.width, height),
+            );
             if self.flags.show_graphs {
-                let layout = ChartsLayout::for_surface(size, self.painter.scale);
                 let period = display_period(snapshot);
                 self.charts
                     .draw(&mut self.painter, &self.session.history, period, &layout);
@@ -199,8 +212,8 @@ impl Frontend {
         };
         let mebibytes = |bytes: u64| bytes as f32 / MIB;
         let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
-        readings.module_memory_mib = report.memory_bytes.map(mebibytes).ok_or(report.target);
-        readings.gpu_memory_mib = gpu.map(mebibytes).ok_or("no surface");
+        readings.module_memory_mib = report.module_memory().map(mebibytes);
+        readings.gpu_memory_mib = gpu.map(mebibytes).ok_or(cause::NO_SURFACE);
     }
 
     pub fn end_frame(
@@ -237,7 +250,7 @@ impl Frontend {
 }
 
 fn display_period(snapshot: &DebugSnapshot) -> Option<f32> {
-    let stats = snapshot.fps?;
+    let stats = snapshot.fps.ok()?;
     let locked = snapshot.vsync_mode == VsyncMode::Auto.id();
     (locked && stats.samples >= ONE_PERCENT_SAMPLES).then_some(stats.median_ms)
 }

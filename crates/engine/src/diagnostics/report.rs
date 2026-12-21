@@ -59,11 +59,6 @@ impl JsonObject {
     }
 
     #[must_use]
-    pub fn boolean(self, key: &str, value: bool) -> Self {
-        self.number(key, value)
-    }
-
-    #[must_use]
     pub fn fixed(mut self, key: &str, value: f32, digits: usize) -> Self {
         self.key(key);
         if value.is_finite() {
@@ -72,35 +67,6 @@ impl JsonObject {
             self.out.push_str("null");
         }
         self
-    }
-
-    #[must_use]
-    pub fn opt_number(self, key: &str, value: Option<impl Display>) -> Self {
-        match value {
-            Some(v) => self.number(key, v),
-            None => self.null(key),
-        }
-    }
-
-    #[must_use]
-    pub fn opt_string(self, key: &str, value: Option<&str>) -> Self {
-        match value {
-            Some(v) => self.string(key, v),
-            None => self.null(key),
-        }
-    }
-
-    #[must_use]
-    pub fn opt_boolean(self, key: &str, value: Option<bool>) -> Self {
-        self.opt_number(key, value)
-    }
-
-    #[must_use]
-    pub fn opt_fixed(self, key: &str, value: Option<f32>, digits: usize) -> Self {
-        match value {
-            Some(v) => self.fixed(key, v, digits),
-            None => self.null(key),
-        }
     }
 
     #[must_use]
@@ -119,14 +85,6 @@ impl JsonObject {
         }
         self.out.push(']');
         self
-    }
-
-    #[must_use]
-    pub fn opt_fixed_array(self, key: &str, values: Option<&[f32; 3]>, digits: usize) -> Self {
-        match values {
-            Some(v) => self.fixed_array(key, v, digits),
-            None => self.null(key),
-        }
     }
 
     #[must_use]

@@ -3,10 +3,15 @@ use std::path::Path;
 use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract::{copy_snapshot_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
-use playdqmj1_engine::{
-    DisplayMode, ModelSummary, PlatformReport, QualityPreset, RomSummary, Session, SettingChange,
-    SettingKind, Settings, VsyncMode,
+use playdqmj1_engine::diagnostics::{
+    AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure, ModelStats, RomStats,
+    SurfaceStats, cause,
 };
+use playdqmj1_engine::{
+    DisplayMode, FrameStats, ModelSummary, PlatformReport, QualityPreset, RomSummary, Session,
+    SettingChange, SettingKind, Settings, VsyncMode,
+};
+use playdqmj1_gfx::{DrawStats, SurfaceCounters};
 use serde_json::{Map, Value};
 
 const SCHEMA: &str = include_str!("../../../schema/contract-v0.schema.json");
@@ -144,6 +149,65 @@ fn check_array(root: &Value, node: &Value, items: &[Value], path: &str) -> Resul
     Ok(())
 }
 
+const CHECKED_KEYWORDS: [&str; 12] = [
+    "$ref",
+    "type",
+    "enum",
+    "pattern",
+    "minimum",
+    "items",
+    "minItems",
+    "maxItems",
+    "properties",
+    "required",
+    "additionalProperties",
+    "oneOf",
+];
+
+fn check_keywords(node: &Value, path: &str) -> Result<(), String> {
+    let Some(keywords) = node.as_object() else {
+        return Err(format!("{path}: a schema node must be an object"));
+    };
+    for (keyword, value) in keywords {
+        if !CHECKED_KEYWORDS.contains(&keyword.as_str()) {
+            return Err(format!("{path}: keyword {keyword} is not checked"));
+        }
+        let children: Vec<(&str, &Value)> = match (keyword.as_str(), value) {
+            ("$ref", _) if keywords.len() > 1 => {
+                return Err(format!("{path}: keywords beside $ref are not checked"));
+            }
+            ("additionalProperties", Value::Bool(false)) => Vec::new(),
+            ("additionalProperties", _) => {
+                return Err(format!("{path}: only closed objects are checked"));
+            }
+            ("properties", Value::Object(map)) => {
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect()
+            }
+            ("oneOf", Value::Array(all)) => all.iter().map(|v| ("oneOf", v)).collect(),
+            ("items", item) => vec![("items", item)],
+            _ => Vec::new(),
+        };
+        for (name, child) in children {
+            check_keywords(child, &format!("{path}/{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_schema_keyword_is_enforced_by_these_tests() -> Result<(), String> {
+    let root = schema()?;
+    let definitions = root.get("$defs").and_then(Value::as_object);
+    for (name, node) in definitions.ok_or("schema has no definitions")? {
+        check_keywords(node, name)?;
+    }
+    for unknown in ["{\"maximum\":3}", "{\"items\":{\"format\":\"date\"}}"] {
+        let node: Value = serde_json::from_str(unknown).map_err(|e| e.to_string())?;
+        assert!(check_keywords(&node, "node").is_err(), "{unknown}");
+    }
+    Ok(())
+}
+
 fn validate(root: &Value, node: &Value, value: &Value, path: &str) -> Result<(), String> {
     let node = resolve(root, node)?;
     if let Some(branches) = node.get("oneOf").and_then(Value::as_array) {
@@ -243,9 +307,288 @@ fn unloaded_session_snapshot_and_copy_event_match_the_schema() -> Result<(), Str
     let mut session = Session::new(0);
     session.advance(16.0, 0.5);
     let snapshot = session.snapshot(probe_report()).to_json();
-    assert_valid("debug_snapshot", &snapshot)?;
+    assert!(assert_gaps_match_nulls(&snapshot)? > 0);
     assert_valid("ui_event", &copy_snapshot_json(&snapshot))?;
     assert!(assert_valid("debug_snapshot", "{\"version\":\"x\"}").is_err());
+    Ok(())
+}
+
+fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
+    DebugSnapshot {
+        version: "0.1.0+abcdef0",
+        target: "wasm32",
+        instance_id: 0,
+        frame_index: 120,
+        measured_frame: Ok(119),
+        frame_pauses: 1,
+        rom_region: "eur",
+        rom: Ok(RomStats {
+            sha256_prefix: String::from("9c6295eb"),
+            files: 2_048,
+            indexed_files: 1_024,
+        }),
+        gpu_backend: Ok(String::from("BrowserWebGpu")),
+        gpu_adapter: Ok(String::from("GPU \"Test\"")),
+        fps,
+        cpu_ms: Ok(1.25),
+        cpu_scope: "tick_frame",
+        gpu_ms: Ok(0.75),
+        gpu_timing: "timestamp_query",
+        draw_calls: Ok(1),
+        triangles: Ok(4_096),
+        overlay_triangles: Ok(640),
+        ds_frames: 120,
+        ds_frames_dropped: 3,
+        surface_counters: Ok(SurfaceCounters {
+            skipped: 0,
+            reconfigured: 1,
+        }),
+        gpu_memory: Ok(GpuMemoryStats {
+            textures: 3,
+            allocated_bytes: 3_686_512,
+        }),
+        model: Ok(ModelStats {
+            path: String::from("data/model.nsbmd"),
+            triangles: 4_096,
+            textures: 4,
+            camera_target: [1.0, 2.0, 3.0],
+        }),
+        surface: Ok(SurfaceStats {
+            width: 1280,
+            height: 720,
+            dpi_scale: 1.0,
+        }),
+        display_mode: "adaptive",
+        quality_preset: "ultra",
+        vsync_mode: "unlocked",
+        texture_filter: "linear",
+        audio: Ok(AudioStats {
+            sseq_id: Ok(1),
+            sbnk_id: Ok(1),
+            active_channels: 8,
+            sample_rate: 48_000,
+            output_underruns: Ok(2),
+            interpolation: "cubic4",
+            pan_law: "equal_power",
+            modulation: true,
+        }),
+        wasm_memory_bytes: Ok(33_554_432),
+    }
+}
+
+const FULL_FPS: FpsStats = FpsStats {
+    instant: Some(50.0),
+    min: 20.0,
+    one_percent_low: Some(40.0),
+    point_one_percent_low: Some(30.0),
+    median_ms: 16.66,
+    jitter_ms: Some(0.25),
+    samples: 1_200,
+};
+
+fn assert_gaps_match_nulls(json: &str) -> Result<usize, String> {
+    assert_valid("debug_snapshot", json)?;
+    let value: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let fields = value.as_object().ok_or("snapshot must be an object")?;
+    let nulls: Vec<&str> = fields
+        .iter()
+        .filter(|(_, value)| value.is_null())
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let gaps = value.get("unavailable").and_then(Value::as_array);
+    let mut named: Vec<&str> = gaps
+        .into_iter()
+        .flatten()
+        .filter_map(|gap| gap.get("field").and_then(Value::as_str))
+        .collect();
+    named.sort_unstable();
+    let mut sorted = nulls.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, named, "each null needs exactly one cause");
+    Ok(nulls.len())
+}
+
+#[test]
+fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), String> {
+    let json = measured_snapshot(Ok(FULL_FPS)).to_json();
+    assert_eq!(assert_gaps_match_nulls(&json)?, 0);
+    assert_valid("ui_event", &copy_snapshot_json(&json))?;
+    for expected in [
+        "\"rom_region\":\"eur\"",
+        "\"measured_frame\":119",
+        "\"quality_preset\":\"ultra\"",
+        "\"vsync_mode\":\"unlocked\"",
+        "\"ds_frames_dropped\":3",
+        "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
+        "\"gpu_ms\":0.750",
+        "\"gpu_timing\":\"timestamp_query\"",
+        "\"draw_calls\":1",
+        "\"gpu_allocated_bytes\":3686512",
+        "\"audio_underruns\":2",
+        "\"texture_filter\":\"linear\"",
+        "\"audio_interpolation\":\"cubic4\"",
+        "\"audio_modulation\":true",
+        "\"wasm_memory_bytes\":33554432",
+        "\"camera_target\":[1.000,2.000,3.000]",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), String> {
+    let mut snap = measured_snapshot(Err(cause::NO_FRAME));
+    snap.gpu_ms = Err(cause::UNSUPPORTED);
+    snap.gpu_timing = "unsupported";
+    snap.draw_calls = Err(cause::NO_MODEL);
+    snap.triangles = Err(cause::NO_MODEL);
+    snap.gpu_memory = Err(cause::NO_SURFACE);
+    snap.surface = Err(cause::NO_SURFACE);
+    if let Ok(audio) = snap.audio.as_mut() {
+        audio.output_underruns = Err(cause::NOT_REPORTED);
+    }
+    snap.wasm_memory_bytes = Err(cause::NATIVE_TARGET);
+    snap.model = Err(cause::NO_MODEL);
+    snap.cpu_ms = Ok(f32::NAN);
+    let json = snap.to_json();
+    assert_gaps_match_nulls(&json)?;
+    for expected in [
+        "\"fps_instant\":null",
+        "\"gpu_ms\":null",
+        "\"gpu_timing\":\"unsupported\"",
+        "\"draw_calls\":null",
+        "\"triangles\":null",
+        "\"gpu_allocated_bytes\":null",
+        "\"width\":null",
+        "\"audio_underruns\":null",
+        "\"wasm_memory_bytes\":null",
+        "\"camera_target\":null",
+        "{\"field\":\"gpu_ms\",\"cause\":\"unsupported\"}",
+        "{\"field\":\"cpu_ms\",\"cause\":\"not_finite\"}",
+        "{\"field\":\"wasm_memory_bytes\",\"cause\":\"native_target\"}",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    for removed in [
+        "rng_seed",
+        "rng_calls",
+        "battle_turn",
+        "league",
+        "replay_active",
+        "net_rtt_ms",
+        "heap_mib",
+        "opfs_cached_assets",
+        "control_bridge",
+    ] {
+        assert!(!json.contains(removed), "{removed} has no producer");
+    }
+    Ok(())
+}
+
+#[test]
+fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String> {
+    let mut snap = measured_snapshot(Ok(FULL_FPS));
+    snap.audio = Err(cause::NO_AUDIO_REPORT);
+    let json = snap.to_json();
+    assert_gaps_match_nulls(&json)?;
+    for key in [
+        "audio_sseq_id",
+        "audio_sbnk_id",
+        "audio_active_channels",
+        "audio_sample_rate",
+        "audio_underruns",
+        "audio_interpolation",
+        "audio_pan_law",
+        "audio_modulation",
+    ] {
+        let expected = format!("\"{key}\":null");
+        assert!(json.contains(&expected), "{expected} missing from {json}");
+    }
+    Ok(())
+}
+
+fn presented_report() -> PlatformReport {
+    PlatformReport {
+        target: "wasm32",
+        cpu_scope: "tick_frame",
+        gpu: Some(GpuReport {
+            backend: String::from("BrowserWebGpu"),
+            adapter: String::new(),
+            gpu_ms: None,
+            timing: "pending",
+            memory: GpuMemoryStats::default(),
+            counters: SurfaceCounters::default(),
+        }),
+        surface: Some(SurfaceStats {
+            width: 1280,
+            height: 720,
+            dpi_scale: 1.0,
+        }),
+        memory_bytes: Some(1 << 20),
+    }
+}
+
+#[test]
+fn one_snapshot_groups_the_measures_of_one_frame() -> Result<(), String> {
+    let mut session = Session::new(0);
+    let stats = |draw_calls| FrameStats {
+        scene: Some(DrawStats {
+            draw_calls,
+            triangles: draw_calls * 10,
+        }),
+        overlay_triangles: Some(draw_calls),
+    };
+    session.advance(0.0, 0.0);
+    let first = session.snapshot(presented_report());
+    assert_eq!(first.cpu_ms, Err(cause::NO_FRAME));
+    assert_eq!(first.draw_calls, Err(cause::NO_FRAME));
+    session.record_frame(stats(1), Err(cause::PENDING));
+    session.advance(16.0, 1.5);
+    session.record_frame(stats(2), Ok(0.5));
+    let second = session.snapshot(presented_report());
+    assert_eq!(second.frame_index, 2);
+    assert_eq!(second.measured_frame, Ok(1));
+    assert_eq!((second.cpu_ms, second.draw_calls), (Ok(1.5), Ok(1)));
+    assert_eq!(second.gpu_ms, Err(cause::PENDING));
+    assert_eq!(second.gpu_adapter, Err(cause::NOT_EXPOSED));
+    assert_eq!(second.model, Err(cause::NO_MODEL));
+    assert_eq!(second.rom, Err(cause::NO_ROM));
+    assert_gaps_match_nulls(&second.to_json())?;
+    Ok(())
+}
+
+#[test]
+fn a_changed_value_must_belong_to_its_setting() -> Result<(), String> {
+    let event = |setting: &str, value: &str| {
+        format!("{{\"event\":\"setting_changed\",\"setting\":\"{setting}\",\"value\":\"{value}\"}}")
+    };
+    assert_valid("ui_event", &event("display_mode", "adaptive"))?;
+    for (setting, value) in [
+        ("display_mode", "ultra"),
+        ("quality_preset", "auto"),
+        ("vsync_mode", "adaptive"),
+        ("master_volume", "100"),
+    ] {
+        assert!(
+            assert_valid("ui_event", &event(setting, value)).is_err(),
+            "{setting} {value}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn schema_lists_exactly_the_snapshot_causes() -> Result<(), String> {
+    let root = schema()?;
+    let causes = root.pointer("/$defs/unavailable_field/properties/cause/enum");
+    let listed: Vec<&str> = causes
+        .and_then(Value::as_array)
+        .ok_or("no cause list")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(listed, cause::SNAPSHOT);
     Ok(())
 }
 
@@ -301,6 +644,8 @@ fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
     session.report_audio(report, Some(0));
     session.advance(16.7, 1.0);
     let snapshot = session.snapshot(probe_report());
-    assert!(snapshot.audio.is_some_and(|a| a.sseq_id.is_some()));
-    assert_valid("debug_snapshot", &snapshot.to_json())
+    assert!(snapshot.audio.is_ok_and(|a| a.sseq_id.is_ok()));
+    assert_gaps_match_nulls(&snapshot.to_json())?;
+    assert_gaps_match_nulls(&session.snapshot(presented_report()).to_json())?;
+    Ok(())
 }

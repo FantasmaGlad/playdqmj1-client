@@ -75,14 +75,15 @@ impl Painter {
         columns - line.left
     }
 
+    pub fn place(&mut self, index: usize, rect: Rect) {
+        if let Some(quad) = self.quads.get_mut(index) {
+            quad.rect = packed(rect);
+        }
+    }
+
     fn quad(&mut self, rect: Rect, texels: GlyphTexels, color: Rgba) {
         self.quads.push(OverlayQuad {
-            rect: [
-                saturated(rect.x),
-                saturated(rect.y),
-                saturated(rect.width),
-                saturated(rect.height),
-            ],
+            rect: packed(rect),
             texels,
             color,
         });
@@ -120,6 +121,10 @@ impl Write for GlyphLine<'_> {
 pub fn pixels(count: impl TryInto<i32>) -> i32 {
     let limit = i32::from(i16::MAX);
     count.try_into().unwrap_or(limit).min(limit)
+}
+
+fn packed(rect: Rect) -> [i16; 4] {
+    [rect.x, rect.y, rect.width, rect.height].map(saturated)
 }
 
 fn saturated(value: i32) -> i16 {

@@ -1,11 +1,9 @@
+use crate::diagnostics::measure::{Reading, cause};
+
 pub const BUCKETS_PER_SECOND: u64 = 60;
 pub const HISTORY_SECONDS: u64 = 10;
 pub const HISTORY_BUCKETS: usize = (BUCKETS_PER_SECOND * HISTORY_SECONDS) as usize;
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
-const NOT_MEASURED: &str = "no frame measured";
-const NOT_FINITE: &str = "reading is not a finite number";
-
-pub type Reading = Result<f32, &'static str>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metric {
@@ -30,13 +28,13 @@ pub struct Readings {
     pub gpu_memory_mib: Reading,
 }
 
-const NO_AUDIO: Reading = Err("no audio report");
-pub const MEMORY_NOT_SAMPLED: Reading = Err("F3 closed");
+const NO_AUDIO: Reading = Err(cause::NO_AUDIO_REPORT);
+pub const MEMORY_NOT_SAMPLED: Reading = Err(cause::F3_CLOSED);
 
 impl Default for Readings {
     fn default() -> Self {
         Self {
-            gpu_ms: Err("no frame rendered"),
+            gpu_ms: Err(cause::NO_FRAME),
             audio_load_percent: NO_AUDIO,
             audio_rate_kbit_s: NO_AUDIO,
             module_memory_mib: MEMORY_NOT_SAMPLED,
@@ -95,7 +93,7 @@ impl Default for History {
     fn default() -> Self {
         Self {
             series: vec![[Bucket::default(); HISTORY_BUCKETS]; METRICS],
-            causes: [Some(NOT_MEASURED); METRICS],
+            causes: [Some(cause::NO_FRAME); METRICS],
             head: HISTORY_BUCKETS as u64,
             remainder: 0,
             opened: 0,
@@ -124,7 +122,7 @@ impl History {
             if value.is_finite() {
                 Ok(value)
             } else {
-                Err(NOT_FINITE)
+                Err(cause::NOT_FINITE)
             }
         });
         self.causes[metric as usize] = reading.err();

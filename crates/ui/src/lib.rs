@@ -7,6 +7,7 @@ pub mod menu;
 pub mod menu_layout;
 pub mod painter;
 pub mod palette;
+pub mod text_flow;
 
 pub use chart::Charts;
 pub use chart::axis::{Axis, AxisScale};

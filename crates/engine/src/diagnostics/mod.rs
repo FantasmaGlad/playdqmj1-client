@@ -2,6 +2,7 @@ pub mod cost;
 pub mod frame_times;
 pub mod history;
 pub mod log;
+pub mod measure;
 pub mod report;
 pub mod snapshot;
 
@@ -9,8 +10,11 @@ pub use cost::{CostConditions, CostTable, FrameCost, OptionCost, SETTLE_FRAMES, 
 pub use frame_times::{FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES};
 pub use history::{
     BUCKETS_PER_SECOND, Bucket, HISTORY_BUCKETS, HISTORY_SECONDS, History, MEMORY_NOT_SAMPLED,
-    Metric, Reading, Readings,
+    Metric, Readings,
 };
 pub use log::{EVENT_LOG_LEN, EventLog};
+pub use measure::{Measure, Reading, Shown, Words, cause};
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
-pub use snapshot::{AudioStats, DebugSnapshot, GpuMemoryStats, GpuReport, SurfaceStats};
+pub use snapshot::{
+    AudioStats, DebugSnapshot, GpuMemoryStats, GpuReport, ModelStats, RomStats, SurfaceStats,
+};

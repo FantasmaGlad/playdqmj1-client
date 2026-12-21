@@ -1,8 +1,8 @@
 use crate::BUILD_VERSION;
-use crate::diagnostics::{AudioStats, DebugSnapshot, GpuReport, SurfaceStats};
+use crate::diagnostics::{
+    AudioStats, DebugSnapshot, GpuReport, Measure, ModelStats, Reading, SurfaceStats, cause,
+};
 use crate::session::Session;
-
-const NO_SURFACE: &str = "no_surface";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlatformReport {
@@ -13,65 +13,112 @@ pub struct PlatformReport {
     pub memory_bytes: Option<u64>,
 }
 
+impl PlatformReport {
+    pub fn module_memory(&self) -> Measure<u64> {
+        self.memory_bytes.ok_or(if self.target == "native" {
+            cause::NATIVE_TARGET
+        } else {
+            cause::NOT_REPORTED
+        })
+    }
+
+    pub fn gpu_ms(&self) -> Reading {
+        let gpu = self.gpu.as_ref().ok_or(cause::NO_SURFACE)?;
+        gpu.gpu_ms.ok_or(gpu.timing)
+    }
+}
+
 impl Session {
     pub fn snapshot(&self, platform: PlatformReport) -> DebugSnapshot {
-        let PlatformReport {
-            target,
-            cpu_scope,
-            gpu,
-            surface,
-            memory_bytes,
-        } = platform;
-        let (region, sha256_prefix, files, indexed) = self.rom_state();
-        let gpu = gpu.as_ref();
-        let model = self.model_summary();
+        let wasm_memory_bytes = platform.module_memory();
+        let gpu_ms = platform.gpu_ms();
+        let gpu = platform.gpu.ok_or(cause::NO_SURFACE);
+        let presented = self.presented();
         let settings = self.settings();
         DebugSnapshot {
-            version: BUILD_VERSION.to_owned(),
-            target,
-            rom_region: region.to_owned(),
-            rom_sha256_prefix: sha256_prefix.to_owned(),
-            rom_files: u32::try_from(files).unwrap_or(u32::MAX),
-            rom_indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
+            version: BUILD_VERSION,
+            target: platform.target,
             instance_id: self.instance_id,
             frame_index: self.frame_index,
-            gpu_backend: gpu.map_or_else(|| NO_SURFACE.to_owned(), |g| g.backend.clone()),
-            gpu_adapter: gpu.map_or_else(|| NO_SURFACE.to_owned(), |g| g.adapter.clone()),
-            fps: self.frame_times.fps_stats(),
-            cpu_ms: self.last_cpu_ms,
-            cpu_scope,
-            gpu_ms: gpu.and_then(|g| g.gpu_ms),
-            gpu_timing: gpu.map_or(NO_SURFACE, |g| g.timing),
-            draw_calls: self.last_frame.scene.map(|d| d.draw_calls),
-            triangles: self.last_frame.scene.map(|d| d.triangles),
-            overlay_triangles: self.last_frame.overlay_triangles,
+            measured_frame: self.measured_frame(),
+            frame_pauses: self.pauses,
+            rom_region: self.rom.region,
+            rom: self.rom_stats().ok_or(cause::NO_ROM),
+            fps: self.frame_times.fps_stats().ok_or(cause::NO_FRAME),
+            cpu_ms: self.cpu_ms(),
+            cpu_scope: platform.cpu_scope,
+            gpu_ms,
+            gpu_timing: gpu.as_ref().map_or(cause::NO_SURFACE, |g| g.timing),
+            draw_calls: self.scene_count(|scene| scene.draw_calls),
+            triangles: self.scene_count(|scene| scene.triangles),
+            overlay_triangles: presented,
             ds_frames: self.clock.frames,
             ds_frames_dropped: self.clock.dropped,
-            surface_skipped: gpu.map_or(0, |g| g.counters.skipped),
-            surface_reconfigured: gpu.map_or(0, |g| g.counters.reconfigured),
-            gpu_memory: gpu.map(|g| g.memory),
-            model_path: model.map_or_else(String::new, |m| m.label.clone()),
-            model_triangles: model.map_or(0, |m| m.triangles),
-            model_textures: model.map_or(0, |m| m.textures),
-            surface,
+            surface_counters: gpu.as_ref().map(|g| g.counters).map_err(|cause| *cause),
+            gpu_memory: gpu.as_ref().map(|g| g.memory).map_err(|cause| *cause),
+            gpu_adapter: gpu.as_ref().map_err(|cause| *cause).and_then(|g| {
+                let exposed = !g.adapter.is_empty();
+                exposed.then(|| g.adapter.clone()).ok_or(cause::NOT_EXPOSED)
+            }),
+            gpu_backend: gpu.map(|g| g.backend),
+            model: self.model_stats().ok_or(cause::NO_MODEL),
+            surface: platform.surface.ok_or(cause::NO_SURFACE),
             display_mode: settings.display.id(),
             quality_preset: settings.quality.id(),
             vsync_mode: settings.vsync.id(),
             texture_filter: self.filter().as_str(),
             audio: self.audio_stats(),
-            camera_target: Some(self.orbit.camera_target()),
-            wasm_memory_bytes: memory_bytes,
+            wasm_memory_bytes,
         }
     }
 
-    fn audio_stats(&self) -> Option<AudioStats> {
-        let audio = self.audio_metrics()?;
-        Some(AudioStats {
-            sseq_id: audio.active_sseq_id,
-            sbnk_id: audio.active_sbnk_id,
+    fn measured_frame(&self) -> Measure<u64> {
+        self.frame_index
+            .checked_sub(1)
+            .filter(|index| *index > 0)
+            .ok_or(cause::NO_FRAME)
+    }
+
+    fn cpu_ms(&self) -> Reading {
+        if self.last_cpu_ms > 0.0 {
+            Ok(self.last_cpu_ms)
+        } else {
+            Err(self
+                .measured_frame()
+                .map_or_else(|cause| cause, |_| cause::BELOW_CLOCK_RESOLUTION))
+        }
+    }
+
+    fn presented(&self) -> Measure<u32> {
+        self.measured_frame()?;
+        self.last_frame
+            .overlay_triangles
+            .ok_or(cause::NOT_PRESENTED)
+    }
+
+    fn scene_count(&self, count: impl FnOnce(playdqmj1_gfx::DrawStats) -> u32) -> Measure<u32> {
+        self.presented()?;
+        self.last_frame.scene.map(count).ok_or(cause::NO_MODEL)
+    }
+
+    fn model_stats(&self) -> Option<ModelStats> {
+        let summary = self.model_summary()?;
+        Some(ModelStats {
+            path: summary.label.clone(),
+            triangles: summary.triangles,
+            textures: summary.textures,
+            camera_target: self.orbit.camera_target(),
+        })
+    }
+
+    fn audio_stats(&self) -> Measure<AudioStats> {
+        let audio = self.audio_metrics().ok_or(cause::NO_AUDIO_REPORT)?;
+        Ok(AudioStats {
+            sseq_id: audio.active_sseq_id.ok_or(cause::NO_SEQUENCE),
+            sbnk_id: audio.active_sbnk_id.ok_or(cause::NO_SEQUENCE),
             active_channels: audio.active_channels,
             sample_rate: audio.sample_rate,
-            output_underruns: self.audio_underruns,
+            output_underruns: self.audio_underruns.ok_or(cause::NOT_REPORTED),
             interpolation: audio.quality.interpolation(),
             pan_law: audio.quality.pan_law(),
             modulation: audio.quality.modulation(),

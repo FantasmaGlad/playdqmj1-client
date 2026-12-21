@@ -24,6 +24,7 @@ pub struct ChartArea {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChartsLayout {
     pub scale: i32,
+    pub width: i32,
     pub top: i32,
     pub charts: [ChartArea; CHARTS.len()],
 }
@@ -65,7 +66,12 @@ impl ChartsLayout {
                 )
             };
         }
-        Self { scale, top, charts }
+        Self {
+            scale,
+            width,
+            top,
+            charts,
+        }
     }
 }
 

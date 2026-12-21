@@ -1,171 +1,185 @@
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
+    DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
+    Reading, Shown, Words, cause,
 };
 
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{MUTED, PANEL, TEXT};
+use crate::text_flow::TextFlow;
 
 const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
 const MIB: f64 = 1_048_576.0;
-const NA: &str = "n/a";
 
-pub fn snapshot_lines(s: &DebugSnapshot) -> Vec<String> {
-    let mut lines = vec![
-        format!("PlayDQMJ1 {} ({})", s.version, s.target),
-        format!(
-            "GPU {} | {}",
-            s.gpu_backend,
-            if s.gpu_adapter.is_empty() {
-                "n/a (adapter name not exposed)"
-            } else {
-                &s.gpu_adapter
-            }
-        ),
-        fps_line(s),
-        timing_line(s),
-        format!(
-            "Draws {} | Tris {} | Overlay tris {}",
-            opt(s.draw_calls),
-            opt(s.triangles),
-            opt(s.overlay_triangles)
-        ),
-        format!(
-            "DS frames {} | dropped {}",
-            s.ds_frames, s.ds_frames_dropped
-        ),
-        surface_line(s),
-        format!(
-            "ROM {} | sha256 {} | {} files | indexed {}",
-            s.rom_region, s.rom_sha256_prefix, s.rom_files, s.rom_indexed_files
-        ),
-        model_line(s),
-        format!(
-            "Display {} | Quality {} | VSync {} | Filter {}",
-            s.display_mode, s.quality_preset, s.vsync_mode, s.texture_filter
-        ),
-        audio_line(s),
-    ];
-    if let Some(memory) = s.gpu_memory {
-        lines.push(format!(
-            "GPU memory {} textures | {:.2} MiB",
-            memory.textures,
-            memory.allocated_bytes as f64 / MIB
-        ));
+pub fn draw_panel(
+    painter: &mut Painter,
+    scratch: &mut String,
+    snapshot: &DebugSnapshot,
+    log: &EventLog,
+    (width, height): (i32, i32),
+) {
+    let margin = MARGIN * painter.scale;
+    let (advance, line_height) = (painter.advance(), painter.line_height());
+    let count = |length: i32, unit: i32| usize::try_from((length - margin * 2) / unit).unwrap_or(0);
+    let space = (count(width, advance), count(height, line_height));
+    let background = painter.quads().len();
+    painter.rect(Rect::default(), PANEL);
+    let mut flow = TextFlow::new(painter, scratch, (margin, margin), space);
+    timing(&mut flow, snapshot);
+    rendering(&mut flow, snapshot);
+    content(&mut flow, snapshot);
+    audio(&mut flow, snapshot);
+    for line in log.lines().skip(log.len().saturating_sub(LOG_LINES)) {
+        flow.line().item(MUTED, format_args!("{line}"));
     }
-    lines.push(match s.wasm_memory_bytes {
-        Some(bytes) => format!("Module memory {:.1} MiB", bytes as f64 / MIB),
-        None => format!("Module memory {NA} (native target)"),
-    });
-    lines
-}
-
-fn model_line(s: &DebugSnapshot) -> String {
-    let path = if s.model_path.is_empty() {
-        NA
-    } else {
-        &s.model_path
+    let panel = Rect {
+        x: 0,
+        y: 0,
+        width,
+        height: pixels(flow.lines()) * line_height + margin * 2,
     };
-    format!(
-        "Model {path} | {} tris | {} textures",
-        s.model_triangles, s.model_textures
-    )
+    painter.place(background, panel);
 }
 
-fn opt(value: Option<u32>) -> String {
-    value.map_or_else(|| String::from(NA), |v| v.to_string())
+fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    flow.line()
+        .item(TEXT, format_args!("PlayDQMJ1 {} ({})", s.version, s.target))
+        .item(TEXT, format_args!("frame {}", Shown(&s.measured_frame)))
+        .item(TEXT, format_args!("pauses {}", s.frame_pauses));
+    match &s.fps {
+        Ok(fps) => frame_rate(flow.line(), fps),
+        Err(cause) => {
+            flow.line()
+                .item(TEXT, format_args!("FPS n/a ({})", Words(cause)));
+        }
+    }
+    flow.line()
+        .item(
+            TEXT,
+            format_args!("CPU {} ({})", Milliseconds(&s.cpu_ms), Words(s.cpu_scope)),
+        )
+        .item(TEXT, format_args!("GPU {}", Milliseconds(&s.gpu_ms)))
+        .item(TEXT, format_args!("DS frames {}", s.ds_frames))
+        .item(TEXT, format_args!("dropped {}", s.ds_frames_dropped));
 }
 
-fn fps_line(s: &DebugSnapshot) -> String {
-    s.fps.map_or_else(
-        || format!("FPS {NA} (no frame measured)"),
-        |f| {
-            format!(
-                "FPS {} | min {:.0} | 1% {} | 0.1% {} | jitter {} ({} frames)",
-                f.instant
-                    .map_or_else(|| String::from(NA), |fps| format!("{fps:.0}")),
-                f.min,
-                low_text(f.one_percent_low, ONE_PERCENT_SAMPLES),
-                low_text(f.point_one_percent_low, POINT_ONE_PERCENT_SAMPLES),
-                f.jitter_ms
-                    .map_or_else(|| String::from(NA), |ms| format!("{ms:.2} ms")),
-                f.samples
-            )
-        },
-    )
-}
-
-fn low_text(fps: Option<f32>, required: usize) -> String {
-    fps.map_or_else(
-        || format!("{NA} (under {required} frames)"),
-        |fps| format!("{fps:.0}"),
-    )
-}
-
-fn timing_line(s: &DebugSnapshot) -> String {
-    let gpu = s.gpu_ms.map_or_else(
-        || format!("GPU {NA} ({})", s.gpu_timing),
-        |ms| format!("GPU {ms:.2} ms"),
+fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
+    let instant = fps.instant.ok_or(cause::AFTER_PAUSE);
+    let jitter = fps.jitter_ms.ok_or(cause::NOT_ENOUGH_FRAMES);
+    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&instant)))
+        .item(TEXT, format_args!("min {:.0}", fps.min));
+    tail_low(flow, "1%", fps.one_percent_low, ONE_PERCENT_SAMPLES);
+    tail_low(
+        flow,
+        "0.1%",
+        fps.point_one_percent_low,
+        POINT_ONE_PERCENT_SAMPLES,
     );
-    format!("CPU {:.2} ms ({}) | {gpu}", s.cpu_ms, s.cpu_scope)
+    flow.item(TEXT, format_args!("jitter {}", Milliseconds(&jitter)))
+        .item(TEXT, format_args!("{} frames", fps.samples));
 }
 
-fn surface_line(s: &DebugSnapshot) -> String {
-    let size = s.surface.map_or_else(
-        || String::from(NA),
-        |v| format!("{}x{} @{:.2}", v.width, v.height, v.dpi_scale),
-    );
-    format!(
-        "Surface {size} | skipped {} | reconfigured {}",
-        s.surface_skipped, s.surface_reconfigured
-    )
-}
-
-fn audio_line(s: &DebugSnapshot) -> String {
-    let Some(a) = s.audio.as_ref() else {
-        return format!("Audio {NA} (no output reported)");
+fn tail_low(flow: &mut TextFlow<'_>, name: &str, low: Option<f32>, required: usize) {
+    match low {
+        Some(fps) => flow.item(TEXT, format_args!("{name} {fps:.0}")),
+        None => flow.item(TEXT, format_args!("{name} n/a (under {required} frames)")),
     };
-    format!(
-        "Audio seq {} | bank {} | {} ch | {} Hz | {} | {} | underruns {}",
-        a.sseq_id
-            .map_or_else(|| String::from(NA), |v| v.to_string()),
-        a.sbnk_id
-            .map_or_else(|| String::from(NA), |v| v.to_string()),
-        a.active_channels,
-        a.sample_rate,
-        a.interpolation,
-        a.pan_law,
-        a.output_underruns
-            .map_or_else(|| String::from(NA), |v| v.to_string())
-    )
 }
 
-pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) {
-    let line_height = painter.line_height();
-    let log_count = log.len().min(LOG_LINES);
-    let skip = log.len() - log_count;
-    let columns = lines
-        .iter()
-        .map(String::as_str)
-        .chain(log.lines().skip(skip))
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
-    let rows = pixels(lines.len() + log_count);
-    let height = rows * line_height + MARGIN * 2;
-    painter.rect(
-        Rect {
-            x: 0,
-            y: 0,
-            width: pixels(columns) * painter.advance() + MARGIN * 2,
-            height,
-        },
-        PANEL,
-    );
-    let mut y = MARGIN;
-    let texts = lines.iter().map(|line| (line.as_str(), TEXT));
-    for (line, color) in texts.chain(log.lines().skip(skip).map(|line| (line, MUTED))) {
-        painter.print((MARGIN, y), columns, color, format_args!("{line}"));
-        y += line_height;
+fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    flow.line()
+        .item(TEXT, format_args!("GPU {}", Shown(&s.gpu_backend)))
+        .item(TEXT, format_args!("{}", Shown(&s.gpu_adapter)));
+    flow.line()
+        .item(TEXT, format_args!("Draws {}", Shown(&s.draw_calls)))
+        .item(TEXT, format_args!("tris {}", Shown(&s.triangles)))
+        .item(
+            TEXT,
+            format_args!("overlay tris {}", Shown(&s.overlay_triangles)),
+        );
+    match &s.surface {
+        Ok(v) => flow.line().item(
+            TEXT,
+            format_args!("Surface {}x{} @{:.2}", v.width, v.height, v.dpi_scale),
+        ),
+        Err(cause) => flow
+            .line()
+            .item(TEXT, format_args!("Surface n/a ({})", Words(cause))),
+    };
+    let skipped = map(&s.surface_counters, |c| c.skipped);
+    let reconfigured = map(&s.surface_counters, |c| c.reconfigured);
+    flow.item(TEXT, format_args!("skipped {}", Shown(&skipped)))
+        .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
+    flow.line()
+        .item(TEXT, format_args!("Display {}", Words(s.display_mode)))
+        .item(TEXT, format_args!("quality {}", s.quality_preset))
+        .item(TEXT, format_args!("vsync {}", s.vsync_mode))
+        .item(TEXT, format_args!("filter {}", s.texture_filter));
+}
+
+fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    flow.line().item(TEXT, format_args!("ROM {}", s.rom_region));
+    if let Ok(rom) = &s.rom {
+        flow.item(TEXT, format_args!("sha256 {}", rom.sha256_prefix))
+            .item(TEXT, format_args!("{} files", rom.files))
+            .item(TEXT, format_args!("indexed {}", rom.indexed_files));
+    }
+    match &s.model {
+        Ok(model) => flow
+            .line()
+            .item(TEXT, format_args!("Model {}", model.path))
+            .item(TEXT, format_args!("{} tris", model.triangles))
+            .item(TEXT, format_args!("{} textures", model.textures)),
+        Err(cause) => flow
+            .line()
+            .item(TEXT, format_args!("Model n/a ({})", Words(cause))),
+    };
+    let textures = map(&s.gpu_memory, |memory| memory.textures);
+    let gpu = map(&s.gpu_memory, |memory| mebibytes(memory.allocated_bytes));
+    let module = map(&s.wasm_memory_bytes, |bytes| mebibytes(*bytes));
+    flow.line()
+        .item(TEXT, format_args!("Memory GPU {:.2} MiB", Shown(&gpu)))
+        .item(TEXT, format_args!("{} textures", Shown(&textures)))
+        .item(TEXT, format_args!("module {:.2} MiB", Shown(&module)));
+}
+
+fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    let audio = match &s.audio {
+        Ok(audio) => audio,
+        Err(cause) => {
+            flow.line()
+                .item(TEXT, format_args!("Audio n/a ({})", Words(cause)));
+            return;
+        }
+    };
+    flow.line()
+        .item(TEXT, format_args!("Audio seq {}", Shown(&audio.sseq_id)))
+        .item(TEXT, format_args!("bank {}", Shown(&audio.sbnk_id)))
+        .item(TEXT, format_args!("{} ch", audio.active_channels))
+        .item(TEXT, format_args!("{} Hz", audio.sample_rate))
+        .item(TEXT, format_args!("{}", audio.interpolation))
+        .item(TEXT, format_args!("{}", Words(audio.pan_law)))
+        .item(
+            TEXT,
+            format_args!("underruns {}", Shown(&audio.output_underruns)),
+        );
+}
+
+fn map<T, U>(value: &Measure<T>, convert: impl FnOnce(&T) -> U) -> Measure<U> {
+    value.as_ref().map(convert).map_err(|cause| *cause)
+}
+
+fn mebibytes(bytes: u64) -> f64 {
+    bytes as f64 / MIB
+}
+
+struct Milliseconds<'a>(&'a Reading);
+
+impl core::fmt::Display for Milliseconds<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Ok(ms) => write!(f, "{ms:.2} ms"),
+            Err(_) => write!(f, "{}", Shown(self.0)),
+        }
     }
 }

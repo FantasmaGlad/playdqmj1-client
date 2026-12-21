@@ -14,8 +14,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, sha256_prefix,
-    sha256_prefix_from_hex,
+    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, RomStats,
+    sha256_prefix, sha256_prefix_from_hex,
 };
 use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -128,7 +128,8 @@ pub struct Session {
     steps: FrameSteps,
     pub frame_index: u64,
     pub last_cpu_ms: f32,
-    pub last_frame: FrameStats,
+    rendered: FrameStats,
+    last_frame: FrameStats,
     pub audio_underruns: Option<u32>,
 }
 
@@ -161,6 +162,7 @@ impl Session {
             steps: FrameSteps::default(),
             frame_index: 0,
             last_cpu_ms: 0.0,
+            rendered: FrameStats::default(),
             last_frame: FrameStats::default(),
             audio_underruns: None,
         }
@@ -305,6 +307,7 @@ impl Session {
         let first = self.frame_index == 0;
         self.frame_index = self.frame_index.saturating_add(1);
         self.last_cpu_ms = cpu_ms;
+        self.last_frame = self.rendered;
         self.progress_loading(SCAN_BYTES_PER_FRAME);
         let elapsed_ns = (f64::from(dt_ms.max(0.0)) * NANOS_PER_MS) as u64;
         if !first {
@@ -344,7 +347,7 @@ impl Session {
     }
 
     pub const fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
-        self.last_frame = stats;
+        self.rendered = stats;
         self.readings.gpu_ms = gpu_ms;
     }
 
@@ -352,10 +355,14 @@ impl Session {
         self.rom.scan.is_some()
     }
 
-    pub(crate) fn rom_state(&self) -> (&str, &str, usize, usize) {
-        let files = self.rom.store.as_ref().map_or(0, |s| s.entries().len());
+    pub(crate) fn rom_stats(&self) -> Option<RomStats> {
+        let files = self.rom.store.as_ref()?.entries().len();
         let indexed = self.rom.scan.as_ref().map_or(files, CatalogScan::scanned);
-        (self.rom.region, &self.rom.sha256_prefix, files, indexed)
+        Some(RomStats {
+            sha256_prefix: self.rom.sha256_prefix.clone(),
+            files: u32::try_from(files).unwrap_or(u32::MAX),
+            indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
+        })
     }
 
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {

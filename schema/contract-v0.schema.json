@@ -27,6 +27,79 @@
         "unlocked"
       ]
     },
+    "unavailable_field": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "rom_sha256_prefix",
+            "rom_files",
+            "rom_indexed_files",
+            "measured_frame",
+            "gpu_backend",
+            "gpu_adapter",
+            "fps_instant",
+            "fps_min",
+            "fps_one_percent_low",
+            "fps_point_one_percent_low",
+            "frame_jitter_ms",
+            "frame_samples",
+            "cpu_ms",
+            "gpu_ms",
+            "draw_calls",
+            "triangles",
+            "overlay_triangles",
+            "surface_skipped",
+            "surface_reconfigured",
+            "gpu_textures",
+            "gpu_allocated_bytes",
+            "model_path",
+            "model_triangles",
+            "model_textures",
+            "width",
+            "height",
+            "dpi_scale",
+            "audio_sseq_id",
+            "audio_sbnk_id",
+            "audio_active_channels",
+            "audio_sample_rate",
+            "audio_underruns",
+            "audio_interpolation",
+            "audio_pan_law",
+            "audio_modulation",
+            "camera_target",
+            "wasm_memory_bytes"
+          ]
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "no_frame",
+            "after_pause",
+            "not_enough_frames",
+            "below_clock_resolution",
+            "not_finite",
+            "not_presented",
+            "no_surface",
+            "pending",
+            "unsupported",
+            "not_exposed",
+            "no_rom",
+            "no_model",
+            "no_sequence",
+            "no_audio_report",
+            "not_reported",
+            "native_target"
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "cause"
+      ],
+      "additionalProperties": false
+    },
     "debug_snapshot": {
       "type": "object",
       "properties": {
@@ -50,15 +123,24 @@
           ]
         },
         "rom_sha256_prefix": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^([0-9a-f]{8}|pending)?$"
         },
         "rom_files": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "rom_indexed_files": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "instance_id": {
@@ -69,41 +151,63 @@
           "type": "integer",
           "minimum": 0
         },
+        "measured_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "frame_pauses": {
+          "type": "integer",
+          "minimum": 0
+        },
         "gpu_backend": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "gpu_adapter": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "fps_instant": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "fps_min": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "fps_one_percent_low": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "fps_point_one_percent_low": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "frame_jitter_ms": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "frame_samples": {
           "type": [
@@ -113,7 +217,11 @@
           "minimum": 0
         },
         "cpu_ms": {
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "cpu_scope": {
           "type": "string",
@@ -127,7 +235,8 @@
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "gpu_timing": {
           "type": "string",
@@ -168,11 +277,17 @@
           "minimum": 0
         },
         "surface_skipped": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "surface_reconfigured": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "gpu_textures": {
@@ -190,14 +305,23 @@
           "minimum": 0
         },
         "model_path": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "model_triangles": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "model_textures": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "width": {
@@ -218,7 +342,8 @@
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "display_mode": {
           "$ref": "#/$defs/display_mode"
@@ -317,6 +442,12 @@
             "null"
           ],
           "minimum": 0
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unavailable_field"
+          }
         }
       },
       "required": [
@@ -328,6 +459,8 @@
         "rom_indexed_files",
         "instance_id",
         "frame_index",
+        "measured_frame",
+        "frame_pauses",
         "gpu_backend",
         "gpu_adapter",
         "fps_instant",
@@ -368,7 +501,8 @@
         "audio_pan_law",
         "audio_modulation",
         "camera_target",
-        "wasm_memory_bytes"
+        "wasm_memory_bytes",
+        "unavailable"
       ],
       "additionalProperties": false
     },
@@ -475,13 +609,63 @@
             "setting": {
               "type": "string",
               "enum": [
-                "display_mode",
-                "quality_preset",
+                "display_mode"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/display_mode"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "quality_preset"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/quality_preset"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
                 "vsync_mode"
               ]
             },
             "value": {
-              "type": "string"
+              "$ref": "#/$defs/vsync_mode"
             }
           },
           "required": [
