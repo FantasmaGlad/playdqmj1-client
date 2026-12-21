@@ -8,13 +8,15 @@ use playdqmj1_gfx::overlay::OverlayQuad;
 use crate::chart::Charts;
 use crate::chart::layout::ChartsLayout;
 use crate::debug_f3::DebugFlags;
-use crate::f3_panel::draw_panel;
+use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
 use crate::menu::{EscMenu, MenuView};
 use crate::menu_layout::MenuLayout;
-use crate::painter::{Painter, pixels};
+use crate::painter::{Painter, Rect, pixels};
+use crate::palette::{PANEL, TEXT};
 
 pub const REFRESH_MS: f32 = 200.0;
+pub const BANNER_MS: f32 = 5_000.0;
 const CHART_STEP_BUCKETS: u64 = 2;
 const SCALE_ROWS: u32 = 540;
 const SCALE_WIDTH: u32 = 500;
@@ -58,6 +60,8 @@ pub struct Overlay {
     charts_head: u64,
     display_period_ms: Option<f32>,
     cpu_scope: &'static str,
+    log_revision: u64,
+    banner_ms: f32,
 }
 
 impl Overlay {
@@ -73,6 +77,8 @@ impl Overlay {
             charts_head: 0,
             display_period_ms: None,
             cpu_scope: "",
+            log_revision: 0,
+            banner_ms: 0.0,
         }
     }
 
@@ -94,8 +100,14 @@ impl Overlay {
         state: OverlayState<'_>,
         platform: impl FnOnce() -> PlatformReport,
     ) {
-        if !state.flags.visible && !state.menu.open {
-            self.close(session);
+        let banner = self.follow_log(session, state) && !state.flags.visible;
+        let open = state.flags.visible || state.menu.open;
+        if !open {
+            forget_memory(session);
+        }
+        if !open && !banner {
+            self.painter.truncate(0);
+            self.stale = true;
             return;
         }
         let layout = self.layout_for(state.size);
@@ -105,7 +117,14 @@ impl Overlay {
         if refresh {
             self.stale = false;
             self.since_refresh_ms = 0.0;
-            self.refresh_text(session, state.flags, &layout, platform());
+            self.painter.truncate(0);
+            if banner {
+                self.draw_banner(session, &layout);
+            }
+            if open {
+                self.refresh_text(session, state.flags, &layout, platform());
+            }
+            self.text_quads = self.painter.quads().len();
         } else if !graphs || session.history.head() - self.charts_head < CHART_STEP_BUCKETS {
             return;
         }
@@ -122,11 +141,39 @@ impl Overlay {
         }
     }
 
-    fn close(&mut self, session: &mut Session) {
-        self.painter.truncate(0);
-        self.stale = true;
-        session.readings.module_memory_mib = MEMORY_NOT_SAMPLED;
-        session.readings.gpu_memory_mib = MEMORY_NOT_SAMPLED;
+    fn follow_log(&mut self, session: &Session, state: OverlayState<'_>) -> bool {
+        let shown = self.banner_ms > 0.0;
+        self.banner_ms = (self.banner_ms - state.elapsed_ms).max(0.0);
+        if session.log.revision() != self.log_revision {
+            self.log_revision = session.log.revision();
+            self.banner_ms = BANNER_MS;
+            self.stale |= !state.flags.visible;
+        }
+        let banner = self.banner_ms > 0.0 && !session.log.is_empty();
+        self.stale |= banner != shown && !state.flags.visible;
+        banner
+    }
+
+    fn draw_banner(&mut self, session: &Session, layout: &SurfaceLayout) {
+        let Some(message) = session.log.lines().next_back() else {
+            return;
+        };
+        self.painter.scale = layout.charts.scale;
+        let margin = MARGIN * layout.charts.scale;
+        let panel = Rect {
+            x: 0,
+            y: 0,
+            width: layout.charts.width,
+            height: self.painter.line_height() + margin * 2,
+        };
+        self.painter.rect(panel, PANEL);
+        let columns = (panel.width - margin * 2) / self.painter.advance();
+        self.painter.print(
+            (margin, margin),
+            usize::try_from(columns).unwrap_or(0),
+            TEXT,
+            format_args!("{message}"),
+        );
     }
 
     fn refresh_text(
@@ -136,7 +183,6 @@ impl Overlay {
         layout: &SurfaceLayout,
         report: PlatformReport,
     ) {
-        self.painter.truncate(0);
         self.cpu_scope = report.cpu_scope;
         sample_memory(session, &report);
         if flags.visible {
@@ -156,7 +202,6 @@ impl Overlay {
                 (layout.charts.width, height),
             );
         }
-        self.text_quads = self.painter.quads().len();
     }
 
     fn layout_for(&mut self, size: (u32, u32)) -> SurfaceLayout {
@@ -189,6 +234,11 @@ fn menu_view<'a>(session: &'a Session, cpu_scope: &'static str) -> MenuView<'a> 
             .and_then(|index| session.sequences().get(index))
             .map(|(_, name)| name.as_str()),
     }
+}
+
+fn forget_memory(session: &mut Session) {
+    session.readings.module_memory_mib = MEMORY_NOT_SAMPLED;
+    session.readings.gpu_memory_mib = MEMORY_NOT_SAMPLED;
 }
 
 fn sample_memory(session: &mut Session, report: &PlatformReport) {

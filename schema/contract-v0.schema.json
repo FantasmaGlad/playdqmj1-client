@@ -36,6 +36,7 @@
             "rom_sha256_prefix",
             "rom_files",
             "rom_indexed_files",
+            "rom_rejected_blobs",
             "measured_frame",
             "gpu_backend",
             "gpu_adapter",
@@ -57,6 +58,9 @@
             "model_path",
             "model_triangles",
             "model_textures",
+            "model_ignored_commands",
+            "model_textures_missing",
+            "model_textures_failed",
             "width",
             "height",
             "dpi_scale",
@@ -68,6 +72,10 @@
             "audio_interpolation",
             "audio_pan_law",
             "audio_modulation",
+            "audio_rejected_commands",
+            "audio_rejected_waves",
+            "audio_rejected_instruments",
+            "audio_missed_notes",
             "camera_target",
             "wasm_memory_bytes"
           ]
@@ -137,6 +145,13 @@
           "minimum": 0
         },
         "rom_indexed_files": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rom_rejected_blobs": {
           "type": [
             "integer",
             "null"
@@ -324,6 +339,27 @@
           ],
           "minimum": 0
         },
+        "model_ignored_commands": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_textures_missing": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_textures_failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "width": {
           "type": [
             "integer",
@@ -425,6 +461,34 @@
             "null"
           ]
         },
+        "audio_rejected_commands": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_rejected_waves": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_rejected_instruments": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_missed_notes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "camera_target": {
           "type": [
             "array",
@@ -457,6 +521,7 @@
         "rom_sha256_prefix",
         "rom_files",
         "rom_indexed_files",
+        "rom_rejected_blobs",
         "instance_id",
         "frame_index",
         "measured_frame",
@@ -485,6 +550,9 @@
         "model_path",
         "model_triangles",
         "model_textures",
+        "model_ignored_commands",
+        "model_textures_missing",
+        "model_textures_failed",
         "width",
         "height",
         "dpi_scale",
@@ -500,6 +568,10 @@
         "audio_interpolation",
         "audio_pan_law",
         "audio_modulation",
+        "audio_rejected_commands",
+        "audio_rejected_waves",
+        "audio_rejected_instruments",
+        "audio_missed_notes",
         "camera_target",
         "wasm_memory_bytes",
         "unavailable"

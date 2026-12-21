@@ -8,8 +8,8 @@ use playdqmj1_engine::{
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
 use playdqmj1_ui::{
-    ChartsLayout, EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend, GLYPH_SIZE,
-    MenuAction, MenuLayout, MenuRow, MenuView, Painter, UiEvent,
+    BANNER_MS, ChartsLayout, EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend,
+    GLYPH_SIZE, MenuAction, MenuLayout, MenuRow, MenuView, Painter, UiEvent,
 };
 
 fn frontend() -> Frontend {
@@ -122,6 +122,9 @@ fn the_panel_text_stays_inside_its_space_on_every_surface() {
         triangles: u32::MAX,
         textures: u32::MAX,
         camera_target: [0.0; 3],
+        ignored_commands: u32::MAX,
+        textures_missing: u32::MAX,
+        textures_failed: u32::MAX,
     });
     let mut log = EventLog::default();
     for line in 0..20 {
@@ -135,6 +138,58 @@ fn the_panel_text_stays_inside_its_space_on_every_surface() {
         assert!(edges[0] >= 0 && edges[1] >= 0, "{edges:?}");
         assert!(edges[2] <= width && edges[3] <= height, "{edges:?}");
     }
+}
+
+#[test]
+fn the_last_message_shows_for_five_seconds_without_f3() {
+    let mut ui = frontend();
+    assert_eq!(run_frames(&mut ui, 60, 10), 0);
+    assert_eq!(ui.overlay().len(), 0);
+    ui.session.log.push("surface lost");
+    assert_eq!(run_frames(&mut ui, 60, 1), 0);
+    let banner = ui.overlay().to_vec();
+    assert_eq!(banner.len(), 1 + "surfacelost".len());
+    ui.session.log.push("model index 7 out of range");
+    run_frames(&mut ui, 60, 1);
+    assert_ne!(ui.overlay(), banner);
+    let frames = (BANNER_MS / 1000.0) as u32 * 60;
+    run_frames(&mut ui, 60, frames - 2);
+    assert_ne!(ui.overlay().len(), 0);
+    run_frames(&mut ui, 60, 4);
+    assert_eq!(ui.overlay().len(), 0);
+}
+
+#[test]
+fn a_message_on_every_frame_does_not_speed_up_the_open_panel() {
+    let mut ui = frontend();
+    press_f3(&mut ui, None);
+    let mut reports = 0;
+    for _ in 0..600 {
+        ui.session.log.push("surface validation error");
+        reports += run_frames(&mut ui, 60, 1);
+    }
+    assert!((40..=51).contains(&reports), "{reports}");
+}
+
+#[test]
+fn an_open_panel_or_a_cleared_log_hides_the_banner() {
+    let mut ui = frontend();
+    ui.session.log.push("surface lost");
+    draw(&mut ui);
+    assert_ne!(ui.overlay().len(), 0);
+    press_f3(&mut ui, Some(Key::Letter(b'D')));
+    draw(&mut ui);
+    assert_eq!(ui.overlay().len(), 0);
+    ui.session.log.push("x".repeat(500));
+    draw(&mut ui);
+    let width = ChartsLayout::for_surface((1280, 720), 1).width;
+    assert_eq!(bounds(ui.overlay())[2], width);
+    ui.key_down(Key::Escape);
+    draw(&mut ui);
+    let with_menu = ui.overlay().len();
+    ui.session.log.clear();
+    draw(&mut ui);
+    assert!(ui.overlay().len() < with_menu);
 }
 
 #[test]
@@ -217,9 +272,9 @@ fn f3_alone_toggles_and_f3_chords_do_not() {
 #[test]
 fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     let mut ui = frontend();
-    ui.session.log.push("boot");
     draw(&mut ui);
     assert_eq!(ui.overlay().len(), 0);
+    ui.session.log.push("boot");
     assert_eq!(ui.key_down(Key::F3), None);
     ui.key_up(Key::F3);
     assert!(ui.flags.visible);

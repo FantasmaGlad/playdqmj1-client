@@ -29,6 +29,9 @@ pub struct AudioStats {
     pub interpolation: &'static str,
     pub pan_law: &'static str,
     pub modulation: bool,
+    pub rejected_waves: u32,
+    pub rejected_instruments: u32,
+    pub missed_notes: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +49,7 @@ pub struct RomStats {
     pub sha256_prefix: String,
     pub files: u32,
     pub indexed_files: u32,
+    pub rejected_blobs: Measure<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +58,9 @@ pub struct ModelStats {
     pub triangles: u32,
     pub textures: u32,
     pub camera_target: [f32; 3],
+    pub ignored_commands: u32,
+    pub textures_missing: u32,
+    pub textures_failed: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +94,7 @@ pub struct DebugSnapshot {
     pub vsync_mode: &'static str,
     pub texture_filter: &'static str,
     pub audio: Measure<AudioStats>,
+    pub audio_rejected_commands: Measure<u32>,
     pub wasm_memory_bytes: Measure<u64>,
 }
 
@@ -173,6 +181,7 @@ impl DebugSnapshot {
         .string("rom_sha256_prefix", rom.map(|r| r.sha256_prefix.as_str()))
         .number("rom_files", rom.map(|r| r.files))
         .number("rom_indexed_files", rom.map(|r| r.indexed_files))
+        .number("rom_rejected_blobs", rom.and_then(|r| r.rejected_blobs))
         .number("instance_id", Ok(self.instance_id))
         .number("frame_index", Ok(self.frame_index))
         .number("measured_frame", self.measured_frame)
@@ -213,6 +222,9 @@ impl DebugSnapshot {
         .string("model_path", model.map(|m| m.path.as_str()))
         .number("model_triangles", model.map(|m| m.triangles))
         .number("model_textures", model.map(|m| m.textures))
+        .number("model_ignored_commands", model.map(|m| m.ignored_commands))
+        .number("model_textures_missing", model.map(|m| m.textures_missing))
+        .number("model_textures_failed", model.map(|m| m.textures_failed))
         .number("width", surface.map(|v| v.width))
         .number("height", surface.map(|v| v.height))
         .fixed("dpi_scale", surface.map(|v| v.dpi_scale), 2)
@@ -228,6 +240,13 @@ impl DebugSnapshot {
         .string("audio_interpolation", audio.map(|a| a.interpolation))
         .string("audio_pan_law", audio.map(|a| a.pan_law))
         .number("audio_modulation", audio.map(|a| a.modulation))
+        .number("audio_rejected_commands", self.audio_rejected_commands)
+        .number("audio_rejected_waves", audio.map(|a| a.rejected_waves))
+        .number(
+            "audio_rejected_instruments",
+            audio.map(|a| a.rejected_instruments),
+        )
+        .number("audio_missed_notes", audio.map(|a| a.missed_notes))
         .measure(
             "camera_target",
             model.map(|m| m.camera_target),

@@ -15,7 +15,7 @@ use playdqmj1_gfx::FilterMode;
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
     CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, RomStats,
-    sha256_prefix, sha256_prefix_from_hex,
+    cause, sha256_prefix, sha256_prefix_from_hex,
 };
 use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -362,6 +362,11 @@ impl Session {
             sha256_prefix: self.rom.sha256_prefix.clone(),
             files: u32::try_from(files).unwrap_or(u32::MAX),
             indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
+            rejected_blobs: if self.is_loading() {
+                Err(cause::PENDING)
+            } else {
+                Ok(self.rom.catalog.rejected_blobs)
+            },
         })
     }
 

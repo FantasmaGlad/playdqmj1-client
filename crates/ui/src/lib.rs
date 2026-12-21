@@ -18,5 +18,5 @@ pub use font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
 pub use frontend::{FrameTiming, Frontend, UiEvent};
 pub use menu::{EscMenu, MenuAction, MenuRow, MenuView};
 pub use menu_layout::MenuLayout;
-pub use overlay::{Overlay, OverlayState, REFRESH_MS};
+pub use overlay::{BANNER_MS, Overlay, OverlayState, REFRESH_MS};
 pub use painter::{Painter, Rect, Rgba};

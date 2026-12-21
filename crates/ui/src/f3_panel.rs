@@ -7,7 +7,7 @@ use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{MUTED, PANEL, TEXT};
 use crate::text_flow::TextFlow;
 
-const MARGIN: i32 = 6;
+pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
 const MIB: f64 = 1_048_576.0;
 
@@ -29,6 +29,7 @@ pub fn draw_panel(
     rendering(&mut flow, snapshot);
     content(&mut flow, snapshot);
     audio(&mut flow, snapshot);
+    refused(&mut flow, snapshot);
     for line in log.lines().skip(log.len().saturating_sub(LOG_LINES)) {
         flow.line().item(MUTED, format_args!("{line}"));
     }
@@ -163,6 +164,33 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             TEXT,
             format_args!("underruns {}", Shown(&audio.output_underruns)),
         );
+}
+
+fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    let blobs = match &s.rom {
+        Ok(rom) => rom.rejected_blobs,
+        Err(cause) => Err(*cause),
+    };
+    let commands = s.audio_rejected_commands;
+    flow.line()
+        .item(TEXT, format_args!("Refused blobs {}", Shown(&blobs)))
+        .item(TEXT, format_args!("audio commands {}", Shown(&commands)));
+    if let Ok(model) = &s.model {
+        flow.item(
+            TEXT,
+            format_args!("model commands {}", model.ignored_commands),
+        )
+        .item(TEXT, format_args!("textures {}", model.textures_failed))
+        .item(TEXT, format_args!("missing {}", model.textures_missing));
+    }
+    if let Ok(audio) = &s.audio {
+        flow.item(TEXT, format_args!("waves {}", audio.rejected_waves))
+            .item(
+                TEXT,
+                format_args!("instruments {}", audio.rejected_instruments),
+            )
+            .item(TEXT, format_args!("missed notes {}", audio.missed_notes));
+    }
 }
 
 fn map<T, U>(value: &Measure<T>, convert: impl FnOnce(&T) -> U) -> Measure<U> {

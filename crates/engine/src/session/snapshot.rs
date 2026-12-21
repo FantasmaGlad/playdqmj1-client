@@ -68,6 +68,10 @@ impl Session {
             vsync_mode: settings.vsync.id(),
             texture_filter: self.filter().as_str(),
             audio: self.audio_stats(),
+            audio_rejected_commands: self
+                .audio_report
+                .map(|report| report.rejected_commands)
+                .ok_or(cause::NO_AUDIO_REPORT),
             wasm_memory_bytes,
         }
     }
@@ -103,11 +107,15 @@ impl Session {
 
     fn model_stats(&self) -> Option<ModelStats> {
         let summary = self.model_summary()?;
+        let model = self.model()?;
         Some(ModelStats {
             path: summary.label.clone(),
             triangles: summary.triangles,
             textures: summary.textures,
             camera_target: self.orbit.camera_target(),
+            ignored_commands: model.mesh.ignored_commands,
+            textures_missing: model.textures.missing,
+            textures_failed: model.textures.failed,
         })
     }
 
@@ -122,6 +130,9 @@ impl Session {
             interpolation: audio.quality.interpolation(),
             pan_law: audio.quality.pan_law(),
             modulation: audio.quality.modulation(),
+            rejected_waves: audio.rejected_waves,
+            rejected_instruments: audio.rejected_instruments,
+            missed_notes: audio.missed_notes,
         })
     }
 }

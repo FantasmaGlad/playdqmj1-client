@@ -326,6 +326,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             sha256_prefix: String::from("9c6295eb"),
             files: 2_048,
             indexed_files: 1_024,
+            rejected_blobs: Ok(3),
         }),
         gpu_backend: Ok(String::from("BrowserWebGpu")),
         gpu_adapter: Ok(String::from("GPU \"Test\"")),
@@ -352,6 +353,9 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             triangles: 4_096,
             textures: 4,
             camera_target: [1.0, 2.0, 3.0],
+            ignored_commands: 5,
+            textures_missing: 6,
+            textures_failed: 7,
         }),
         surface: Ok(SurfaceStats {
             width: 1280,
@@ -371,7 +375,11 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             interpolation: "cubic4",
             pan_law: "equal_power",
             modulation: true,
+            rejected_waves: 8,
+            rejected_instruments: 9,
+            missed_notes: 10,
         }),
+        audio_rejected_commands: Ok(11),
         wasm_memory_bytes: Ok(33_554_432),
     }
 }
@@ -428,6 +436,14 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"texture_filter\":\"linear\"",
         "\"audio_interpolation\":\"cubic4\"",
         "\"audio_modulation\":true",
+        "\"rom_rejected_blobs\":3",
+        "\"model_ignored_commands\":5",
+        "\"model_textures_missing\":6",
+        "\"model_textures_failed\":7",
+        "\"audio_rejected_waves\":8",
+        "\"audio_rejected_instruments\":9",
+        "\"audio_missed_notes\":10",
+        "\"audio_rejected_commands\":11",
         "\"wasm_memory_bytes\":33554432",
         "\"camera_target\":[1.000,2.000,3.000]",
     ] {
@@ -642,6 +658,9 @@ fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
     let report = player.report();
     assert_eq!(report.rejected_commands, 0);
     session.report_audio(report, Some(0));
+    let counters = session.snapshot(probe_report());
+    assert!(counters.rom.is_ok_and(|rom| rom.rejected_blobs.is_ok()));
+    assert_eq!(counters.audio_rejected_commands, Ok(0));
     session.advance(16.7, 1.0);
     let snapshot = session.snapshot(probe_report());
     assert!(snapshot.audio.is_ok_and(|a| a.sseq_id.is_ok()));
