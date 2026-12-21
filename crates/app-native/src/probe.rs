@@ -30,7 +30,10 @@ pub fn probe_rom(path: &str, classic: bool) -> Result<String, String> {
         session.apply(SettingChange::Display(DisplayMode::ClassicDs));
         session.apply(SettingChange::Quality(QualityPreset::Classic));
     }
-    session.load_rom(bytes).map_err(|err| err.to_string())?;
+    session
+        .load_rom(Box::new(bytes))
+        .map_err(|err| err.to_string())?;
+    session.finish_loading();
     session.set_rom_digest(&digest);
     let mut player = AudioPlayer::new(PROBE_SAMPLE_RATE);
     for command in session.drain_audio_commands() {

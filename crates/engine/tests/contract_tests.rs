@@ -254,7 +254,7 @@ fn summaries_match_the_schema() -> Result<(), String> {
     let rom = RomSummary {
         region: "eur",
         game_code: String::from("AJRP"),
-        models: 1,
+        files: 1,
         sequences: 2,
     };
     assert_valid("rom_summary", &rom.to_json())?;
@@ -275,10 +275,19 @@ fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
     }
     let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
     let mut session = Session::new(0);
-    let summary = session.load_rom(bytes).map_err(|e| e.to_string())?;
+    let summary = session
+        .load_rom(Box::new(bytes))
+        .map_err(|e| e.to_string())?;
     assert_valid("rom_summary", &summary.to_json())?;
     assert_eq!(summary.region, "eur");
-    assert_eq!(summary.models, 1_069);
+    assert!(!session.is_rom_ready());
+    assert_valid(
+        "debug_snapshot",
+        &session.snapshot(probe_report()).to_json(),
+    )?;
+    assert!(session.finish_loading());
+    assert_eq!(session.models().len(), 1_069);
+    assert_eq!(session.model_index(), Some(0));
     let model = session.select_model(1).map_err(|e| e.to_string())?;
     assert_valid("model_summary", &model.to_json())?;
     let mut player = AudioPlayer::new(48_000);

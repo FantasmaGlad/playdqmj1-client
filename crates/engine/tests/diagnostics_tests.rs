@@ -24,11 +24,11 @@ fn rom_summary_escapes_rom_supplied_strings() {
         RomSummary {
             region: "eur",
             game_code: String::from("AJ\"P"),
-            models: 3,
+            files: 3,
             sequences: 2,
         }
         .to_json(),
-        "{\"region\":\"eur\",\"game_code\":\"AJ\\\"P\",\"models\":3,\"sequences\":2}"
+        "{\"region\":\"eur\",\"game_code\":\"AJ\\\"P\",\"files\":3,\"sequences\":2}"
     );
 }
 
@@ -98,6 +98,7 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
         rom_region: String::from("AJRP"),
         rom_sha256_prefix: String::from("9c6295eb"),
         rom_files: 2_048,
+        rom_indexed_files: 1_024,
         instance_id: 0,
         frame_index: 120,
         gpu_backend: String::from("BrowserWebGpu"),

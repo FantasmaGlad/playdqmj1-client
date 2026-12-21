@@ -104,7 +104,7 @@ impl NativeApp {
         match std::fs::read(path) {
             Ok(bytes) => {
                 let digest = sha256(&bytes);
-                match session.load_rom(bytes) {
+                match session.load_rom(Box::new(bytes)) {
                     Ok(_) => session.set_rom_digest(&digest),
                     Err(err) => session.log.push(err.to_string()),
                 }

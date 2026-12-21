@@ -1,0 +1,17 @@
+[package]
+name = "playdqmj1-worklet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+playdqmj1-audio = { version = "0.1.0", path = "../audio" }
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

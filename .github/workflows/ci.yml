@@ -42,7 +42,7 @@ jobs:
       - name: Install the ALSA headers
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
       - run: cargo clippy --workspace --exclude playdqmj1-wasm --all-targets --locked -- -D warnings
-      - run: cargo clippy -p playdqmj1-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p playdqmj1-wasm -p playdqmj1-worklet --target wasm32-unknown-unknown --locked -- -D warnings
       - run: cargo test -p playdqmj1-wasm --target wasm32-unknown-unknown --locked --no-run
 
   test:
@@ -95,9 +95,10 @@ jobs:
           digest=b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db
           printf '%s  %s\n' "$digest" "$tmp/binaryen.tgz" | sha256sum --check -
           tar -xzf "$tmp/binaryen.tgz" -C "$tmp" "$binaryen/bin/wasm-opt"
-          cargo build -p playdqmj1-wasm --target wasm32-unknown-unknown --release --locked
-          raw=target/wasm32-unknown-unknown/release/playdqmj1_wasm.wasm
-          "$tmp/$package/wasm-bindgen" --target web --out-dir "$tmp" "$raw"
+          cargo build -p playdqmj1-wasm -p playdqmj1-worklet --target wasm32-unknown-unknown --release --locked
+          for module in playdqmj1_wasm playdqmj1_worklet; do
+            "$tmp/$package/wasm-bindgen" --target web --out-dir "$tmp" "target/wasm32-unknown-unknown/release/$module.wasm"
+          done
           check_budget() {
             local module=$1 limit=$2 size
             "$tmp/$binaryen/bin/wasm-opt" -Oz --strip-debug --enable-bulk-memory \
@@ -109,6 +110,7 @@ jobs:
             test "$size" -gt 0 && test "$size" -lt "$limit"
           }
           check_budget "$tmp/playdqmj1_wasm_bg.wasm" 2000000
+          check_budget "$tmp/playdqmj1_worklet_bg.wasm" 100000
 
   deny:
     name: deny

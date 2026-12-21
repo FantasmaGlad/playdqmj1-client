@@ -22,7 +22,7 @@ impl Session {
             surface,
             memory_bytes,
         } = platform;
-        let (region, sha256_prefix, files) = self.rom_state();
+        let (region, sha256_prefix, files, indexed) = self.rom_state();
         let gpu = gpu.as_ref();
         let model = self.model_summary();
         let settings = self.settings();
@@ -32,6 +32,7 @@ impl Session {
             rom_region: region.to_owned(),
             rom_sha256_prefix: sha256_prefix.to_owned(),
             rom_files: u32::try_from(files).unwrap_or(u32::MAX),
+            rom_indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
             instance_id: self.instance_id,
             frame_index: self.frame_index,
             gpu_backend: gpu.map_or_else(|| NO_SURFACE.to_owned(), |g| g.backend.clone()),

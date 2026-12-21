@@ -11,7 +11,8 @@ Native and WebAssembly 3D client for PlayDQMJ1. It renders Dragon Quest Monsters
 | `playdqmj1-engine` | Platform-free session, DS fixed-step clock, screen layouts, display windows and diagnostics |
 | `playdqmj1-ui` | Embedded bitmap font, F3 overlay, settings menu and keyboard routing |
 | `playdqmj1-native` | Desktop client: winit windows, cpal audio output and headless GPU and ROM probes |
-| `playdqmj1-wasm` | WebAssembly client bindings |
+| `playdqmj1-wasm` | WebAssembly client bindings; the ROM stays in JavaScript memory and is read by range |
+| `playdqmj1-worklet` | WebAssembly synthesizer for the browser `AudioWorklet`, fed with encoded audio commands |
 
 The JSON exchanged between the WebAssembly module and the web shell follows `schema/contract-v0.schema.json`; engine tests validate every emitted document against it.
 

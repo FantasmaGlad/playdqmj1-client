@@ -1518,6 +1518,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "playdqmj1-worklet"
+version = "0.1.0"
+dependencies = [
+ "playdqmj1-audio",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "polling"
 version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

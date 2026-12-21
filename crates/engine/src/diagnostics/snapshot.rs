@@ -45,6 +45,7 @@ pub struct DebugSnapshot {
     pub rom_region: String,
     pub rom_sha256_prefix: String,
     pub rom_files: u32,
+    pub rom_indexed_files: u32,
     pub instance_id: u8,
     pub frame_index: u64,
     pub gpu_backend: String,
@@ -86,6 +87,7 @@ impl DebugSnapshot {
             .string("rom_region", &self.rom_region)
             .string("rom_sha256_prefix", &self.rom_sha256_prefix)
             .number("rom_files", self.rom_files)
+            .number("rom_indexed_files", self.rom_indexed_files)
             .number("instance_id", self.instance_id)
             .number("frame_index", self.frame_index)
             .string("gpu_backend", &self.gpu_backend)

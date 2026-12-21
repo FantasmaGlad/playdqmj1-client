@@ -1,8 +1,10 @@
 use core::fmt;
+use std::borrow::Cow;
 
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::formats::g3d::nsbtx::{Nsbtx, Tex0};
+use playdqmj1_core::nds::nitrofs::NitroEntry;
 use playdqmj1_core::nds::{FpkArchive, NdsError};
 use playdqmj1_gfx::{
     MaterialTextures, MeshError, ModelMesh, build_model_mesh, decode_material_textures,
@@ -13,6 +15,7 @@ use crate::rom_store::RomStore;
 const BMD0: &[u8] = b"BMD0";
 const BTX0: &[u8] = b"BTX0";
 const FPK0: &[u8] = b"FPK\0";
+const MAGIC_LEN: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AssetLocation {
@@ -93,11 +96,7 @@ fn directory_of(path: &str) -> String {
         .map_or_else(String::new, |(dir, _)| dir.to_owned())
 }
 
-pub fn blob(store: &RomStore, location: AssetLocation) -> Result<&[u8], SceneError> {
-    let file = store.file_by_id(location.file_id)?;
-    let Some(entry) = location.entry else {
-        return Ok(file);
-    };
+fn fpk_entry(file: &[u8], entry: u16) -> Result<&[u8], SceneError> {
     let archive = FpkArchive::parse(file)?;
     archive
         .entries()
@@ -110,6 +109,17 @@ pub fn blob(store: &RomStore, location: AssetLocation) -> Result<&[u8], SceneErr
         }))
 }
 
+pub fn blob(store: &RomStore, location: AssetLocation) -> Result<Cow<'_, [u8]>, SceneError> {
+    let file = store.file_by_id(location.file_id)?;
+    let Some(entry) = location.entry else {
+        return Ok(file);
+    };
+    match file {
+        Cow::Borrowed(bytes) => fpk_entry(bytes, entry).map(Cow::Borrowed),
+        Cow::Owned(bytes) => fpk_entry(&bytes, entry).map(|data| Cow::Owned(data.to_vec())),
+    }
+}
+
 fn rank_of(model: &ModelEntry, source: &TextureSource) -> u8 {
     if source.location.file_id == model.location.file_id {
         0
@@ -120,26 +130,71 @@ fn rank_of(model: &ModelEntry, source: &TextureSource) -> u8 {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CatalogScan {
+    catalog: ModelCatalog,
+    next: usize,
+}
+
+impl CatalogScan {
+    pub fn step(&mut self, store: &RomStore, byte_budget: usize) -> bool {
+        let entries = store.entries();
+        let mut spent = 0usize;
+        while let Some(entry) = entries.get(self.next) {
+            if spent > 0 && spent >= byte_budget {
+                break;
+            }
+            self.next += 1;
+            spent = spent.saturating_add(self.catalog.scan_entry(store, entry));
+        }
+        self.next >= entries.len()
+    }
+
+    pub const fn scanned(&self) -> usize {
+        self.next
+    }
+
+    pub fn finish(mut self) -> ModelCatalog {
+        self.catalog.textures.sort_by(|a, b| a.name.cmp(&b.name));
+        self.catalog
+    }
+}
+
+fn is_asset_magic(magic: &[u8]) -> bool {
+    [BMD0, BTX0, FPK0]
+        .iter()
+        .any(|known| magic.starts_with(known))
+}
+
 impl ModelCatalog {
     pub fn scan(store: &RomStore) -> Self {
-        let mut catalog = Self::default();
-        for entry in store.entries() {
-            let Ok(data) = store.file_by_id(entry.file_id) else {
-                catalog.rejected_blobs += 1;
-                continue;
-            };
-            let location = AssetLocation {
-                file_id: entry.file_id,
-                entry: None,
-            };
-            if data.starts_with(FPK0) {
-                catalog.scan_archive(&entry.path, entry.file_id, data);
-            } else {
-                catalog.add_blob(&entry.path, location, data);
-            }
+        let mut scan = CatalogScan::default();
+        while !scan.step(store, usize::MAX) {}
+        scan.finish()
+    }
+
+    fn scan_entry(&mut self, store: &RomStore, entry: &NitroEntry) -> usize {
+        let Ok(magic) = store.file_prefix(entry.file_id, MAGIC_LEN) else {
+            self.rejected_blobs += 1;
+            return MAGIC_LEN;
+        };
+        if !is_asset_magic(&magic) {
+            return magic.len();
         }
-        catalog.textures.sort_by(|a, b| a.name.cmp(&b.name));
-        catalog
+        let Ok(data) = store.file_by_id(entry.file_id) else {
+            self.rejected_blobs += 1;
+            return MAGIC_LEN;
+        };
+        let location = AssetLocation {
+            file_id: entry.file_id,
+            entry: None,
+        };
+        if data.starts_with(FPK0) {
+            self.scan_archive(&entry.path, entry.file_id, &data);
+        } else {
+            self.add_blob(&entry.path, location, &data);
+        }
+        MAGIC_LEN + data.len()
     }
 
     fn scan_archive(&mut self, path: &str, file_id: u16, data: &[u8]) {
@@ -217,7 +272,8 @@ impl ModelCatalog {
             .models
             .get(index)
             .ok_or(SceneError::ModelIndex(index))?;
-        let bmd = Nsbmd::parse(blob(store, entry.location)?)?;
+        let model_blob = blob(store, entry.location)?;
+        let bmd = Nsbmd::parse(&model_blob)?;
         let info = bmd
             .models()
             .get(usize::from(entry.model))
@@ -233,9 +289,13 @@ impl ModelCatalog {
             .collect();
         external.sort_unstable();
         external.dedup_by_key(|(_, location)| *location);
-        let parsed: Vec<Nsbtx<'_>> = external
+        let blobs: Vec<Cow<'_, [u8]>> = external
             .iter()
-            .map(|&(_, location)| Nsbtx::parse(blob(store, location)?).map_err(SceneError::from))
+            .map(|&(_, location)| blob(store, location))
+            .collect::<Result<_, _>>()?;
+        let parsed: Vec<Nsbtx<'_>> = blobs
+            .iter()
+            .map(|data| Nsbtx::parse(data).map_err(SceneError::from))
             .collect::<Result<_, _>>()?;
         let mut sources: Vec<&Tex0<'_>> = own.into_iter().collect();
         sources.extend(parsed.iter().map(|btx| &btx.tex0));
