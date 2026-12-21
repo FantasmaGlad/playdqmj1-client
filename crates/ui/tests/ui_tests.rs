@@ -4,11 +4,12 @@ use playdqmj1_engine::{
     VsyncMode,
 };
 use playdqmj1_ui::{
-    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, Painter, UiEvent,
+    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, MenuAction, MenuRow, Painter,
+    UiEvent,
 };
 
 fn frontend() -> Frontend {
-    Frontend::new(Session::new(48_000, 0))
+    Frontend::new(Session::new(0))
 }
 
 fn report() -> PlatformReport {
@@ -142,7 +143,12 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
-    assert_eq!(ui.menu.selected(), SettingKind::Display);
+    assert_eq!(ui.menu.selected(), MenuRow::Model);
+    assert_eq!(ui.key_down(Key::Right), None);
+    assert_eq!(ui.session.model_index(), None);
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.menu.selected(), MenuRow::Setting(SettingKind::Display));
     ui.build_overlay(None, (1280, 720));
     assert_ne!(ui.overlay().len(), 0);
     assert_eq!(ui.key_down(Key::Escape), None);
@@ -154,10 +160,19 @@ fn menu_wraps_both_directions() {
     let mut menu = EscMenu::default();
     let settings = Settings::default();
     assert_eq!(menu.handle(Key::Up, settings), None);
-    assert_eq!(menu.selected(), SettingKind::Vsync);
+    assert_eq!(menu.selected(), MenuRow::Music);
     assert_eq!(
         menu.handle(Key::Left, settings),
-        Some(SettingChange::Vsync(VsyncMode::Unlocked))
+        Some(MenuAction::Music { forward: false })
+    );
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Vsync));
+    assert_eq!(
+        menu.handle(Key::Left, settings),
+        Some(MenuAction::Setting(SettingChange::Vsync(
+            VsyncMode::Unlocked
+        )))
     );
     assert_eq!(
         settings.cycled(SettingKind::Display, false),

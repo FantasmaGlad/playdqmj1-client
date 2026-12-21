@@ -130,7 +130,7 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
         quality_preset: "ultra",
         vsync_mode: "unlocked",
         texture_filter: "linear",
-        audio: AudioStats {
+        audio: Some(AudioStats {
             sseq_id: Some(1),
             sbnk_id: Some(1),
             active_channels: 8,
@@ -139,7 +139,7 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
             interpolation: "cubic4",
             pan_law: "equal_power",
             modulation: true,
-        },
+        }),
         camera_target: Some([1.0, 2.0, 3.0]),
         wasm_memory_bytes: Some(33_554_432),
     }
@@ -214,7 +214,9 @@ fn missing_measurements_serialize_as_null_with_their_cause() {
     snap.triangles = None;
     snap.gpu_memory = None;
     snap.surface = None;
-    snap.audio.output_underruns = None;
+    if let Some(audio) = snap.audio.as_mut() {
+        audio.output_underruns = None;
+    }
     snap.wasm_memory_bytes = None;
     snap.camera_target = None;
     let json = snap.to_json();
@@ -244,5 +246,25 @@ fn missing_measurements_serialize_as_null_with_their_cause() {
         "control_bridge",
     ] {
         assert!(!json.contains(removed), "{removed} has no producer");
+    }
+}
+
+#[test]
+fn unreported_audio_serializes_every_audio_field_as_null() {
+    let mut snap = measured_snapshot(None);
+    snap.audio = None;
+    let json = snap.to_json();
+    for key in [
+        "audio_sseq_id",
+        "audio_sbnk_id",
+        "audio_active_channels",
+        "audio_sample_rate",
+        "audio_underruns",
+        "audio_interpolation",
+        "audio_pan_law",
+        "audio_modulation",
+    ] {
+        let expected = format!("\"{key}\":null");
+        assert!(json.contains(&expected), "{expected} missing from {json}");
     }
 }

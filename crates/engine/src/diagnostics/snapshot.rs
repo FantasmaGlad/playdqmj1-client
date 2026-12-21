@@ -70,7 +70,7 @@ pub struct DebugSnapshot {
     pub quality_preset: &'static str,
     pub vsync_mode: &'static str,
     pub texture_filter: &'static str,
-    pub audio: AudioStats,
+    pub audio: Option<AudioStats>,
     pub camera_target: Option<[f32; 3]>,
     pub wasm_memory_bytes: Option<u64>,
 }
@@ -79,6 +79,7 @@ impl DebugSnapshot {
     pub fn to_json(&self) -> String {
         let fps = self.fps;
         let surface = self.surface;
+        let audio = self.audio.as_ref();
         JsonObject::new()
             .string("version", &self.version)
             .string("target", self.target)
@@ -125,14 +126,14 @@ impl DebugSnapshot {
             .string("quality_preset", self.quality_preset)
             .string("vsync_mode", self.vsync_mode)
             .string("texture_filter", self.texture_filter)
-            .opt_number("audio_sseq_id", self.audio.sseq_id)
-            .opt_number("audio_sbnk_id", self.audio.sbnk_id)
-            .number("audio_active_channels", self.audio.active_channels)
-            .number("audio_sample_rate", self.audio.sample_rate)
-            .opt_number("audio_underruns", self.audio.output_underruns)
-            .string("audio_interpolation", self.audio.interpolation)
-            .string("audio_pan_law", self.audio.pan_law)
-            .boolean("audio_modulation", self.audio.modulation)
+            .opt_number("audio_sseq_id", audio.and_then(|a| a.sseq_id))
+            .opt_number("audio_sbnk_id", audio.and_then(|a| a.sbnk_id))
+            .opt_number("audio_active_channels", audio.map(|a| a.active_channels))
+            .opt_number("audio_sample_rate", audio.map(|a| a.sample_rate))
+            .opt_number("audio_underruns", audio.and_then(|a| a.output_underruns))
+            .opt_string("audio_interpolation", audio.map(|a| a.interpolation))
+            .opt_string("audio_pan_law", audio.map(|a| a.pan_law))
+            .opt_boolean("audio_modulation", audio.map(|a| a.modulation))
             .opt_fixed_array("camera_target", self.camera_target.as_ref(), 3)
             .opt_number("wasm_memory_bytes", self.wasm_memory_bytes)
             .finish()

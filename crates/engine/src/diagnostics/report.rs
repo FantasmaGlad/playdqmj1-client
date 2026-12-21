@@ -83,6 +83,19 @@ impl JsonObject {
     }
 
     #[must_use]
+    pub fn opt_string(self, key: &str, value: Option<&str>) -> Self {
+        match value {
+            Some(v) => self.string(key, v),
+            None => self.null(key),
+        }
+    }
+
+    #[must_use]
+    pub fn opt_boolean(self, key: &str, value: Option<bool>) -> Self {
+        self.opt_number(key, value)
+    }
+
+    #[must_use]
     pub fn opt_fixed(self, key: &str, value: Option<f32>, digits: usize) -> Self {
         match value {
             Some(v) => self.fixed(key, v, digits),

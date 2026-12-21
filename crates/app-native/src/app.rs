@@ -1,0 +1,330 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use playdqmj1_core::nds::digest::sha256;
+use playdqmj1_engine::diagnostics::SurfaceStats;
+use playdqmj1_engine::{
+    Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
+};
+use playdqmj1_gfx::{GpuContext, wgpu};
+use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
+use winit::window::{Window, WindowId};
+
+use crate::audio_out::AudioOutput;
+use crate::keys::map_key;
+
+const TITLE: &str = "PlayDQMJ1";
+const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
+const MAIN_SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
+const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
+const TARGET: &str = "native";
+const CPU_SCOPE: &str = "frame_with_present_wait";
+
+#[derive(Debug)]
+struct Windows {
+    main: Arc<Window>,
+    secondary: Option<Arc<Window>>,
+    display: Display,
+}
+
+#[derive(Debug)]
+pub struct NativeApp {
+    frontend: Frontend,
+    audio: Option<AudioOutput>,
+    windows: Option<Windows>,
+    pending_rom: Option<PathBuf>,
+    last_frame: Option<Instant>,
+    cpu_ms: f32,
+    failed: Option<String>,
+}
+
+impl NativeApp {
+    pub fn new(rom: Option<PathBuf>) -> Self {
+        let mut frontend = Frontend::new(Session::new(0));
+        let audio = match AudioOutput::open() {
+            Ok(audio) => Some(audio),
+            Err(err) => {
+                frontend.session.log.push(err);
+                None
+            }
+        };
+        Self {
+            frontend,
+            audio,
+            windows: None,
+            pending_rom: rom,
+            last_frame: None,
+            cpu_ms: 0.0,
+            failed: None,
+        }
+    }
+
+    pub fn into_failure(self) -> Option<String> {
+        self.failed
+    }
+
+    fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let attributes = Window::default_attributes()
+            .with_title(TITLE)
+            .with_inner_size(MAIN_SIZE);
+        let main = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .map_err(|err| format!("window creation failed: {err}"))?,
+        );
+        let instance = GpuContext::new_instance();
+        let surface = instance
+            .create_surface(Arc::clone(&main))
+            .map_err(|err| format!("surface creation failed: {err}"))?;
+        let size = main.inner_size();
+        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
+        let display = pollster::block_on(Display::create(
+            instance,
+            surface,
+            (size.width, size.height),
+            unlocked,
+            self.frontend.atlas(),
+        ))
+        .map_err(|err| err.to_string())?;
+        self.windows = Some(Windows {
+            main,
+            secondary: None,
+            display,
+        });
+        Ok(())
+    }
+
+    fn load_rom(&mut self, path: &PathBuf) {
+        let session = &mut self.frontend.session;
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let digest = sha256(&bytes);
+                match session.load_rom(bytes) {
+                    Ok(_) => session.set_rom_digest(&digest),
+                    Err(err) => session.log.push(err.to_string()),
+                }
+            }
+            Err(err) => session.log.push(format!("{}: {err}", path.display())),
+        }
+    }
+
+    fn pump_audio(&mut self) {
+        let commands = self.frontend.session.drain_audio_commands();
+        let Some(audio) = self.audio.as_ref() else {
+            return;
+        };
+        for command in commands {
+            if !audio.send(command) {
+                self.frontend.session.log.push("audio thread stopped");
+            }
+        }
+        if let Some(report) = audio.report() {
+            self.frontend
+                .session
+                .report_audio(report, Some(audio.xruns()));
+        }
+    }
+
+    fn sync_secondary(&mut self, event_loop: &ActiveEventLoop) {
+        let dual = self.frontend.session.settings().display == DisplayMode::DualWindow;
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        if !dual {
+            windows.secondary = None;
+            return;
+        }
+        if windows.secondary.is_some() {
+            return;
+        }
+        if let Err(err) = open_secondary(windows, event_loop) {
+            self.frontend.session.log.push(err);
+            self.frontend
+                .session
+                .apply(SettingChange::Display(DisplayMode::Adaptive));
+        }
+    }
+
+    fn redraw(&mut self) {
+        let start = Instant::now();
+        let dt_ms = self.last_frame.map_or(0.0, |last| {
+            start.duration_since(last).as_secs_f32() * 1000.0
+        });
+        self.last_frame = Some(start);
+        self.pump_audio();
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        let surface = Some(surface_stats(&windows.main));
+        let timing = FrameTiming {
+            dt_ms,
+            cpu_ms: self.cpu_ms,
+        };
+        let result = self.frontend.frame(&mut windows.display, timing, |d| {
+            platform_report(d, surface)
+        });
+        match result {
+            Ok(frame) if frame.lost == Some(Screen::Main) => {
+                if let Err(err) = reattach_main(windows) {
+                    self.frontend.session.log.push(err);
+                }
+            }
+            Ok(_) => {}
+            Err(err) => self.frontend.session.log.push(err.to_string()),
+        }
+        self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    fn key(&mut self, event: &KeyEvent) {
+        let Some(key) = map_key(event.physical_key) else {
+            return;
+        };
+        if event.state == ElementState::Released {
+            self.frontend.key_up(key);
+            return;
+        }
+        if event.repeat && key == playdqmj1_engine::Key::F3 {
+            return;
+        }
+        if self.frontend.key_down(key) == Some(UiEvent::CopySnapshot) {
+            let snapshot = self.snapshot_json();
+            println!("{snapshot}");
+            self.frontend.session.log.push("snapshot written to stdout");
+        }
+    }
+
+    fn snapshot_json(&self) -> String {
+        let report = self.windows.as_ref().map_or_else(
+            || platform_report_without_display(None),
+            |w| platform_report(&w.display, Some(surface_stats(&w.main))),
+        );
+        self.frontend.session.snapshot(report).to_json()
+    }
+
+    fn screen_of(&self, id: WindowId) -> Option<Screen> {
+        let windows = self.windows.as_ref()?;
+        if windows.main.id() == id {
+            Some(Screen::Main)
+        } else if windows.secondary.as_ref().is_some_and(|w| w.id() == id) {
+            Some(Screen::Secondary)
+        } else {
+            None
+        }
+    }
+}
+
+impl ApplicationHandler for NativeApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.windows.is_some() {
+            return;
+        }
+        if let Err(err) = self.open_main(event_loop) {
+            self.failed = Some(err);
+            event_loop.exit();
+            return;
+        }
+        if let Some(path) = self.pending_rom.take() {
+            self.load_rom(&path);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(screen) = self.screen_of(id) else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested if screen == Screen::Main => event_loop.exit(),
+            WindowEvent::CloseRequested => self
+                .frontend
+                .session
+                .apply(SettingChange::Display(DisplayMode::Adaptive)),
+            WindowEvent::Resized(size) => {
+                if let Some(windows) = self.windows.as_mut() {
+                    windows.display.resize(screen, size.width, size.height);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => self.key(&event),
+            WindowEvent::DroppedFile(path) => self.load_rom(&path),
+            WindowEvent::RedrawRequested if screen == Screen::Main => self.redraw(),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_secondary(event_loop);
+        if let Some(windows) = self.windows.as_ref() {
+            windows.main.request_redraw();
+        }
+    }
+}
+
+fn open_secondary(windows: &mut Windows, event_loop: &ActiveEventLoop) -> Result<(), String> {
+    let attributes = Window::default_attributes()
+        .with_title(SECONDARY_TITLE)
+        .with_inner_size(SECONDARY_SIZE);
+    let window = Arc::new(
+        event_loop
+            .create_window(attributes)
+            .map_err(|err| format!("secondary window failed: {err}"))?,
+    );
+    let surface = create_surface(&windows.display, &window)?;
+    let size = window.inner_size();
+    windows
+        .display
+        .attach(Screen::Secondary, surface, (size.width, size.height))
+        .map_err(|err| err.to_string())?;
+    windows.secondary = Some(window);
+    Ok(())
+}
+
+fn reattach_main(windows: &mut Windows) -> Result<(), String> {
+    let surface = create_surface(&windows.display, &windows.main)?;
+    let size = windows.main.inner_size();
+    windows
+        .display
+        .attach(Screen::Main, surface, (size.width, size.height))
+        .map_err(|err| err.to_string())
+}
+
+fn create_surface(
+    display: &Display,
+    window: &Arc<Window>,
+) -> Result<wgpu::Surface<'static>, String> {
+    display
+        .renderer
+        .ctx
+        .instance
+        .create_surface(Arc::clone(window))
+        .map_err(|err| format!("surface creation failed: {err}"))
+}
+
+fn surface_stats(window: &Window) -> SurfaceStats {
+    let size = window.inner_size();
+    SurfaceStats {
+        width: size.width,
+        height: size.height,
+        dpi_scale: window.scale_factor() as f32,
+    }
+}
+
+fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
+    PlatformReport {
+        gpu: Some(display.report()),
+        ..platform_report_without_display(surface)
+    }
+}
+
+const fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
+    PlatformReport {
+        target: TARGET,
+        cpu_scope: CPU_SCOPE,
+        gpu: None,
+        surface,
+        memory_bytes: None,
+    }
+}

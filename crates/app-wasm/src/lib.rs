@@ -1,5 +1,6 @@
 mod surfaces;
 
+use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::{
@@ -18,6 +19,8 @@ const CPU_SCOPE: &str = "tick_frame";
 #[derive(Debug)]
 pub struct PlayDqmj1Session {
     frontend: Frontend,
+    player: AudioPlayer,
+    underruns: Option<u32>,
     display: Option<Display>,
     canvas: Option<web_sys::HtmlCanvasElement>,
     width: u32,
@@ -34,7 +37,9 @@ impl PlayDqmj1Session {
     #[wasm_bindgen(constructor)]
     pub fn new(sample_rate: u32, instance_id: u8) -> Self {
         Self {
-            frontend: Frontend::new(Session::new(sample_rate, instance_id)),
+            frontend: Frontend::new(Session::new(instance_id)),
+            player: AudioPlayer::new(sample_rate),
+            underruns: None,
             display: None,
             canvas: None,
             width: 1280,
@@ -90,8 +95,9 @@ impl PlayDqmj1Session {
     }
 
     pub fn render_audio_block(&mut self, frames: usize) -> Vec<f32> {
+        self.pump_audio();
         let mut out = vec![0.0f32; frames.min(MAX_AUDIO_FRAMES) * 2];
-        self.session().render_audio(&mut out);
+        self.player.render(&mut out);
         out
     }
 
@@ -127,6 +133,7 @@ impl PlayDqmj1Session {
     }
 
     pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32) -> bool {
+        self.pump_audio();
         let surface = self.surface_stats();
         let Some(display) = self.display.as_mut() else {
             self.frontend.session.advance(dt_ms, cpu_ms);
@@ -151,11 +158,11 @@ impl PlayDqmj1Session {
     }
 
     pub fn report_audio_underruns(&mut self, count: u32) {
-        self.session().audio_underruns = Some(count);
+        self.underruns = Some(count);
     }
 
     pub fn clear_audio_output(&mut self) {
-        self.session().audio_underruns = None;
+        self.underruns = None;
     }
 
     pub fn key_down(&mut self, code: &str) -> Option<String> {
@@ -242,6 +249,14 @@ impl PlayDqmj1Session {
 impl PlayDqmj1Session {
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
+    }
+
+    fn pump_audio(&mut self) {
+        for command in self.frontend.session.drain_audio_commands() {
+            self.player.apply(command);
+        }
+        let report = self.player.report();
+        self.frontend.session.report_audio(report, self.underruns);
     }
 
     fn apply(&mut self, change: Option<SettingChange>) -> bool {
