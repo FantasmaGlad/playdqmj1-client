@@ -1,15 +1,15 @@
 use playdqmj1_engine::diagnostics::{DebugSnapshot, EventLog, FrameTimeRing};
 
-use crate::painter::{Painter, Rect, Rgba};
+use crate::painter::{Painter, Rect, Rgba, pixels};
 
 const TEXT: Rgba = [0xF0, 0xF0, 0xF0, 0xFF];
 const MUTED: Rgba = [0xA8, 0xB0, 0xB8, 0xFF];
 const PANEL: Rgba = [0x00, 0x00, 0x00, 0xB0];
 const GRAPH_BAR: Rgba = [0x50, 0xD0, 0x70, 0xFF];
 const GRAPH_SLOW: Rgba = [0xE0, 0x60, 0x40, 0xFF];
-const MARGIN: f32 = 6.0;
+const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
-const GRAPH_HEIGHT: f32 = 48.0;
+const GRAPH_HEIGHT: i32 = 48;
 const GRAPH_SAMPLES: usize = 240;
 const GRAPH_FULL_SCALE_MS: f32 = 33.3;
 const SLOW_FRAME_MS: f32 = 16.7;
@@ -137,59 +137,53 @@ fn audio_line(s: &DebugSnapshot) -> String {
     )
 }
 
-pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) -> f32 {
+pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) -> i32 {
     let line_height = painter.line_height();
     let log_count = log.len().min(LOG_LINES);
-    let width = lines
+    let skip = log.len() - log_count;
+    let columns = lines
         .iter()
-        .map(|l| painter.text_width(l))
-        .chain(
-            log.lines()
-                .rev()
-                .take(log_count)
-                .map(|l| painter.text_width(l)),
-        )
-        .fold(0.0, f32::max);
-    let rows = lines.len() + log_count;
-    let height = rows as f32 * line_height + MARGIN * 2.0;
+        .map(String::as_str)
+        .chain(log.lines().skip(skip))
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    let rows = pixels(lines.len() + log_count);
+    let height = rows * line_height + MARGIN * 2;
     painter.rect(
         Rect {
-            x: 0.0,
-            y: 0.0,
-            width: width + MARGIN * 2.0,
+            x: 0,
+            y: 0,
+            width: pixels(columns) * painter.advance() + MARGIN * 2,
             height,
         },
         PANEL,
     );
     let mut y = MARGIN;
-    for line in lines {
-        painter.text(MARGIN, y, line, TEXT);
-        y += line_height;
-    }
-    let skip = log.len() - log_count;
-    for line in log.lines().skip(skip) {
-        painter.text(MARGIN, y, line, MUTED);
+    let texts = lines.iter().map(|line| (line.as_str(), TEXT));
+    for (line, color) in texts.chain(log.lines().skip(skip).map(|line| (line, MUTED))) {
+        painter.print((MARGIN, y), columns, color, format_args!("{line}"));
         y += line_height;
     }
     height
 }
 
-pub fn draw_frame_graph(painter: &mut Painter, ring: &FrameTimeRing, top: f32) {
+pub fn draw_frame_graph(painter: &mut Painter, ring: &FrameTimeRing, top: i32) {
     let samples: Vec<f32> = ring.chronological().collect();
     let recent = &samples[samples.len().saturating_sub(GRAPH_SAMPLES)..];
-    let bar = painter.scale.max(1.0);
+    let bar = painter.scale;
     let height = GRAPH_HEIGHT * painter.scale;
     painter.rect(
         Rect {
-            x: 0.0,
+            x: 0,
             y: top,
-            width: GRAPH_SAMPLES as f32 * bar + MARGIN * 2.0,
-            height: height + MARGIN * 2.0,
+            width: pixels(GRAPH_SAMPLES) * bar + MARGIN * 2,
+            height: height + MARGIN * 2,
         },
         PANEL,
     );
     for (i, ms) in recent.iter().enumerate() {
-        let h = (ms / GRAPH_FULL_SCALE_MS).min(1.0) * height;
+        let bar_height = ((ms / GRAPH_FULL_SCALE_MS).min(1.0) * height as f32).round() as i32;
         let color = if *ms > SLOW_FRAME_MS {
             GRAPH_SLOW
         } else {
@@ -197,10 +191,10 @@ pub fn draw_frame_graph(painter: &mut Painter, ring: &FrameTimeRing, top: f32) {
         };
         painter.rect(
             Rect {
-                x: MARGIN + i as f32 * bar,
-                y: top + MARGIN + height - h,
+                x: MARGIN + pixels(i) * bar,
+                y: top + MARGIN + height - bar_height,
                 width: bar,
-                height: h,
+                height: bar_height,
             },
             color,
         );

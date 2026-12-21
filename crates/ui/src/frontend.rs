@@ -2,13 +2,14 @@ use playdqmj1_engine::diagnostics::DebugSnapshot;
 use playdqmj1_engine::{
     Display, DisplayFrame, Key, PlatformReport, Session, SettingChange, Window,
 };
-use playdqmj1_gfx::{MaskImage, OverlayVertex, SurfaceError};
+use playdqmj1_gfx::overlay::OverlayQuad;
+use playdqmj1_gfx::{MaskImage, SurfaceError};
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::f3_panel::{draw_frame_graph, draw_panel, snapshot_lines};
 use crate::font::FontAtlas;
 use crate::menu::{EscMenu, MenuAction, MenuView};
-use crate::painter::Painter;
+use crate::painter::{Painter, pixels};
 
 const UI_SCALE_ROWS: u32 = 540;
 
@@ -107,7 +108,7 @@ impl Frontend {
 
     pub fn build_overlay(&mut self, snapshot: Option<&DebugSnapshot>, size: (u32, u32)) {
         self.painter.clear();
-        self.painter.scale = (size.1 / UI_SCALE_ROWS).max(1) as f32;
+        self.painter.scale = pixels(size.1 / UI_SCALE_ROWS).max(1);
         if let Some(snapshot) = snapshot.filter(|_| self.flags.visible) {
             let lines = snapshot_lines(snapshot);
             let bottom = draw_panel(&mut self.painter, &lines, &self.session.log);
@@ -130,8 +131,8 @@ impl Frontend {
         }
     }
 
-    pub fn overlay(&self) -> &[OverlayVertex] {
-        self.painter.vertices()
+    pub fn overlay(&self) -> &[OverlayQuad] {
+        self.painter.quads()
     }
 
     pub fn frame(
@@ -147,7 +148,7 @@ impl Frontend {
             .visible
             .then(|| self.session.snapshot(platform(display)));
         self.build_overlay(snapshot.as_ref(), size);
-        let frame = display.render(&self.session, self.painter.vertices())?;
+        let frame = display.render(&self.session, self.painter.quads())?;
         self.session
             .record_frame(frame.stats, display.renderer.gpu_ms());
         Ok(frame)

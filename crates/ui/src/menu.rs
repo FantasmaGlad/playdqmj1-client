@@ -3,13 +3,13 @@ use playdqmj1_engine::{
     DisplayMode, Key, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode,
 };
 
-use crate::painter::{Painter, Rect, Rgba};
+use crate::painter::{Painter, Rect, Rgba, pixels};
 
 const TEXT: Rgba = [0xF0, 0xF0, 0xF0, 0xFF];
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const MUTED: Rgba = [0xA8, 0xB0, 0xB8, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
-const PADDING: f32 = 10.0;
+const PADDING: i32 = 10;
 const TITLE: &str = "Settings";
 const HINT: &str = "Up/Down select | Left/Right change | Esc close";
 const NONE: &str = "n/a (no rom loaded)";
@@ -80,14 +80,14 @@ impl EscMenu {
     pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, size: (u32, u32)) {
         let lines = self.lines(view);
         let line_height = painter.line_height();
-        let width = lines
+        let columns = lines
             .iter()
-            .map(|(text, _)| painter.text_width(text))
-            .fold(painter.text_width(HINT), f32::max)
-            + PADDING * 2.0;
-        let height = (lines.len() + 3) as f32 * line_height + PADDING * 2.0;
-        let x = ((size.0 as f32 - width) * 0.5).max(0.0).floor();
-        let y = ((size.1 as f32 - height) * 0.5).max(0.0).floor();
+            .map(|(text, _)| text.chars().count())
+            .fold(HINT.len(), usize::max);
+        let width = pixels(columns) * painter.advance() + PADDING * 2;
+        let height = (pixels(lines.len()) + 3) * line_height + PADDING * 2;
+        let x = ((pixels(size.0) - width) / 2).max(0);
+        let y = ((pixels(size.1) - height) / 2).max(0);
         painter.rect(
             Rect {
                 x,
@@ -98,13 +98,13 @@ impl EscMenu {
             PANEL,
         );
         let mut pen = y + PADDING;
-        painter.text(x + PADDING, pen, TITLE, TEXT);
-        pen += line_height * 2.0;
+        painter.print((x + PADDING, pen), columns, TEXT, format_args!("{TITLE}"));
+        pen += line_height * 2;
         for (text, color) in &lines {
-            painter.text(x + PADDING, pen, text, *color);
+            painter.print((x + PADDING, pen), columns, *color, format_args!("{text}"));
             pen += line_height;
         }
-        painter.text(x + PADDING, pen, HINT, MUTED);
+        painter.print((x + PADDING, pen), columns, MUTED, format_args!("{HINT}"));
     }
 
     fn lines(&self, view: MenuView<'_>) -> Vec<(String, Rgba)> {

@@ -6,7 +6,7 @@ pub mod menu;
 pub mod painter;
 
 pub use debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-pub use font::{FontAtlas, GLYPH_SIZE, GlyphUv};
+pub use font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
 pub use frontend::{FrameTiming, Frontend, UiEvent};
 pub use menu::{EscMenu, MenuAction, MenuRow, MenuView};
 pub use painter::{Painter, Rect, Rgba};
