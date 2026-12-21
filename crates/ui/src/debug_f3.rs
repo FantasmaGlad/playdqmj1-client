@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use crate::mode::{DisplayMode, QualityPreset, VsyncMode};
+use crate::report::escape_json;
 
 pub const FRAME_RING_LEN: usize = 120;
 
@@ -40,7 +41,10 @@ pub enum F3Action {
     ClearedLog,
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag mirrors one independent F3 shortcut toggle"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DebugFlags {
     pub visible: bool,
@@ -272,20 +276,4 @@ impl Default for DebugOverlay {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn escape_json(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out
 }

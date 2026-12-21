@@ -8,11 +8,13 @@ use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::formats::g3d::nsbca::Nsbca;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::nds::Rom;
+use playdqmj1_core::proto::sha256::sha256;
 use playdqmj1_render::{
     AnimClock, Camera, FramePacing, decode_model_mesh, decode_texture, probe_adapter,
 };
 use playdqmj1_ui::{
     BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Shortcut, QualityPreset, VsyncMode,
+    report::sha256_prefix,
 };
 
 struct ModelProbe {
@@ -94,6 +96,7 @@ fn probe_audio(rom: &Rom<'_>) -> AudioMetrics {
 
 fn build_snapshot(
     rom: &Rom<'_>,
+    rom_sha256_prefix: String,
     model: ModelProbe,
     audio_m: AudioMetrics,
     classic: bool,
@@ -117,7 +120,7 @@ fn build_snapshot(
         version: BUILD_VERSION.to_owned(),
         target: "native",
         rom_region: format!("{:?}", rom.profile().region),
-        rom_sha256_prefix: rom.header().game_code_str().to_owned(),
+        rom_sha256_prefix,
         instance_id: 0,
         logic_tick: 1,
         rng_seed: 0,
@@ -193,7 +196,14 @@ fn run() -> Result<(), String> {
     let _ = Camera::default_viewer().view_projection(1280, 720);
     let audio_m = probe_audio(&rom);
     let cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
-    let snapshot = build_snapshot(&rom, model, audio_m, classic, cpu_ms);
+    let snapshot = build_snapshot(
+        &rom,
+        sha256_prefix(&sha256(&bytes)),
+        model,
+        audio_m,
+        classic,
+        cpu_ms,
+    );
 
     println!("{}", snapshot.to_json());
     Ok(())
