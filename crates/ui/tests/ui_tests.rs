@@ -1,12 +1,12 @@
-use playdqmj1_engine::diagnostics::CostTable;
+use playdqmj1_engine::diagnostics::{CostConditions, CostTable, FrameCost};
 use playdqmj1_engine::{
-    DisplayMode, Key, PlatformReport, QualityPreset, Session, SettingChange, SettingKind, Settings,
-    VsyncMode,
+    DisplayMode, FrameStats, Key, PlatformReport, QualityPreset, Session, SettingChange,
+    SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::{
-    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, MenuAction, MenuLayout, MenuRow,
-    MenuView, Painter, UiEvent,
+    EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend, GLYPH_SIZE, MenuAction,
+    MenuLayout, MenuRow, MenuView, Painter, UiEvent,
 };
 
 fn frontend() -> Frontend {
@@ -219,6 +219,21 @@ fn bounds(quads: &[OverlayQuad]) -> [i32; 4] {
         })
 }
 
+fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> CostTable {
+    let mut costs = CostTable::default();
+    for frame_index in 0..100 {
+        let frame = FrameCost {
+            frame_index,
+            dt_ms: 20.0,
+            cpu_ms,
+            gpu_ms: gpu_ms.map(|ms| ms - frame_index as f32 / 1000.0),
+        };
+        costs.record(Settings::default(), CostConditions::default(), frame);
+    }
+    assert!(costs.get(Settings::default()).is_some());
+    costs
+}
+
 fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
     let layout = MenuLayout::for_surface(size);
     let panel = layout.panel;
@@ -240,10 +255,8 @@ fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
 
 #[test]
 fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
-    let mut measured = CostTable::default();
-    measured.record(&Settings::default(), 999.99, Some(999.99));
-    let mut partial = CostTable::default();
-    partial.record(&Settings::default(), 0.01, None);
+    let measured = measured_costs(999.99, Some(999.99));
+    let partial = measured_costs(0.01, None);
     let long = "data/monster/".repeat(20);
     for size in SURFACES {
         for costs in [&CostTable::default(), &measured, &partial] {
@@ -296,25 +309,25 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
 }
 
 #[test]
-fn option_costs_follow_the_active_values_only() {
-    let mut costs = CostTable::default();
-    let mut settings = Settings::default();
-    for _ in 0..10 {
-        costs.record(&settings, 2.0, Some(1.0));
-    }
-    settings.apply(SettingChange::Quality(QualityPreset::Classic));
-    costs.record(&settings, 4.0, None);
-    let ultra = costs
-        .get(SettingKind::Quality, "ultra")
-        .map(|c| (c.frames, c.cpu_ms, c.gpu_ms));
-    assert_eq!(ultra, Some((10, 2.0, Some(1.0))));
-    let classic = costs
-        .get(SettingKind::Quality, "classic")
-        .map(|c| (c.frames, c.cpu_ms, c.gpu_ms));
-    assert_eq!(classic, Some((1, 4.0, None)));
-    assert_eq!(costs.get(SettingKind::Quality, "high"), None);
-    let adaptive = costs
-        .get(SettingKind::Display, "adaptive")
-        .map(|c| c.frames);
-    assert_eq!(adaptive, Some(11));
+fn costs_are_measured_only_while_the_menu_is_open() {
+    let mut ui = frontend();
+    let timing = FrameTiming {
+        dt_ms: 20.0,
+        cpu_ms: 2.0,
+    };
+    let run = |ui: &mut Frontend, frames: u32| {
+        for _ in 0..frames {
+            ui.begin_frame(timing, (1280, 720), report);
+            ui.end_frame(timing, (1280, 720), FrameStats::default(), Some(1.0));
+        }
+    };
+    run(&mut ui, 100);
+    let settings = *ui.session.settings();
+    assert_eq!(ui.session.costs.get(settings), None);
+    ui.key_down(Key::Escape);
+    run(&mut ui, 30);
+    assert_eq!(ui.session.costs.get(settings), None);
+    run(&mut ui, 1);
+    let cost = ui.session.costs.get(settings).map(|c| (c.frames, c.cpu_ms));
+    assert_eq!(cost, Some((1, 2.0)));
 }

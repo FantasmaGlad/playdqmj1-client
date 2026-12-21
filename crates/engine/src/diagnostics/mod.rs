@@ -4,7 +4,7 @@ pub mod report;
 pub mod ring;
 pub mod snapshot;
 
-pub use cost::{CostTable, OptionCost};
+pub use cost::{CostConditions, CostTable, FrameCost, OptionCost, SETTLE_FRAMES, SETTLE_MS};
 pub use log::{EVENT_LOG_LEN, EventLog};
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
 pub use ring::{FRAME_RING_LEN, FpsStats, FrameTimeRing};

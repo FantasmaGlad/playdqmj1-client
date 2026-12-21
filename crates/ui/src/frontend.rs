@@ -1,6 +1,6 @@
-use playdqmj1_engine::diagnostics::DebugSnapshot;
+use playdqmj1_engine::diagnostics::{CostConditions, DebugSnapshot, FrameCost};
 use playdqmj1_engine::{
-    Display, DisplayFrame, Key, PlatformReport, Session, SettingChange, Window,
+    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
 };
 use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_gfx::{MaskImage, SurfaceError};
@@ -156,17 +156,57 @@ impl Frontend {
         timing: FrameTiming,
         platform: impl FnOnce(&Display) -> PlatformReport,
     ) -> Result<DisplayFrame, SurfaceError> {
-        self.session.advance(timing.dt_ms, timing.cpu_ms);
         let size = display.size(Window::Main).unwrap_or((1, 1));
+        self.begin_frame(timing, size, || platform(display));
+        let frame = display.render(&self.session, self.painter.quads())?;
+        self.end_frame(timing, size, frame.stats, display.renderer.gpu_ms());
+        Ok(frame)
+    }
+
+    pub fn begin_frame(
+        &mut self,
+        timing: FrameTiming,
+        size: (u32, u32),
+        platform: impl FnOnce() -> PlatformReport,
+    ) {
+        self.session.advance(timing.dt_ms, timing.cpu_ms);
         let snapshot = self
             .flags
             .visible
-            .then(|| self.session.snapshot(platform(display)));
+            .then(|| self.session.snapshot(platform()));
         self.build_overlay(snapshot.as_ref(), size);
-        let frame = display.render(&self.session, self.painter.quads())?;
-        self.session
-            .record_frame(frame.stats, display.renderer.gpu_ms());
-        Ok(frame)
+    }
+
+    pub fn end_frame(
+        &mut self,
+        timing: FrameTiming,
+        size: (u32, u32),
+        stats: FrameStats,
+        gpu_ms: Option<f32>,
+    ) {
+        let session = &mut self.session;
+        session.record_frame(stats);
+        if !self.menu.open || session.is_loading() {
+            return;
+        }
+        let conditions = CostConditions {
+            rom: session.rom_generation(),
+            model: session.model_index(),
+            surface: size,
+            debug_text: self.flags.visible,
+            debug_graphs: self.flags.show_graphs,
+        };
+        let settings = *session.settings();
+        session.costs.record(
+            settings,
+            conditions,
+            FrameCost {
+                frame_index: session.frame_index,
+                dt_ms: timing.dt_ms,
+                cpu_ms: timing.cpu_ms,
+                gpu_ms,
+            },
+        );
     }
 }
 

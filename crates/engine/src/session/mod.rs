@@ -308,9 +308,12 @@ impl Session {
         self.steps.alpha
     }
 
-    pub fn record_frame(&mut self, stats: FrameStats, gpu_ms: Option<f32>) {
+    pub const fn record_frame(&mut self, stats: FrameStats) {
         self.last_frame = stats;
-        self.costs.record(&self.settings, self.last_cpu_ms, gpu_ms);
+    }
+
+    pub const fn is_loading(&self) -> bool {
+        self.rom.scan.is_some()
     }
 
     pub(crate) fn rom_state(&self) -> (&str, &str, usize, usize) {

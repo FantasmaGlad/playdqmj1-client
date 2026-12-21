@@ -1,9 +1,12 @@
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    AudioStats, DebugSnapshot, FRAME_RING_LEN, FpsStats, FrameTimeRing, GpuMemoryStats, JsonObject,
-    SurfaceStats, escape_json, sha256_prefix, sha256_prefix_from_hex,
+    AudioStats, CostConditions, CostTable, DebugSnapshot, FRAME_RING_LEN, FpsStats, FrameCost,
+    FrameTimeRing, GpuMemoryStats, JsonObject, SETTLE_FRAMES, SETTLE_MS, SurfaceStats, escape_json,
+    sha256_prefix, sha256_prefix_from_hex,
 };
-use playdqmj1_engine::{ModelSummary, RomSummary};
+use playdqmj1_engine::{
+    DisplayMode, ModelSummary, QualityPreset, RomSummary, SettingChange, Settings,
+};
 
 #[test]
 fn escape_json_keeps_control_characters_as_unicode_escapes() {
@@ -268,4 +271,104 @@ fn unreported_audio_serializes_every_audio_field_as_null() {
         let expected = format!("\"{key}\":null");
         assert!(json.contains(&expected), "{expected} missing from {json}");
     }
+}
+
+fn cost_frames(
+    costs: &mut CostTable,
+    settings: Settings,
+    first: u64,
+    samples: impl IntoIterator<Item = (f32, Option<f32>)>,
+) -> u64 {
+    let mut frame_index = first;
+    for (cpu_ms, gpu_ms) in samples {
+        costs.record(
+            settings,
+            CostConditions::default(),
+            FrameCost {
+                frame_index,
+                dt_ms: 20.0,
+                cpu_ms,
+                gpu_ms,
+            },
+        );
+        frame_index += 1;
+    }
+    frame_index
+}
+
+const SETTLE: usize = SETTLE_FRAMES as usize;
+
+#[test]
+fn a_cost_belongs_to_one_whole_configuration_after_it_settled() {
+    let mut costs = CostTable::default();
+    let adaptive = Settings::default();
+    let classic = adaptive.with(SettingChange::Display(DisplayMode::ClassicDs));
+    let next = cost_frames(&mut costs, adaptive, 0, vec![(1.0, None); SETTLE + 10]);
+    let change = [(90.0, None)].into_iter();
+    let change = change.chain(vec![(40.0, None); SETTLE - 1]);
+    let next = cost_frames(&mut costs, classic, next, change);
+    assert_eq!(costs.get(classic), None);
+    cost_frames(&mut costs, classic, next, vec![(9.0, None); 10]);
+    let measured = |settings: Settings| costs.get(settings).map(|c| (c.frames, c.cpu_ms));
+    assert_eq!(measured(adaptive), Some((10, 1.0)));
+    assert_eq!(measured(classic), Some((10, 9.0)));
+    let high = adaptive.with(SettingChange::Quality(QualityPreset::High));
+    assert_eq!(measured(high), None);
+}
+
+#[test]
+fn settling_lasts_half_a_second_even_at_high_frame_rates() {
+    let mut costs = CostTable::default();
+    let settings = Settings::default();
+    let mut elapsed_ms = 0.0;
+    for frame_index in 0..1_000 {
+        let frame = FrameCost {
+            frame_index,
+            dt_ms: 1.0,
+            cpu_ms: 1.0,
+            gpu_ms: None,
+        };
+        costs.record(settings, CostConditions::default(), frame);
+        if costs.get(settings).is_some() {
+            break;
+        }
+        elapsed_ms += 1.0;
+    }
+    assert!(
+        (SETTLE_MS..SETTLE_MS + 3.0).contains(&elapsed_ms),
+        "{elapsed_ms}"
+    );
+}
+
+#[test]
+fn a_held_gpu_reading_is_averaged_once() {
+    let mut costs = CostTable::default();
+    let settings = Settings::default();
+    let next = cost_frames(&mut costs, settings, 0, vec![(1.0, Some(8.0)); SETTLE + 5]);
+    assert_eq!(costs.get(settings).and_then(|c| c.gpu_ms), None);
+    let held = vec![(1.0, Some(1.0)); 9].into_iter();
+    cost_frames(&mut costs, settings, next, held.chain([(1.0, Some(3.0))]));
+    let gpu = costs.get(settings).map(|c| (c.gpu_frames, c.gpu_ms));
+    assert_eq!(gpu, Some((2, Some(2.0))));
+}
+
+#[test]
+fn costs_settle_again_after_a_gap_and_restart_when_conditions_change() {
+    let mut costs = CostTable::default();
+    let settings = Settings::default();
+    let next = cost_frames(&mut costs, settings, 0, vec![(1.0, None); SETTLE + 5]);
+    cost_frames(&mut costs, settings, next + 9, vec![(50.0, None); SETTLE]);
+    assert_eq!(costs.get(settings).map(|c| c.cpu_ms), Some(1.0));
+    let conditions = CostConditions {
+        model: Some(4),
+        ..CostConditions::default()
+    };
+    let frame = FrameCost {
+        frame_index: 0,
+        dt_ms: 20.0,
+        cpu_ms: 1.0,
+        gpu_ms: None,
+    };
+    costs.record(settings, conditions, frame);
+    assert_eq!(costs.get(settings), None);
 }

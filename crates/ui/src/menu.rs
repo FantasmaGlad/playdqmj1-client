@@ -148,11 +148,11 @@ impl Page<'_> {
         let mut without_gpu = false;
         for (index, change) in kind.changes().iter().enumerate() {
             let line = COST_LINE + 1 + index;
-            let (id, label) = (change.value_id(), change.value_label());
-            let active = view.settings.value_id(kind) == id;
-            let marker = if active { '*' } else { ' ' };
+            let label = change.value_label();
+            let settings = view.settings.with(*change);
+            let marker = if settings == view.settings { '*' } else { ' ' };
             self.print(line, 0, MUTED, format_args!("{marker} {label}"));
-            let cost = view.costs.get(kind, id);
+            let cost = view.costs.get(settings);
             self.cost(line, cost);
             without_gpu |= cost.is_some_and(|c| c.gpu_ms.is_none());
         }
