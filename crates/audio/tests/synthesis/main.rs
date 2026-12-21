@@ -1,4 +1,5 @@
 mod archive;
+mod mixing;
 mod report;
 
 use playdqmj1_audio::{AudioCommand, AudioPlayer};

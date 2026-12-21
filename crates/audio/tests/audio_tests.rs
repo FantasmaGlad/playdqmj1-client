@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use playdqmj1_audio::{
     AdsrEnvelope, AudioQuality, DS_CHANNELS, DecodedWave, DsSynth, EnvStage, SeqEvent, SseqPlayer,
 };
@@ -86,12 +84,11 @@ fn dual_synth_instances_run_independently_in_parallel() {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
-    let rom_path = Path::new("../../../roms/eur/dqmj1-eur.nds");
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| format!("{e}"))?;
+    let rom_path = std::env::var_os("PLAYDQMJ1_ROM_EUR")
+        .ok_or_else(|| "PLAYDQMJ1_ROM_EUR is not set".to_owned())?;
+    let bytes = std::fs::read(&rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
     let rom = Rom::parse(&bytes).map_err(|e| format!("{e}"))?;
     let raw_sdat = rom
         .nitrofs()
