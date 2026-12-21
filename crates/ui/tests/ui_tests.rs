@@ -1,6 +1,7 @@
 use playdqmj1_ui::{
-    BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, FrameTimeRing,
-    QualityPreset, VsyncMode, compute_layout,
+    AudioStats, BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, DrawStats, F3Action,
+    F3Shortcut, FpsStats, FrameTimeRing, GpuMemoryStats, GpuTimingState, QualityPreset,
+    SurfaceStats, VsyncMode, compute_layout,
 };
 
 #[test]
@@ -60,67 +61,138 @@ fn f3_shortcuts_toggle_all_debug_flags_and_clear_log() -> Result<(), String> {
     Ok(())
 }
 
+fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
+    DebugSnapshot {
+        version: BUILD_VERSION.to_owned(),
+        target: "wasm32",
+        rom_region: String::from("AJRP"),
+        rom_sha256_prefix: String::from("9c6295eb"),
+        rom_files: 2_048,
+        instance_id: 0,
+        frame_index: 120,
+        gpu_backend: String::from("BrowserWebGpu"),
+        gpu_adapter: String::from("GPU \"Test\""),
+        fps,
+        cpu_ms: 1.25,
+        cpu_scope: "tick_frame call",
+        gpu_ms: Some(0.75),
+        gpu_timing: GpuTimingState::Measured,
+        draw: Some(DrawStats {
+            draw_calls: 1,
+            triangles: 4_096,
+        }),
+        gpu_memory: Some(GpuMemoryStats {
+            textures: 3,
+            allocated_bytes: 3_686_512,
+        }),
+        model_path: String::from("data/model.nsbmd"),
+        model_triangles: 4_096,
+        model_textures: 4,
+        surface: Some(SurfaceStats {
+            width: 1280,
+            height: 720,
+            dpi_scale: 1.0,
+        }),
+        display_mode: DisplayMode::Adaptive,
+        quality_preset: QualityPreset::Ultra,
+        vsync_mode: VsyncMode::Unlocked,
+        texture_filter: "linear",
+        audio: AudioStats {
+            sseq_id: Some(1),
+            sbnk_id: Some(1),
+            active_channels: 8,
+            sample_rate: 48_000,
+            output_underruns: Some(2),
+            interpolation: "4-point cubic",
+            pan_law: "equal-power",
+            modulation: true,
+        },
+        camera_target: Some([1.0, 2.0, 3.0]),
+        wasm_memory_bytes: Some(33_554_432),
+    }
+}
+
 #[test]
-fn frame_time_ring_and_snapshot_json_are_valid() {
+fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
     let mut ring = FrameTimeRing::new();
     for i in 0..120u16 {
         let ms = if i == 119 { 20.0 } else { 4.166 };
         ring.push(ms);
     }
-    let (instant, min_fps, p99_fps) = ring.fps_stats();
-    assert!((instant - 50.0).abs() < 0.5);
-    assert!((min_fps - 50.0).abs() < 0.5);
-    assert!(p99_fps <= 241.0);
+    let stats = ring
+        .fps_stats()
+        .ok_or_else(|| String::from("a filled ring must report fps"))?;
+    assert!((stats.instant - 50.0).abs() < 0.5);
+    assert!((stats.min - 50.0).abs() < 0.5);
+    assert!(stats.one_percent_low <= 241.0);
 
-    let snap = DebugSnapshot {
-        version: BUILD_VERSION.to_owned(),
-        target: "wasm32-webgpu",
-        rom_region: String::from("AJRP"),
-        rom_sha256_prefix: String::from("9c6295eb"),
-        instance_id: 0,
-        logic_tick: 120,
-        rng_seed: 0x1234,
-        rng_calls: 5,
-        gpu_backend: String::from("WebGpu"),
-        gpu_adapter: String::from("GPU \"Test\""),
-        fps_instant: instant,
-        fps_min: min_fps,
-        fps_one_percent_low: p99_fps,
-        cpu_ms: 1.25,
-        gpu_ms: 0.75,
-        draw_calls: 12,
-        triangles: 4096,
-        active_textures: 4,
-        vram_kb: 512,
-        width: 1280,
-        height: 720,
-        dpi_scale: 1.0,
-        display_mode: DisplayMode::Adaptive,
-        quality_preset: QualityPreset::Ultra,
-        vsync_mode: VsyncMode::Unlocked,
-        audio_sseq_id: Some(1),
-        audio_sbnk_id: Some(1),
-        audio_active_channels: 8,
-        audio_sample_rate: 48_000,
-        audio_underruns: 0,
-        map_name: String::from("Infant Isle"),
-        world_pos: [1.0, 2.0, 3.0],
-        battle_turn: 0,
-        heap_mib: 12.5,
-        opfs_cached_assets: 10,
-        net_rtt_ms: None,
-        league: "offline",
-        replay_active: false,
-        control_bridge: "window.playdqmj1",
-    };
-
-    let json = snap.to_json();
+    let json = measured_snapshot(Some(stats)).to_json();
     assert!(json.starts_with('{'));
     assert!(json.ends_with('}'));
-    assert!(json.contains("\"rom_region\":\"AJRP\""));
-    assert!(json.contains("\"quality_preset\":\"Ultra\""));
-    assert!(json.contains("\"vsync_mode\":\"VSync Off\""));
     assert!(BUILD_VERSION.starts_with("0.1.0+"));
-    assert!(json.contains("\"gpu_adapter\":\"GPU \\\"Test\\\"\""));
-    assert!(json.contains("\"net_rtt_ms\":null"));
+    for expected in [
+        "\"rom_region\":\"AJRP\"",
+        "\"quality_preset\":\"Ultra\"",
+        "\"vsync_mode\":\"VSync Off\"",
+        "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
+        "\"gpu_ms\":0.750",
+        "\"gpu_timing\":\"timestamp-query\"",
+        "\"draw_calls\":1",
+        "\"gpu_allocated_bytes\":3686512",
+        "\"audio_underruns\":2",
+        "\"texture_filter\":\"linear\"",
+        "\"audio_interpolation\":\"4-point cubic\"",
+        "\"audio_modulation\":true",
+        "\"wasm_memory_bytes\":33554432",
+        "\"camera_target\":[1.000,2.000,3.000]",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_frame_ring_reports_no_fps() {
+    assert_eq!(FrameTimeRing::new().fps_stats(), None);
+}
+
+#[test]
+fn missing_measurements_serialize_as_null_with_their_cause() {
+    let mut snap = measured_snapshot(None);
+    snap.gpu_ms = None;
+    snap.gpu_timing = GpuTimingState::Unsupported;
+    snap.draw = None;
+    snap.gpu_memory = None;
+    snap.surface = None;
+    snap.audio.output_underruns = None;
+    snap.wasm_memory_bytes = None;
+    snap.camera_target = None;
+    let json = snap.to_json();
+    for expected in [
+        "\"fps_instant\":null",
+        "\"gpu_ms\":null",
+        "\"gpu_timing\":\"unsupported by adapter\"",
+        "\"draw_calls\":null",
+        "\"triangles\":null",
+        "\"gpu_allocated_bytes\":null",
+        "\"width\":null",
+        "\"audio_underruns\":null",
+        "\"wasm_memory_bytes\":null",
+        "\"camera_target\":null",
+    ] {
+        assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    for removed in [
+        "rng_seed",
+        "rng_calls",
+        "battle_turn",
+        "league",
+        "replay_active",
+        "net_rtt_ms",
+        "heap_mib",
+        "opfs_cached_assets",
+        "control_bridge",
+    ] {
+        assert!(!json.contains(removed), "{removed} has no producer");
+    }
 }

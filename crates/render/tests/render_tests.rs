@@ -162,3 +162,30 @@ fn real_eur_rom_decodes_nsbmd_mesh_and_nsbtx_texture() -> Result<(), String> {
     assert!(decoded_textures > 0);
     Ok(())
 }
+
+#[test]
+fn timestamp_delta_uses_the_queue_period_and_rejects_reversed_ticks() {
+    assert_eq!(
+        playdqmj1_render::timestamp_delta_ms(1_000, 2_501_000, 1.0),
+        Some(2.5)
+    );
+    assert_eq!(
+        playdqmj1_render::timestamp_delta_ms(0, 100_000, 83.333),
+        Some(8.3333)
+    );
+    assert_eq!(playdqmj1_render::timestamp_delta_ms(10, 5, 1.0), None);
+    assert_eq!(playdqmj1_render::timestamp_delta_ms(0, 5, 0.0), None);
+    assert_eq!(playdqmj1_render::timestamp_delta_ms(0, 5, f32::NAN), None);
+}
+
+#[test]
+fn accounted_texel_sizes_match_the_wgpu_format_table() {
+    assert_eq!(
+        playdqmj1_render::COLOR_TEXTURE_FORMAT.block_copy_size(None),
+        u32::try_from(playdqmj1_render::COLOR_TEXEL_BYTES).ok()
+    );
+    assert_eq!(
+        playdqmj1_render::DEPTH_FORMAT.block_copy_size(None),
+        u32::try_from(playdqmj1_render::DEPTH_TEXEL_BYTES).ok()
+    );
+}

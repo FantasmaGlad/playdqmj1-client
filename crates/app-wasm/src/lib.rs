@@ -1,4 +1,5 @@
 mod gpu;
+mod snapshot;
 
 use playdqmj1_audio::{AudioQuality, DsSynth};
 use playdqmj1_core::formats::audio::Sdat;
@@ -9,7 +10,7 @@ use playdqmj1_render::{
     decode_model_mesh_with_tex_size, decode_texture,
 };
 use playdqmj1_ui::{
-    BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, F3Action, F3Shortcut, QualityPreset,
+    BUILD_VERSION, DebugOverlay, DisplayMode, DrawStats, F3Action, F3Shortcut, QualityPreset,
     VsyncMode,
     report::{gpu_json, model_json, rom_summary_json, sha256_prefix_from_hex},
 };
@@ -31,9 +32,8 @@ pub struct PlayDqmj1Session {
     playable_sequences: Vec<(usize, String)>,
     current_mesh: Option<DecodedMesh>,
     current_tex: Option<DecodedTexture>,
-    triangles: u32,
-    active_textures: u32,
-    vram_kb: u32,
+    model_triangles: u32,
+    model_textures: u32,
     width: u32,
     height: u32,
     dpi_scale: f32,
@@ -52,9 +52,10 @@ pub struct PlayDqmj1Session {
     gpu_backend: String,
     gpu_adapter: String,
     last_cpu_ms: f32,
-    last_gpu_ms: f32,
-    logic_tick: u64,
-    opfs_cached_assets: u32,
+    last_draw: Option<DrawStats>,
+    frame_index: u64,
+    rom_files: u32,
+    audio_underruns: Option<u32>,
 }
 
 #[wasm_bindgen]
@@ -73,9 +74,8 @@ impl PlayDqmj1Session {
             playable_sequences: Vec::new(),
             current_mesh: None,
             current_tex: None,
-            triangles: 0,
-            active_textures: 0,
-            vram_kb: 0,
+            model_triangles: 0,
+            model_textures: 0,
             width: 1280,
             height: 720,
             dpi_scale: 1.0,
@@ -94,9 +94,10 @@ impl PlayDqmj1Session {
             gpu_backend: String::from("Uninitialized"),
             gpu_adapter: String::from("None"),
             last_cpu_ms: 0.0,
-            last_gpu_ms: 0.0,
-            logic_tick: 0,
-            opfs_cached_assets: 0,
+            last_draw: None,
+            frame_index: 0,
+            rom_files: 0,
+            audio_underruns: None,
         }
     }
 
@@ -131,7 +132,7 @@ impl PlayDqmj1Session {
         }
         let seq_count = self.playable_sequences.len();
         self.rom_bytes = bytes.to_vec();
-        self.opfs_cached_assets = rom.nitrofs().entries().len() as u32;
+        self.rom_files = u32::try_from(rom.nitrofs().entries().len()).unwrap_or(u32::MAX);
         if !self.model_paths.is_empty() {
             let _ = self.select_model(0);
         }
@@ -180,14 +181,12 @@ impl PlayDqmj1Session {
             .map_err(|err| JsValue::from_str(&err.to_string()))?;
         let bmd = Nsbmd::parse(raw).map_err(|err| JsValue::from_str(&err.to_string()))?;
         let mut tex_count = 0u32;
-        let mut vram_bytes = 0usize;
         let mut first_tex: Option<DecodedTexture> = None;
         if let Some(tex0) = bmd.textures() {
             let pal = tex0.palettes().first();
             for tex in tex0.textures() {
                 if let Some(decoded) = decode_texture(tex0, tex, pal) {
                     tex_count += 1;
-                    vram_bytes += decoded.rgba.len();
                     if first_tex.is_none() {
                         first_tex = Some(decoded);
                     }
@@ -217,9 +216,8 @@ impl PlayDqmj1Session {
         self.current_mesh = mesh;
         self.current_tex = first_tex;
         self.selected_model.clone_from(&path);
-        self.triangles = tris;
-        self.active_textures = tex_count;
-        self.vram_kb = (vram_bytes / 1024) as u32;
+        self.model_triangles = tris;
+        self.model_textures = tex_count;
         Ok(model_json(&path, tris, tex_count))
     }
 
@@ -312,10 +310,9 @@ impl PlayDqmj1Session {
         }
     }
 
-    pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32, gpu_ms: f32) -> bool {
-        self.logic_tick = self.logic_tick.saturating_add(1);
+    pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32) -> bool {
+        self.frame_index = self.frame_index.saturating_add(1);
         self.last_cpu_ms = cpu_ms;
-        self.last_gpu_ms = gpu_ms;
         let delta_sec = dt_ms.clamp(0.0, 250.0) / 1000.0;
         self.clock.advance(delta_sec);
         self.camera_angle = (self.camera_angle + delta_sec * 0.45) % core::f32::consts::TAU;
@@ -328,24 +325,40 @@ impl PlayDqmj1Session {
             c.z + self.camera_angle.cos() * dist,
         );
         self.overlay.ring.push(dt_ms);
-        let primary_ok = if let Some(gpu) = self.gpu.as_ref() {
-            let mvp = self.camera.view_projection(self.width, self.height);
-            gpu.render(mvp)
-        } else {
-            false
-        };
-        if let Some(sec) = self.secondary_gpu.as_ref()
-            && matches!(
-                self.display_mode,
-                DisplayMode::ClassicDs | DisplayMode::SplitScreen | DisplayMode::DualWindow
-            )
-        {
+        let mvp = self.camera.view_projection(self.width, self.height);
+        let primary = self.gpu.as_mut().and_then(|gpu| gpu.render(mvp));
+        let secondary = if matches!(
+            self.display_mode,
+            DisplayMode::ClassicDs | DisplayMode::SplitScreen | DisplayMode::DualWindow
+        ) {
             let mut top_cam = self.camera;
             top_cam.eye = Vec3::new(c.x, c.y + dist * 1.15, c.z + dist * 0.35);
-            let mvp = top_cam.view_projection(self.width, self.height);
-            let _ = sec.render(mvp);
-        }
-        primary_ok
+            let top_mvp = top_cam.view_projection(self.width, self.height);
+            self.secondary_gpu
+                .as_mut()
+                .and_then(|sec| sec.render(top_mvp))
+        } else {
+            None
+        };
+        self.last_draw = match (primary, secondary) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+                Some(DrawStats {
+                    draw_calls: a.draw_calls + b.draw_calls,
+                    triangles: a.triangles + b.triangles,
+                })
+            }
+        };
+        primary.is_some()
+    }
+
+    pub fn report_audio_underruns(&mut self, count: u32) {
+        self.audio_underruns = Some(count);
+    }
+
+    pub fn clear_audio_output(&mut self) {
+        self.audio_underruns = None;
     }
 
     pub fn handle_f3_shortcut(&mut self, combo: &str) -> Option<String> {
@@ -361,50 +374,7 @@ impl PlayDqmj1Session {
     }
 
     pub fn debug_snapshot_json(&self) -> String {
-        let (fps_instant, fps_min, fps_1p) = self.overlay.ring.fps_stats();
-        let audio_m = self.synth.metrics();
-        let snapshot = DebugSnapshot {
-            version: BUILD_VERSION.to_owned(),
-            target: "wasm32",
-            rom_region: self.rom_region.clone(),
-            rom_sha256_prefix: self.rom_sha256_prefix.clone(),
-            instance_id: self.instance_id,
-            logic_tick: self.logic_tick,
-            rng_seed: 0,
-            rng_calls: 0,
-            gpu_backend: self.gpu_backend.clone(),
-            gpu_adapter: self.gpu_adapter.clone(),
-            fps_instant,
-            fps_min,
-            fps_one_percent_low: fps_1p,
-            cpu_ms: self.last_cpu_ms,
-            gpu_ms: self.last_gpu_ms,
-            draw_calls: u32::from(self.triangles > 0),
-            triangles: self.triangles,
-            active_textures: self.active_textures,
-            vram_kb: self.vram_kb,
-            width: self.width,
-            height: self.height,
-            dpi_scale: self.dpi_scale,
-            display_mode: self.display_mode,
-            quality_preset: self.quality_preset,
-            vsync_mode: self.vsync_mode,
-            audio_sseq_id: audio_m.active_sseq_id,
-            audio_sbnk_id: audio_m.active_sbnk_id,
-            audio_active_channels: audio_m.active_channels,
-            audio_sample_rate: audio_m.sample_rate,
-            audio_underruns: audio_m.underruns,
-            map_name: self.selected_model.clone(),
-            world_pos: self.orbit_center.to_array(),
-            battle_turn: 0,
-            heap_mib: (self.rom_bytes.len() as f32) / (1024.0 * 1024.0),
-            opfs_cached_assets: self.opfs_cached_assets,
-            net_rtt_ms: None,
-            league: "Solo",
-            replay_active: false,
-            control_bridge: "window.playdqmj1",
-        };
-        snapshot.to_json()
+        self.debug_snapshot().to_json()
     }
 
     pub async fn probe_gpu_for_canvas(
