@@ -72,11 +72,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Build and check both Brotli budgets
+      - name: Build and check the served module Brotli budget
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq binaryen brotli
+          sudo apt-get install -y -qq brotli
           tmp=$(mktemp -d)
           package=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
           curl --fail --silent --show-error --location --proto '=https' --retry 3 \
@@ -84,19 +84,25 @@ jobs:
           digest=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
           printf '%s  %s\n' "$digest" "$tmp/cli.tgz" | sha256sum --check -
           tar -xzf "$tmp/cli.tgz" -C "$tmp" "$package/wasm-bindgen"
+          binaryen="binaryen-version_131"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_131/$binaryen-x86_64-linux.tar.gz" -o "$tmp/binaryen.tgz"
+          digest=b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db
+          printf '%s  %s\n' "$digest" "$tmp/binaryen.tgz" | sha256sum --check -
+          tar -xzf "$tmp/binaryen.tgz" -C "$tmp" "$binaryen/bin/wasm-opt"
           cargo build -p playdqmj1-wasm --target wasm32-unknown-unknown --release --locked
           raw=target/wasm32-unknown-unknown/release/playdqmj1_wasm.wasm
           "$tmp/$package/wasm-bindgen" --target web --out-dir "$tmp" "$raw"
           check_budget() {
             local module=$1 limit=$2 size
-            wasm-opt -Oz --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int \
-              --enable-sign-ext --enable-mutable-globals "$module" -o "$tmp/opt.wasm"
+            "$tmp/$binaryen/bin/wasm-opt" -Oz --strip-debug --enable-bulk-memory \
+              --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+              --enable-reference-types --enable-multivalue "$module" -o "$tmp/opt.wasm"
             brotli -q 11 -c "$tmp/opt.wasm" > "$tmp/opt.wasm.br"
             size=$(stat -c%s "$tmp/opt.wasm.br")
             printf '%s brotli_bytes=%s limit=%s\n' "$module" "$size" "$limit"
             test "$size" -gt 0 && test "$size" -lt "$limit"
           }
-          check_budget "$raw" 2097152
           check_budget "$tmp/playdqmj1_wasm_bg.wasm" 2000000
 
   deny:

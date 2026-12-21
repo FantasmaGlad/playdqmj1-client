@@ -1,35 +1,7 @@
 use playdqmj1_ui::{
-    AudioStats, BUILD_VERSION, DebugOverlay, DebugSnapshot, DisplayMode, DrawStats, F3Action,
-    F3Shortcut, FpsStats, FrameTimeRing, GpuMemoryStats, GpuTimingState, QualityPreset,
-    SurfaceStats, VsyncMode, compute_layout,
+    AudioStats, DebugOverlay, DebugSnapshot, F3Action, F3Shortcut, FRAME_RING_LEN, FpsStats,
+    FrameTimeRing, GpuMemoryStats, SurfaceStats,
 };
-
-#[test]
-fn display_mode_layouts_cover_adaptive_classic_and_split() -> Result<(), String> {
-    let adaptive = compute_layout(DisplayMode::Adaptive, 1920, 1080);
-    assert_eq!(adaptive.primary.width, 1920);
-    assert_eq!(adaptive.primary.height, 1080);
-    assert!(adaptive.secondary.is_none());
-
-    let classic = compute_layout(DisplayMode::ClassicDs, 1280, 960);
-    assert_eq!(classic.primary.width, 512);
-    assert_eq!(classic.primary.height, 384);
-    let bottom = classic
-        .secondary
-        .ok_or_else(|| "missing classic secondary".to_owned())?;
-    assert_eq!(bottom.width, 512);
-    assert_eq!(bottom.height, 384);
-    assert_eq!(bottom.y, classic.primary.y + classic.primary.height);
-
-    let split = compute_layout(DisplayMode::SplitScreen, 1280, 720);
-    assert_eq!(split.primary.width, 640);
-    let right = split
-        .secondary
-        .ok_or_else(|| "missing split secondary".to_owned())?;
-    assert_eq!(right.x, 640);
-    assert_eq!(right.width, 640);
-    Ok(())
-}
 
 #[test]
 fn f3_shortcuts_toggle_all_debug_flags_and_clear_log() -> Result<(), String> {
@@ -63,7 +35,7 @@ fn f3_shortcuts_toggle_all_debug_flags_and_clear_log() -> Result<(), String> {
 
 fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
     DebugSnapshot {
-        version: BUILD_VERSION.to_owned(),
+        version: String::from("0.1.0+abcdef0"),
         target: "wasm32",
         rom_region: String::from("AJRP"),
         rom_sha256_prefix: String::from("9c6295eb"),
@@ -76,11 +48,13 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
         cpu_ms: 1.25,
         cpu_scope: "tick_frame call",
         gpu_ms: Some(0.75),
-        gpu_timing: GpuTimingState::Measured,
-        draw: Some(DrawStats {
-            draw_calls: 1,
-            triangles: 4_096,
-        }),
+        gpu_timing: "timestamp_query",
+        draw_calls: Some(1),
+        triangles: Some(4_096),
+        ds_frames: 120,
+        ds_frames_dropped: 3,
+        surface_skipped: 0,
+        surface_reconfigured: 1,
         gpu_memory: Some(GpuMemoryStats {
             textures: 3,
             allocated_bytes: 3_686_512,
@@ -93,9 +67,9 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
             height: 720,
             dpi_scale: 1.0,
         }),
-        display_mode: DisplayMode::Adaptive,
-        quality_preset: QualityPreset::Ultra,
-        vsync_mode: VsyncMode::Unlocked,
+        display_mode: "adaptive",
+        quality_preset: "ultra",
+        vsync_mode: "unlocked",
         texture_filter: "linear",
         audio: AudioStats {
             sseq_id: Some(1),
@@ -129,14 +103,14 @@ fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
     let json = measured_snapshot(Some(stats)).to_json();
     assert!(json.starts_with('{'));
     assert!(json.ends_with('}'));
-    assert!(BUILD_VERSION.starts_with("0.1.0+"));
     for expected in [
         "\"rom_region\":\"AJRP\"",
-        "\"quality_preset\":\"Ultra\"",
-        "\"vsync_mode\":\"VSync Off\"",
+        "\"quality_preset\":\"ultra\"",
+        "\"vsync_mode\":\"unlocked\"",
+        "\"ds_frames_dropped\":3",
         "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
         "\"gpu_ms\":0.750",
-        "\"gpu_timing\":\"timestamp-query\"",
+        "\"gpu_timing\":\"timestamp_query\"",
         "\"draw_calls\":1",
         "\"gpu_allocated_bytes\":3686512",
         "\"audio_underruns\":2",
@@ -152,6 +126,22 @@ fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
 }
 
 #[test]
+fn full_ring_reports_tail_lows_and_frame_jitter() -> Result<(), String> {
+    let mut ring = FrameTimeRing::new();
+    for i in 0..FRAME_RING_LEN + 10 {
+        ring.push(if i % 200 == 0 { 50.0 } else { 10.0 });
+    }
+    let stats = ring
+        .fps_stats()
+        .ok_or_else(|| String::from("filled ring"))?;
+    assert_eq!(stats.samples, FRAME_RING_LEN);
+    assert!((stats.one_percent_low - 100.0).abs() < 0.01);
+    assert!((stats.point_one_percent_low - 20.0).abs() < 0.01);
+    assert!((stats.jitter_ms - 400.0 / 999.0).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
 fn empty_frame_ring_reports_no_fps() {
     assert_eq!(FrameTimeRing::new().fps_stats(), None);
 }
@@ -160,8 +150,9 @@ fn empty_frame_ring_reports_no_fps() {
 fn missing_measurements_serialize_as_null_with_their_cause() {
     let mut snap = measured_snapshot(None);
     snap.gpu_ms = None;
-    snap.gpu_timing = GpuTimingState::Unsupported;
-    snap.draw = None;
+    snap.gpu_timing = "unsupported";
+    snap.draw_calls = None;
+    snap.triangles = None;
     snap.gpu_memory = None;
     snap.surface = None;
     snap.audio.output_underruns = None;
@@ -171,7 +162,7 @@ fn missing_measurements_serialize_as_null_with_their_cause() {
     for expected in [
         "\"fps_instant\":null",
         "\"gpu_ms\":null",
-        "\"gpu_timing\":\"unsupported by adapter\"",
+        "\"gpu_timing\":\"unsupported\"",
         "\"draw_calls\":null",
         "\"triangles\":null",
         "\"gpu_allocated_bytes\":null",

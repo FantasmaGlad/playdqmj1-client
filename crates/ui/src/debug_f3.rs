@@ -1,10 +1,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::mode::{DisplayMode, QualityPreset, VsyncMode};
 use crate::report::JsonObject;
 
-pub const FRAME_RING_LEN: usize = 120;
+pub const FRAME_RING_LEN: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum F3Shortcut {
@@ -52,7 +51,7 @@ pub struct DebugFlags {
     pub show_replay: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FrameTimeRing {
     samples_ms: [f32; FRAME_RING_LEN],
     cursor: usize,
@@ -81,16 +80,47 @@ impl FrameTimeRing {
             return None;
         }
         let last_idx = (self.cursor + FRAME_RING_LEN - 1) % FRAME_RING_LEN;
-        let mut sorted = [0.0f32; FRAME_RING_LEN];
-        sorted[..self.filled].copy_from_slice(&self.samples_ms[..self.filled]);
-        sorted[..self.filled].sort_by(f32::total_cmp);
-        let max_ms = sorted[self.filled - 1];
-        let p99_idx = ((self.filled * 99) / 100).min(self.filled - 1);
+        let mut sorted = self.samples_ms;
+        let samples = &mut sorted[..self.filled];
+        samples.sort_by(f32::total_cmp);
+        let worst = |per_mille: usize| {
+            let idx = (self.filled * (1_000 - per_mille)) / 1_000;
+            1000.0 / samples[idx.min(self.filled - 1)]
+        };
         Some(FpsStats {
             instant: 1000.0 / self.samples_ms[last_idx],
-            min: 1000.0 / max_ms,
-            one_percent_low: 1000.0 / sorted[p99_idx],
+            min: 1000.0 / samples[self.filled - 1],
+            one_percent_low: worst(10),
+            point_one_percent_low: worst(1),
+            jitter_ms: self.jitter_ms(),
+            samples: self.filled,
         })
+    }
+}
+
+impl FrameTimeRing {
+    fn chronological(&self) -> impl Iterator<Item = f32> + '_ {
+        let start = if self.filled < FRAME_RING_LEN {
+            0
+        } else {
+            self.cursor
+        };
+        (0..self.filled).map(move |i| self.samples_ms[(start + i) % FRAME_RING_LEN])
+    }
+
+    fn jitter_ms(&self) -> f32 {
+        if self.filled < 2 {
+            return 0.0;
+        }
+        let mut previous = None;
+        let mut total = 0.0;
+        for sample in self.chronological() {
+            if let Some(last) = previous {
+                total += f32::abs(sample - last);
+            }
+            previous = Some(sample);
+        }
+        total / (self.filled - 1) as f32
     }
 }
 
@@ -105,12 +135,9 @@ pub struct FpsStats {
     pub instant: f32,
     pub min: f32,
     pub one_percent_low: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DrawStats {
-    pub draw_calls: u32,
-    pub triangles: u32,
+    pub point_one_percent_low: f32,
+    pub jitter_ms: f32,
+    pub samples: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -124,25 +151,6 @@ pub struct SurfaceStats {
     pub width: u32,
     pub height: u32,
     pub dpi_scale: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GpuTimingState {
-    Measured,
-    Pending,
-    Unsupported,
-    NoSurface,
-}
-
-impl GpuTimingState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Measured => "timestamp-query",
-            Self::Pending => "pending",
-            Self::Unsupported => "unsupported by adapter",
-            Self::NoSurface => "no gpu surface",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,16 +180,21 @@ pub struct DebugSnapshot {
     pub cpu_ms: f32,
     pub cpu_scope: &'static str,
     pub gpu_ms: Option<f32>,
-    pub gpu_timing: GpuTimingState,
-    pub draw: Option<DrawStats>,
+    pub gpu_timing: &'static str,
+    pub draw_calls: Option<u32>,
+    pub triangles: Option<u32>,
+    pub ds_frames: u64,
+    pub ds_frames_dropped: u64,
+    pub surface_skipped: u32,
+    pub surface_reconfigured: u32,
     pub gpu_memory: Option<GpuMemoryStats>,
     pub model_path: String,
     pub model_triangles: u32,
     pub model_textures: u32,
     pub surface: Option<SurfaceStats>,
-    pub display_mode: DisplayMode,
-    pub quality_preset: QualityPreset,
-    pub vsync_mode: VsyncMode,
+    pub display_mode: &'static str,
+    pub quality_preset: &'static str,
+    pub vsync_mode: &'static str,
     pub texture_filter: &'static str,
     pub audio: AudioStats,
     pub camera_target: Option<[f32; 3]>,
@@ -205,12 +218,23 @@ impl DebugSnapshot {
             .opt_fixed("fps_instant", fps.map(|f| f.instant), 2)
             .opt_fixed("fps_min", fps.map(|f| f.min), 2)
             .opt_fixed("fps_one_percent_low", fps.map(|f| f.one_percent_low), 2)
+            .opt_fixed(
+                "fps_point_one_percent_low",
+                fps.map(|f| f.point_one_percent_low),
+                2,
+            )
+            .opt_fixed("frame_jitter_ms", fps.map(|f| f.jitter_ms), 3)
+            .opt_number("frame_samples", fps.map(|f| f.samples))
             .fixed("cpu_ms", self.cpu_ms, 3)
             .string("cpu_scope", self.cpu_scope)
             .opt_fixed("gpu_ms", self.gpu_ms, 3)
-            .string("gpu_timing", self.gpu_timing.as_str())
-            .opt_number("draw_calls", self.draw.map(|d| d.draw_calls))
-            .opt_number("triangles", self.draw.map(|d| d.triangles))
+            .string("gpu_timing", self.gpu_timing)
+            .opt_number("draw_calls", self.draw_calls)
+            .opt_number("triangles", self.triangles)
+            .number("ds_frames", self.ds_frames)
+            .number("ds_frames_dropped", self.ds_frames_dropped)
+            .number("surface_skipped", self.surface_skipped)
+            .number("surface_reconfigured", self.surface_reconfigured)
             .opt_number("gpu_textures", self.gpu_memory.map(|m| m.textures))
             .opt_number(
                 "gpu_allocated_bytes",
@@ -222,9 +246,9 @@ impl DebugSnapshot {
             .opt_number("width", surface.map(|v| v.width))
             .opt_number("height", surface.map(|v| v.height))
             .opt_fixed("dpi_scale", surface.map(|v| v.dpi_scale), 2)
-            .string("display_mode", self.display_mode.as_str())
-            .string("quality_preset", self.quality_preset.as_str())
-            .string("vsync_mode", self.vsync_mode.as_str())
+            .string("display_mode", self.display_mode)
+            .string("quality_preset", self.quality_preset)
+            .string("vsync_mode", self.vsync_mode)
             .string("texture_filter", self.texture_filter)
             .opt_number("audio_sseq_id", self.audio.sseq_id)
             .opt_number("audio_sbnk_id", self.audio.sbnk_id)
