@@ -53,10 +53,6 @@ impl Vec3 {
         self.scale(len_sq.sqrt().recip())
     }
 
-    pub fn lerp(self, other: Self, t: f32) -> Self {
-        self.scale(1.0 - t) + other.scale(t)
-    }
-
     pub const fn to_array(self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }
@@ -75,72 +71,6 @@ impl core::ops::Sub for Vec3 {
 
     fn sub(self, other: Self) -> Self {
         Self::new(self.x - other.x, self.y - other.y, self.z - other.z)
-    }
-}
-
-#[must_use]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Quat {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub w: f32,
-}
-
-impl Quat {
-    pub const IDENTITY: Self = Self {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        w: 1.0,
-    };
-
-    pub fn normalize(self) -> Self {
-        let norm_sq = self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w;
-        if norm_sq <= 1e-12 {
-            return Self::IDENTITY;
-        }
-        let inv = norm_sq.sqrt().recip();
-        Self {
-            x: self.x * inv,
-            y: self.y * inv,
-            z: self.z * inv,
-            w: self.w * inv,
-        }
-    }
-
-    pub fn slerp(self, other: Self, t: f32) -> Self {
-        let mut dot = self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w;
-        let mut target = other;
-        if dot < 0.0 {
-            dot = -dot;
-            target = Self {
-                x: -other.x,
-                y: -other.y,
-                z: -other.z,
-                w: -other.w,
-            };
-        }
-        if dot > 0.9995 {
-            return Self {
-                x: self.x + t * (target.x - self.x),
-                y: self.y + t * (target.y - self.y),
-                z: self.z + t * (target.z - self.z),
-                w: self.w + t * (target.w - self.w),
-            }
-            .normalize();
-        }
-        let theta = dot.clamp(-1.0, 1.0).acos();
-        let sin_theta = theta.sin();
-        let w0 = ((1.0 - t) * theta).sin() / sin_theta;
-        let w1 = (t * theta).sin() / sin_theta;
-        Self {
-            x: self.x * w0 + target.x * w1,
-            y: self.y * w0 + target.y * w1,
-            z: self.z * w0 + target.z * w1,
-            w: self.w * w0 + target.w * w1,
-        }
-        .normalize()
     }
 }
 
