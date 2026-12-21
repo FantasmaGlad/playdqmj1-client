@@ -1,8 +1,36 @@
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::adpcm::DecodedWave;
+use alloc::vec::Vec;
+
+use playdqmj1_core::formats::audio::wave::PcmWave;
+
 use crate::envelope::AdsrEnvelope;
 use crate::psg::{NoiseLfsr, PsgOsc};
+
+const PCM_ONE: f32 = 32_768.0;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DecodedWave {
+    pub sample_rate: u32,
+    pub loops: bool,
+    pub loop_start_sample: usize,
+    pub samples: Vec<f32>,
+}
+
+impl DecodedWave {
+    pub fn from_pcm(wave: &PcmWave) -> Self {
+        Self {
+            sample_rate: u32::from(wave.sample_rate).max(1),
+            loops: wave.loops,
+            loop_start_sample: wave.loop_start,
+            samples: wave
+                .samples
+                .iter()
+                .map(|&s| f32::from(s) / PCM_ONE)
+                .collect(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AudioQuality {
@@ -110,20 +138,34 @@ impl VoiceChannel {
             return (0.0, 0.0);
         }
         let pitch_mult = self.compute_pitch_multiplier(sample_rate, quality);
-        let sample = match &mut self.source {
+        let Some(sample) = self.source_sample(waves, pitch_mult, sample_rate, quality) else {
+            self.active = false;
+            return (0.0, 0.0);
+        };
+        let gain = sample * self.velocity_gain * self.track_volume * self.expression * env;
+        let pan = self.pan.clamp(0.0, 1.0);
+        if quality == AudioQuality::Classic {
+            (gain * (1.0 - pan), gain * pan)
+        } else {
+            let angle = pan * FRAC_PI_2;
+            (gain * cos_approx(angle), gain * sin_approx(angle))
+        }
+    }
+
+    fn source_sample(
+        &mut self,
+        waves: &[DecodedWave],
+        pitch_mult: f64,
+        sample_rate: f32,
+        quality: AudioQuality,
+    ) -> Option<f32> {
+        match &mut self.source {
             VoiceSource::Wave {
                 wave_index,
                 pos,
                 base_step,
             } => {
-                let Some(wave) = waves.get(*wave_index) else {
-                    self.active = false;
-                    return (0.0, 0.0);
-                };
-                if wave.samples.is_empty() {
-                    self.active = false;
-                    return (0.0, 0.0);
-                }
+                let wave = waves.get(*wave_index).filter(|w| !w.samples.is_empty())?;
                 let out = sample_wave(wave, *pos, quality);
                 *pos += (*base_step) * pitch_mult;
                 if (*pos as usize) >= wave.samples.len() {
@@ -135,20 +177,12 @@ impl VoiceChannel {
                         self.active = false;
                     }
                 }
-                out
+                Some(out)
             }
             VoiceSource::Psg { osc, base_freq_hz } => {
-                osc.next_sample((*base_freq_hz) * (pitch_mult as f32), sample_rate)
+                Some(osc.next_sample((*base_freq_hz) * (pitch_mult as f32), sample_rate))
             }
-            VoiceSource::Noise { lfsr } => lfsr.next_sample(),
-        };
-        let gain = sample * self.velocity_gain * self.track_volume * self.expression * env;
-        let pan = self.pan.clamp(0.0, 1.0);
-        if quality == AudioQuality::Classic {
-            (gain * (1.0 - pan), gain * pan)
-        } else {
-            let angle = pan * FRAC_PI_2;
-            (gain * cos_approx(angle), gain * sin_approx(angle))
+            VoiceSource::Noise { lfsr } => Some(lfsr.next_sample()),
         }
     }
 

@@ -60,6 +60,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "block-buffer"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
 name = "block2"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -127,6 +136,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpufeatures"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -137,6 +155,25 @@ name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
+
+[[package]]
+name = "crypto-common"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
+dependencies = [
+ "hybrid-array",
+]
+
+[[package]]
+name = "digest"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
+dependencies = [
+ "block-buffer",
+ "crypto-common",
+]
 
 [[package]]
 name = "dispatch2"
@@ -278,6 +315,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash",
+]
+
+[[package]]
+name = "hybrid-array"
+version = "0.4.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
+dependencies = [
+ "typenum",
 ]
 
 [[package]]
@@ -614,7 +660,7 @@ dependencies = [
 [[package]]
 name = "playdqmj1-core"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
 dependencies = [
  "playdqmj1-formats",
  "playdqmj1-nds",
@@ -624,36 +670,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "playdqmj1-engine"
+version = "0.1.0"
+dependencies = [
+ "playdqmj1-core",
+ "playdqmj1-gfx",
+]
+
+[[package]]
 name = "playdqmj1-formats"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
 
 [[package]]
-name = "playdqmj1-native"
-version = "0.1.0"
-dependencies = [
- "playdqmj1-audio",
- "playdqmj1-core",
- "playdqmj1-render",
- "playdqmj1-ui",
- "pollster",
-]
-
-[[package]]
-name = "playdqmj1-nds"
-version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
-
-[[package]]
-name = "playdqmj1-proto"
-version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
-dependencies = [
- "playdqmj1-sim",
-]
-
-[[package]]
-name = "playdqmj1-render"
+name = "playdqmj1-gfx"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
@@ -662,9 +692,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "playdqmj1-native"
+version = "0.1.0"
+dependencies = [
+ "playdqmj1-audio",
+ "playdqmj1-core",
+ "playdqmj1-engine",
+ "playdqmj1-gfx",
+ "playdqmj1-ui",
+ "pollster",
+]
+
+[[package]]
+name = "playdqmj1-nds"
+version = "0.1.0"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "playdqmj1-proto"
+version = "0.1.0"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
+dependencies = [
+ "playdqmj1-sim",
+ "sha2",
+]
+
+[[package]]
 name = "playdqmj1-save"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
 dependencies = [
  "playdqmj1-formats",
 ]
@@ -672,7 +731,7 @@ dependencies = [
 [[package]]
 name = "playdqmj1-sim"
 version = "0.1.0"
-source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=ad036673d8bacbd5fe1876d4e4119a1e4040a58d#ad036673d8bacbd5fe1876d4e4119a1e4040a58d"
+source = "git+https://github.com/FantasmaGlad/playdqmj1-core?rev=8129421b288e4e0571777e7103d9580788dcc4e5#8129421b288e4e0571777e7103d9580788dcc4e5"
 dependencies = [
  "playdqmj1-formats",
 ]
@@ -688,7 +747,8 @@ dependencies = [
  "js-sys",
  "playdqmj1-audio",
  "playdqmj1-core",
- "playdqmj1-render",
+ "playdqmj1-engine",
+ "playdqmj1-gfx",
  "playdqmj1-ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -834,6 +894,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -928,6 +999,12 @@ checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "pin-project-lite",
 ]
+
+[[package]]
+name = "typenum"
+version = "1.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "unicode-ident"

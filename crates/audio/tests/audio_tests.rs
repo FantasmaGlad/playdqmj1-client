@@ -1,28 +1,25 @@
 use std::path::Path;
 
 use playdqmj1_audio::{
-    AdsrEnvelope, AudioQuality, DS_CHANNELS, DsSynth, EnvStage, SeqEvent, SseqPlayer,
-    decode_ima_adpcm,
+    AdsrEnvelope, AudioQuality, DS_CHANNELS, DecodedWave, DsSynth, EnvStage, SeqEvent, SseqPlayer,
 };
 use playdqmj1_core::formats::audio::Sdat;
+use playdqmj1_core::formats::audio::wave::PcmWave;
 use playdqmj1_core::nds::Rom;
 
 #[test]
-fn ima_adpcm_decoder_produces_valid_pcm_samples() {
-    let mut input = Vec::new();
-    input.extend_from_slice(&0i16.to_le_bytes());
-    input.push(10);
-    input.push(0);
-    input.extend_from_slice(&[0x37, 0xF1, 0x24, 0x8A]);
-
-    let samples = decode_ima_adpcm(&input);
-    assert_eq!(samples.len(), 8);
-    assert!(
-        samples
-            .iter()
-            .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
-    );
-    assert!(samples.iter().any(|&s| s.abs() > 1e-6));
+fn pcm_waves_scale_to_unit_range_and_keep_their_loop() {
+    let wave = DecodedWave::from_pcm(&PcmWave {
+        sample_rate: 0,
+        loops: true,
+        loop_start: 1,
+        samples: vec![i16::MIN, 0, i16::MAX],
+    });
+    assert_eq!(wave.sample_rate, 1);
+    assert_eq!(wave.loop_start_sample, 1);
+    assert_eq!(wave.samples[0], -1.0);
+    assert_eq!(wave.samples[1], 0.0);
+    assert!(wave.samples[2] < 1.0 && wave.samples[2] > 0.999);
 }
 
 #[test]

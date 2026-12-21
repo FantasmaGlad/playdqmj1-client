@@ -183,6 +183,50 @@ impl Mat4 {
     pub fn to_cols_array_2d(self) -> [[f32; 4]; 4] {
         self.0
     }
+
+    pub fn uniform_scale(s: f32) -> Self {
+        Self([
+            [s, 0.0, 0.0, 0.0],
+            [0.0, s, 0.0, 0.0],
+            [0.0, 0.0, s, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+    }
+
+    pub fn axis_scale(x: f32, y: f32, z: f32) -> Self {
+        Self([
+            [x, 0.0, 0.0, 0.0],
+            [0.0, y, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+    }
+
+    pub fn weighted_sum(terms: impl IntoIterator<Item = (Self, f32)>) -> Self {
+        let mut out = [[0.0f32; 4]; 4];
+        for (matrix, weight) in terms {
+            for (out_col, col) in out.iter_mut().zip(matrix.0) {
+                for (acc, value) in out_col.iter_mut().zip(col) {
+                    *acc += value * weight;
+                }
+            }
+        }
+        out[0][3] = 0.0;
+        out[1][3] = 0.0;
+        out[2][3] = 0.0;
+        out[3][3] = 1.0;
+        Self(out)
+    }
+
+    pub fn transform_point(self, p: [f32; 3]) -> [f32; 3] {
+        let m = self.0;
+        [0, 1, 2].map(|row| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row])
+    }
+
+    pub fn transform_vector(self, v: [f32; 3]) -> [f32; 3] {
+        let m = self.0;
+        [0, 1, 2].map(|row| m[0][row] * v[0] + m[1][row] * v[1] + m[2][row] * v[2])
+    }
 }
 
 impl core::ops::Mul for Mat4 {

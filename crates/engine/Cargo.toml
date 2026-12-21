@@ -1,0 +1,14 @@
+[package]
+name = "playdqmj1-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+playdqmj1-core.workspace = true
+playdqmj1-gfx = { version = "0.1.0", path = "../gfx" }
+
+[lints]
+workspace = true

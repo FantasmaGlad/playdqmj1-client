@@ -1,0 +1,69 @@
+use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
+use playdqmj1_engine::{DisplayMode, DsClock, QualityPreset, Window, screen_layout};
+
+#[test]
+fn ds_clock_runs_exactly_the_hardware_frame_rate() {
+    let mut clock = DsClock::new(u32::MAX);
+    let second = 1_000_000_000u64;
+    let mut frames = 0u64;
+    for _ in 0..600 {
+        frames += u64::from(clock.advance(second / 60).steps);
+    }
+    let expected = 10 * DS_CPU_HZ / DS_FRAME_CYCLES;
+    assert_eq!(u128::from(frames), expected);
+    assert_eq!(clock.frames, frames);
+    assert_eq!(clock.dropped, 0);
+}
+
+#[test]
+fn ds_clock_bounds_catch_up_and_counts_dropped_frames() {
+    let mut clock = DsClock::new(4);
+    let steps = clock.advance(1_000_000_000);
+    assert_eq!(steps.steps, 4);
+    assert_eq!(clock.dropped, 59 - 4);
+    assert!((0.0..1.0).contains(&steps.alpha));
+    assert_eq!(DsClock::new(0).advance(0).steps, 0);
+}
+
+#[test]
+fn settings_accept_only_their_stable_ids() {
+    for mode in DisplayMode::ALL {
+        assert_eq!(DisplayMode::from_id(mode.id()), Some(mode));
+    }
+    for preset in QualityPreset::ALL {
+        assert_eq!(QualityPreset::from_id(preset.id()), Some(preset));
+    }
+    for alias in ["Adaptive", "classic", "split", "dual", "ds", "modern"] {
+        assert_eq!(DisplayMode::from_id(alias), None, "{alias}");
+    }
+    for alias in ["Ultra", "low", "max", "medium"] {
+        assert_eq!(QualityPreset::from_id(alias), None, "{alias}");
+    }
+}
+
+#[test]
+fn layouts_place_both_screens_in_one_surface_or_across_windows() -> Result<(), String> {
+    let adaptive = screen_layout(DisplayMode::Adaptive, Window::Main, 1920, 1080);
+    let top = adaptive.top.ok_or("adaptive top")?;
+    assert_eq!((top.width, top.height), (1920, 1080));
+    assert!(adaptive.bottom.is_none());
+
+    let classic = screen_layout(DisplayMode::ClassicDs, Window::Main, 1280, 960);
+    let (top, bottom) = (classic.top.ok_or("top")?, classic.bottom.ok_or("bottom")?);
+    assert_eq!((top.width, top.height), (512, 384));
+    assert_eq!((bottom.width, bottom.height), (512, 384));
+    assert_eq!(bottom.y, top.y + top.height);
+    assert_eq!(top.x, (1280 - 512) / 2);
+
+    let split = screen_layout(DisplayMode::SplitScreen, Window::Main, 1280, 720);
+    let (left, right) = (split.top.ok_or("left")?, split.bottom.ok_or("right")?);
+    assert_eq!((left.width, right.x, right.width), (640, 640, 640));
+
+    let dual_main = screen_layout(DisplayMode::DualWindow, Window::Main, 800, 600);
+    let dual_second = screen_layout(DisplayMode::DualWindow, Window::Secondary, 768, 576);
+    assert!(dual_main.top.is_some() && dual_main.bottom.is_none());
+    assert!(dual_second.top.is_none() && dual_second.bottom.is_some());
+    let idle = screen_layout(DisplayMode::Adaptive, Window::Secondary, 10, 10);
+    assert!(idle.top.is_none() && idle.bottom.is_none());
+    Ok(())
+}

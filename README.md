@@ -6,7 +6,7 @@ Native and WebAssembly 3D client for PlayDQMJ1. It renders Dragon Quest Monsters
 
 | Crate | Role |
 | :--- | :--- |
-| `playdqmj1-render` | Portable 3D rendering engine for DS assets |
+| `playdqmj1-gfx` | GPU context, surfaces and DS model rendering |
 | `playdqmj1-audio` | Multi-channel DS music and sound synthesizer |
 | `playdqmj1-ui` | Display modes and F3 diagnostics overlay |
 | `playdqmj1-native` | Desktop executable client |
