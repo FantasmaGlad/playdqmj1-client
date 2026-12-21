@@ -14,15 +14,16 @@ use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
     CostTable, EventLog, FrameTimeRing, JsonObject, sha256_prefix, sha256_prefix_from_hex,
 };
-use crate::model_catalog::{LoadedModel, ModelCatalog, ModelEntry, SceneError};
+use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
-use crate::rom_store::RomStore;
+use crate::rom_store::{RomSource, RomStore};
 use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
 
 const MIN_SEQUENCE_BYTES: usize = 64;
 const NANOS_PER_MS: f64 = 1_000_000.0;
 const DIGEST_PENDING: &str = "pending";
+const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
 
 #[derive(Debug)]
 pub enum SessionError {
@@ -47,7 +48,7 @@ impl core::error::Error for SessionError {}
 pub struct RomSummary {
     pub region: &'static str,
     pub game_code: String,
-    pub models: usize,
+    pub files: usize,
     pub sequences: usize,
 }
 
@@ -56,7 +57,7 @@ impl RomSummary {
         JsonObject::new()
             .string("region", self.region)
             .string("game_code", &self.game_code)
-            .number("models", self.models)
+            .number("files", self.files)
             .number("sequences", self.sequences)
             .finish()
     }
@@ -92,6 +93,7 @@ impl ModelSummary {
 struct RomState {
     store: Option<RomStore>,
     catalog: ModelCatalog,
+    scan: Option<CatalogScan>,
     generation: u32,
     region: &'static str,
     game_code: String,
@@ -154,8 +156,8 @@ impl Session {
         }
     }
 
-    pub fn load_rom(&mut self, bytes: Vec<u8>) -> Result<RomSummary, SessionError> {
-        let store = RomStore::load(bytes).map_err(SessionError::Rom)?;
+    pub fn load_rom(&mut self, source: Box<dyn RomSource>) -> Result<RomSummary, SessionError> {
+        let store = RomStore::open(source).map_err(SessionError::Rom)?;
         self.rom.region = region_id(store.index().profile().region);
         store
             .index()
@@ -164,9 +166,11 @@ impl Session {
             .clone_into(&mut self.rom.game_code);
         self.rom.generation = self.rom.generation.wrapping_add(1);
         self.rom.sha256_prefix = String::from(DIGEST_PENDING);
-        self.rom.catalog = ModelCatalog::scan(&store);
+        self.rom.catalog = ModelCatalog::default();
+        self.rom.scan = Some(CatalogScan::default());
         let (sequences, sdat) = playable_sequences(&store);
         self.rom.sequences = sequences;
+        let files = store.entries().len();
         self.rom.store = Some(store);
         if let Some(sdat) = sdat {
             self.audio_outbox.push(AudioCommand::LoadSdat(sdat));
@@ -177,17 +181,38 @@ impl Session {
         self.model_summary = None;
         self.model_index = None;
         self.scene_revision = self.scene_revision.wrapping_add(1);
+        Ok(RomSummary {
+            region: self.rom.region,
+            game_code: self.rom.game_code.clone(),
+            files,
+            sequences: self.rom.sequences.len(),
+        })
+    }
+
+    pub fn progress_loading(&mut self, byte_budget: usize) -> bool {
+        let (Some(store), Some(scan)) = (self.rom.store.as_ref(), self.rom.scan.as_mut()) else {
+            return self.rom.store.is_some();
+        };
+        if !scan.step(store, byte_budget) {
+            return false;
+        }
+        if let Some(scan) = self.rom.scan.take() {
+            self.rom.catalog = scan.finish();
+        }
         if !self.rom.catalog.models().is_empty()
             && let Err(err) = self.select_model(0)
         {
             self.log.push(err.to_string());
         }
-        Ok(RomSummary {
-            region: self.rom.region,
-            game_code: self.rom.game_code.clone(),
-            models: self.rom.catalog.models().len(),
-            sequences: self.rom.sequences.len(),
-        })
+        true
+    }
+
+    pub fn finish_loading(&mut self) -> bool {
+        self.progress_loading(usize::MAX)
+    }
+
+    pub const fn is_rom_ready(&self) -> bool {
+        self.rom.store.is_some() && self.rom.scan.is_none()
     }
 
     pub const fn rom_generation(&self) -> u32 {
@@ -207,10 +232,6 @@ impl Session {
 
     pub fn set_rom_digest(&mut self, digest: &[u8; 32]) {
         self.rom.sha256_prefix = sha256_prefix(digest);
-    }
-
-    pub fn rom_bytes(&self) -> Option<&[u8]> {
-        self.rom.store.as_ref().map(RomStore::bytes)
     }
 
     pub fn models(&self) -> &[ModelEntry] {
@@ -266,6 +287,10 @@ impl Session {
         core::mem::take(&mut self.audio_outbox)
     }
 
+    pub fn next_audio_command(&mut self) -> Option<AudioCommand> {
+        (!self.audio_outbox.is_empty()).then(|| self.audio_outbox.remove(0))
+    }
+
     pub const fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
         self.audio_report = Some(report);
         self.audio_underruns = underruns;
@@ -303,6 +328,7 @@ impl Session {
         self.frame_index = self.frame_index.saturating_add(1);
         self.last_cpu_ms = cpu_ms;
         self.ring.push(dt_ms);
+        self.progress_loading(SCAN_BYTES_PER_FRAME);
         let elapsed_ns = (f64::from(dt_ms.max(0.0)) * NANOS_PER_MS) as u64;
         self.steps = self.clock.advance(elapsed_ns);
         self.orbit.step(self.steps.steps);
@@ -318,12 +344,10 @@ impl Session {
         self.costs.record(&self.settings, self.last_cpu_ms, gpu_ms);
     }
 
-    pub(crate) fn rom_state(&self) -> (&str, &str, usize) {
-        (
-            self.rom.region,
-            &self.rom.sha256_prefix,
-            self.rom.store.as_ref().map_or(0, |s| s.entries().len()),
-        )
+    pub(crate) fn rom_state(&self) -> (&str, &str, usize, usize) {
+        let files = self.rom.store.as_ref().map_or(0, |s| s.entries().len());
+        let indexed = self.rom.scan.as_ref().map_or(files, CatalogScan::scanned);
+        (self.rom.region, &self.rom.sha256_prefix, files, indexed)
     }
 
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {
@@ -352,7 +376,7 @@ fn playable_sequences(store: &RomStore) -> (Vec<(usize, String)>, Option<Vec<u8>
     let Some(Ok(raw)) = store.file_by_path(path) else {
         return (Vec::new(), None);
     };
-    let Ok(sdat) = Sdat::parse(raw) else {
+    let Ok(sdat) = Sdat::parse(&raw) else {
         return (Vec::new(), None);
     };
     let symbols = sdat.sequence_symbols();
@@ -372,5 +396,5 @@ fn playable_sequences(store: &RomStore) -> (Vec<(usize, String)>, Option<Vec<u8>
             })
         })
         .collect();
-    (sequences, Some(raw.to_vec()))
+    (sequences, Some(raw.into_owned()))
 }

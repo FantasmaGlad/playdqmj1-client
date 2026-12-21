@@ -12,5 +12,5 @@ pub mod sequencer;
 pub use channel::{AudioQuality, DecodedWave};
 pub use envelope::{AdsrEnvelope, EnvStage};
 pub use mixer::{AudioMetrics, DS_CHANNELS, DsSynth};
-pub use player::{AudioCommand, AudioPlayer, PlayerReport};
+pub use player::{AudioCommand, AudioPlayer, PlayerReport, REPORT_WORDS};
 pub use sequencer::{SeqEvent, SseqPlayer, TrackControl};

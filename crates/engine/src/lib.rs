@@ -15,11 +15,13 @@ pub use clock::{DsClock, FrameSteps};
 pub use display::{Display, DisplayError, DisplayFrame};
 pub use input::Key;
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
-pub use model_catalog::{AssetLocation, LoadedModel, ModelCatalog, ModelEntry, SceneError};
+pub use model_catalog::{
+    AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
+};
 pub use renderer::{
     FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState, WindowFrame,
 };
-pub use rom_store::RomStore;
+pub use rom_store::{RomSource, RomStore};
 pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
 pub use tool_scene::Orbit;

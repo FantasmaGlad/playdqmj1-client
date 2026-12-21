@@ -57,6 +57,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "rom_indexed_files": {
+          "type": "integer",
+          "minimum": 0
+        },
         "instance_id": {
           "type": "integer",
           "minimum": 0
@@ -321,6 +325,7 @@
         "rom_region",
         "rom_sha256_prefix",
         "rom_files",
+        "rom_indexed_files",
         "instance_id",
         "frame_index",
         "gpu_backend",
@@ -381,7 +386,7 @@
         "game_code": {
           "type": "string"
         },
-        "models": {
+        "files": {
           "type": "integer",
           "minimum": 0
         },
@@ -393,7 +398,7 @@
       "required": [
         "region",
         "game_code",
-        "models",
+        "files",
         "sequences"
       ],
       "additionalProperties": false

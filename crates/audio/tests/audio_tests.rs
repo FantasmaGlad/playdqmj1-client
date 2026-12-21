@@ -145,3 +145,41 @@ fn player_rejects_commands_without_valid_sdat_and_accepts_quality() {
     player.render(&mut out);
     assert!(out.iter().all(|s| *s == 0.0));
 }
+
+#[test]
+fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
+    use playdqmj1_audio::{AudioCommand, AudioQuality};
+    let commands = [
+        AudioCommand::LoadSdat(vec![b'S', b'D', b'A', b'T', 9]),
+        AudioCommand::LoadSdat(Vec::new()),
+        AudioCommand::Play(33),
+        AudioCommand::SetQuality(AudioQuality::Classic),
+        AudioCommand::SetQuality(AudioQuality::Ultra),
+    ];
+    for command in commands {
+        let (tag, payload) = command.clone().into_parts();
+        assert_eq!(AudioCommand::from_parts(tag, payload), Some(command));
+    }
+    assert_eq!(AudioCommand::from_parts(0, Vec::new()), None);
+    assert_eq!(AudioCommand::from_parts(2, vec![0, 0, 0]), None);
+    assert_eq!(AudioCommand::from_parts(3, vec![7]), None);
+    assert_eq!(AudioCommand::from_parts(3, Vec::new()), None);
+}
+
+#[test]
+fn player_reports_round_trip_through_words() {
+    use playdqmj1_audio::{AudioCommand, AudioPlayer, PlayerReport, REPORT_WORDS};
+    let empty = PlayerReport::default();
+    assert_eq!(PlayerReport::from_words(&empty.to_words()), Some(empty));
+    let mut player = AudioPlayer::new(48_000);
+    player.apply(AudioCommand::Play(4));
+    let report = player.report();
+    assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
+    let mut words = report.to_words();
+    words[0] = 2;
+    assert_eq!(PlayerReport::from_words(&words), None);
+    let mut words = report.to_words();
+    words[5] = 9;
+    assert_eq!(PlayerReport::from_words(&words), None);
+    assert_eq!(PlayerReport::from_words(&[0; REPORT_WORDS - 1]), None);
+}

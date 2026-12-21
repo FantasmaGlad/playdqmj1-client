@@ -42,8 +42,8 @@ pub fn snapshot_lines(s: &DebugSnapshot) -> Vec<String> {
         ),
         surface_line(s),
         format!(
-            "ROM {} | sha256 {} | {} files",
-            s.rom_region, s.rom_sha256_prefix, s.rom_files
+            "ROM {} | sha256 {} | {} files | indexed {}",
+            s.rom_region, s.rom_sha256_prefix, s.rom_files, s.rom_indexed_files
         ),
         model_line(s),
         format!(
