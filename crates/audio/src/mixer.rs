@@ -3,12 +3,13 @@ use alloc::vec::Vec;
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::formats::audio::sbnk::{Instrument, InstrumentRecord, NotePatch, Sbnk};
 use playdqmj1_core::formats::audio::sseq::Sseq;
-use playdqmj1_core::formats::audio::swar::Swar;
+use playdqmj1_core::formats::audio::swar::{Swar, WaveEncoding};
 use playdqmj1_core::formats::audio::wave::decode_wave;
 
 use crate::channel::{AudioQuality, DecodedWave, VoiceChannel, VoiceSource};
 use crate::envelope::AdsrEnvelope;
 use crate::psg::{NoiseLfsr, PsgOsc};
+use crate::report::{OUTPUT_BITS, OUTPUT_CHANNELS};
 use crate::sequencer::{SeqEvent, SseqPlayer, TrackControl};
 
 pub const DS_CHANNELS: usize = 16;
@@ -23,6 +24,11 @@ pub struct AudioMetrics {
     pub rejected_waves: u32,
     pub rejected_instruments: u32,
     pub missed_notes: u32,
+    pub missing_waves: u32,
+    pub frames_rendered: u64,
+    pub source_bits: u64,
+    pub output_channels: u8,
+    pub output_bits: u8,
 }
 
 const PSG_KIND: u8 = 2;
@@ -41,6 +47,9 @@ pub struct DsSynth {
     rejected_waves: u32,
     rejected_instruments: u32,
     missed_notes: u32,
+    missing_waves: u32,
+    frames_rendered: u64,
+    source_bits: u64,
     player: Option<SseqPlayer>,
     channels: [VoiceChannel; DS_CHANNELS],
     tick_accumulator: f64,
@@ -60,6 +69,9 @@ impl DsSynth {
             rejected_waves: 0,
             rejected_instruments: 0,
             missed_notes: 0,
+            missing_waves: 0,
+            frames_rendered: 0,
+            source_bits: 0,
             player: None,
             channels: core::array::from_fn(|_| VoiceChannel::inactive()),
             tick_accumulator: 0.0,
@@ -114,6 +126,7 @@ impl DsSynth {
             let (left, right) = self.mix_frame();
             frame[0] = left;
             frame[1] = right;
+            self.frames_rendered += 1;
         }
     }
 
@@ -147,7 +160,12 @@ impl DsSynth {
         let mut left = 0.0f32;
         let mut right = 0.0f32;
         for ch in &mut self.channels {
-            let (l, r) = ch.render_sample(&self.waves, sample_rate, self.quality);
+            let (l, r) = ch.render_sample(
+                &self.waves,
+                sample_rate,
+                self.quality,
+                &mut self.source_bits,
+            );
             left += l;
             right += r;
         }
@@ -169,6 +187,11 @@ impl DsSynth {
             rejected_waves: self.rejected_waves,
             rejected_instruments: self.rejected_instruments,
             missed_notes: self.missed_notes,
+            missing_waves: self.missing_waves,
+            frames_rendered: self.frames_rendered,
+            source_bits: self.source_bits,
+            output_channels: OUTPUT_CHANNELS,
+            output_bits: OUTPUT_BITS,
         }
     }
 
@@ -179,6 +202,7 @@ impl DsSynth {
         self.rejected_waves = 0;
         self.rejected_instruments = 0;
         self.missed_notes = 0;
+        self.missing_waves = 0;
         let Some(Some(bank)) = sdat.banks().get(usize::from(bank_id)) else {
             return;
         };
@@ -218,7 +242,8 @@ impl DsSynth {
         };
         for swav in swar.waves() {
             if let Ok(wave) = decode_wave(swav) {
-                self.waves.push(DecodedWave::from_pcm(&wave));
+                self.waves
+                    .push(DecodedWave::from_pcm(&wave, source_bits(swav.encoding)));
             } else {
                 self.rejected_waves += 1;
                 self.waves.push(DecodedWave::default());
@@ -228,7 +253,11 @@ impl DsSynth {
 
     fn wave_index(&self, patch: &NotePatch) -> Option<usize> {
         let base = self.archive_base.get(usize::from(patch.wave_archive))?;
-        Some(base + usize::from(patch.wave)).filter(|&index| index < self.waves.len())
+        let index = base + usize::from(patch.wave);
+        self.waves
+            .get(index)
+            .is_some_and(|wave| !wave.samples.is_empty())
+            .then_some(index)
     }
 
     fn apply_track_control(&mut self, ctrl: TrackControl) {
@@ -292,6 +321,7 @@ impl DsSynth {
             return;
         };
         let Some(source) = self.voice_source(&patch, note) else {
+            self.missing_waves = self.missing_waves.saturating_add(1);
             return;
         };
         let env = AdsrEnvelope::from_ds(
@@ -319,6 +349,15 @@ impl DsSynth {
             envelope: env,
             source,
         };
+    }
+}
+
+const fn source_bits(encoding: WaveEncoding) -> u8 {
+    match encoding {
+        WaveEncoding::ImaAdpcm => 4,
+        WaveEncoding::Pcm8 => 8,
+        WaveEncoding::Pcm16 => 16,
+        WaveEncoding::Unknown(_) => 0,
     }
 }
 

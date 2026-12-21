@@ -1,0 +1,149 @@
+use core::num::TryFromIntError;
+
+use crate::channel::AudioQuality;
+use crate::mixer::AudioMetrics;
+use crate::volume::MasterVolume;
+
+pub const REPORT_WORDS: usize = 18;
+pub const OUTPUT_CHANNELS: u8 = 2;
+pub const OUTPUT_BITS: u8 = 32;
+const NO_ID: u32 = u32::MAX;
+
+pub(crate) const fn quality_code(quality: AudioQuality) -> u8 {
+    match quality {
+        AudioQuality::Classic => 0,
+        AudioQuality::High => 1,
+        AudioQuality::Ultra => 2,
+    }
+}
+
+pub(crate) const fn quality_of(code: u32) -> Option<AudioQuality> {
+    match code {
+        0 => Some(AudioQuality::Classic),
+        1 => Some(AudioQuality::High),
+        2 => Some(AudioQuality::Ultra),
+        _ => None,
+    }
+}
+
+fn id_word(id: Option<u16>) -> u32 {
+    id.map_or(NO_ID, u32::from)
+}
+
+fn word_id(word: u32) -> Result<Option<u16>, TryFromIntError> {
+    if word == NO_ID {
+        return Ok(None);
+    }
+    u16::try_from(word).map(Some)
+}
+
+fn count_word(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+const fn counter_words(counter: u64) -> [u32; 2] {
+    [counter as u32, (counter >> 32) as u32]
+}
+
+fn words_counter(low: u32, high: u32) -> u64 {
+    u64::from(low) | (u64::from(high) << 32)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioRates {
+    pub output_bits_per_second: u64,
+    pub source_bits_per_second: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlayerReport {
+    pub metrics: Option<AudioMetrics>,
+    pub master_volume: Option<MasterVolume>,
+    pub rejected_commands: u32,
+}
+
+impl PlayerReport {
+    pub fn rates_since(&self, earlier: &Self) -> Option<AudioRates> {
+        let (now, then) = (self.metrics?, earlier.metrics?);
+        if now.sample_rate != then.sample_rate {
+            return None;
+        }
+        let rate = u64::from(now.sample_rate);
+        let frames = now.frames_rendered.checked_sub(then.frames_rendered)?;
+        let bits = now.source_bits.checked_sub(then.source_bits)?;
+        Some(AudioRates {
+            output_bits_per_second: rate
+                * u64::from(now.output_channels)
+                * u64::from(now.output_bits),
+            source_bits_per_second: bits.checked_mul(rate)?.checked_div(frames)?,
+        })
+    }
+
+    pub fn to_words(&self) -> [u32; REPORT_WORDS] {
+        let volume = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
+        let Some(m) = self.metrics else {
+            let mut words = [0; REPORT_WORDS];
+            words[9] = self.rejected_commands;
+            words[15] = volume;
+            return words;
+        };
+        let [frames_low, frames_high] = counter_words(m.frames_rendered);
+        let [bits_low, bits_high] = counter_words(m.source_bits);
+        [
+            1,
+            id_word(m.active_sseq_id),
+            id_word(m.active_sbnk_id),
+            count_word(m.active_channels),
+            m.sample_rate,
+            u32::from(quality_code(m.quality)),
+            m.rejected_waves,
+            m.rejected_instruments,
+            m.missed_notes,
+            self.rejected_commands,
+            m.missing_waves,
+            frames_low,
+            frames_high,
+            bits_low,
+            bits_high,
+            volume,
+            u32::from(m.output_channels),
+            u32::from(m.output_bits),
+        ]
+    }
+
+    pub fn from_words(words: &[u32]) -> Option<Self> {
+        let words: &[u32; REPORT_WORDS] = words.try_into().ok()?;
+        let metrics = match words[0] {
+            0 => None,
+            1 => Some(metrics_of(words)?),
+            _ => return None,
+        };
+        let master_volume = match words[15] {
+            NO_ID => None,
+            step => Some(MasterVolume::from_step(u8::try_from(step).ok()?)?),
+        };
+        Some(Self {
+            metrics,
+            master_volume,
+            rejected_commands: words[9],
+        })
+    }
+}
+
+fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
+    Some(AudioMetrics {
+        active_sseq_id: word_id(words[1]).ok()?,
+        active_sbnk_id: word_id(words[2]).ok()?,
+        active_channels: usize::try_from(words[3]).ok()?,
+        sample_rate: words[4],
+        quality: quality_of(words[5])?,
+        rejected_waves: words[6],
+        rejected_instruments: words[7],
+        missed_notes: words[8],
+        missing_waves: words[10],
+        frames_rendered: words_counter(words[11], words[12]),
+        source_bits: words_counter(words[13], words[14]),
+        output_channels: u8::try_from(words[16]).ok()?,
+        output_bits: u8::try_from(words[17]).ok()?,
+    })
+}

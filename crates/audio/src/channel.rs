@@ -14,21 +14,32 @@ pub struct DecodedWave {
     pub sample_rate: u32,
     pub loops: bool,
     pub loop_start_sample: usize,
+    pub source_bits: u8,
     pub samples: Vec<f32>,
 }
 
 impl DecodedWave {
-    pub fn from_pcm(wave: &PcmWave) -> Self {
+    pub fn from_pcm(wave: &PcmWave, source_bits: u8) -> Self {
         Self {
             sample_rate: u32::from(wave.sample_rate).max(1),
             loops: wave.loops,
             loop_start_sample: wave.loop_start,
+            source_bits,
             samples: wave
                 .samples
                 .iter()
                 .map(|&s| f32::from(s) / PCM_ONE)
                 .collect(),
         }
+    }
+
+    fn bits_between(&self, start: usize, end: usize) -> u64 {
+        let end = if self.loops {
+            end
+        } else {
+            end.min(self.samples.len())
+        };
+        end.saturating_sub(start) as u64 * u64::from(self.source_bits)
     }
 }
 
@@ -122,6 +133,7 @@ impl VoiceChannel {
         waves: &[DecodedWave],
         sample_rate: f32,
         quality: AudioQuality,
+        source_bits: &mut u64,
     ) -> (f32, f32) {
         if !self.active {
             return (0.0, 0.0);
@@ -138,7 +150,8 @@ impl VoiceChannel {
             return (0.0, 0.0);
         }
         let pitch_mult = self.compute_pitch_multiplier(sample_rate, quality);
-        let Some(sample) = self.source_sample(waves, pitch_mult, sample_rate, quality) else {
+        let Some(sample) = self.source_sample(waves, pitch_mult, sample_rate, quality, source_bits)
+        else {
             self.active = false;
             return (0.0, 0.0);
         };
@@ -158,6 +171,7 @@ impl VoiceChannel {
         pitch_mult: f64,
         sample_rate: f32,
         quality: AudioQuality,
+        source_bits: &mut u64,
     ) -> Option<f32> {
         match &mut self.source {
             VoiceSource::Wave {
@@ -167,7 +181,9 @@ impl VoiceChannel {
             } => {
                 let wave = waves.get(*wave_index).filter(|w| !w.samples.is_empty())?;
                 let out = sample_wave(wave, *pos, quality);
+                let start = *pos as usize;
                 *pos += (*base_step) * pitch_mult;
+                *source_bits += wave.bits_between(start, *pos as usize);
                 if (*pos as usize) >= wave.samples.len() {
                     if wave.loops {
                         let loop_len = (wave.samples.len() - wave.loop_start_sample).max(1) as f64;

@@ -1,0 +1,138 @@
+const FILE_ALIGN: usize = 0x20;
+const HEADER_LEN: usize = 0x40;
+const NO_ARCHIVE: u16 = 0xFFFF;
+
+#[derive(Debug, Clone)]
+pub struct Wave {
+    pub encoding: u8,
+    pub loops: bool,
+    pub sample_rate: u16,
+    pub loop_start: u16,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Patch {
+    pub kind: u8,
+    pub wave: u16,
+    pub base_key: u8,
+    pub pan: u8,
+}
+
+fn u32_bytes(value: usize) -> [u8; 4] {
+    u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes()
+}
+
+fn block_header(magic: [u8; 4], size: usize) -> Vec<u8> {
+    [magic, u32_bytes(size)].concat()
+}
+
+fn nitro_header(magic: [u8; 4], total: usize) -> Vec<u8> {
+    let mut out = magic.to_vec();
+    out.extend([0xFF, 0xFE, 0, 1]);
+    out.extend(u32_bytes(total));
+    out.extend([0x10, 0, 1, 0]);
+    out
+}
+
+pub fn sseq(bytecode: &[u8]) -> Vec<u8> {
+    let mut out = nitro_header(*b"SSEQ", 28 + bytecode.len());
+    out.extend(block_header(*b"DATA", 12 + bytecode.len()));
+    out.extend(u32_bytes(28));
+    out.extend(bytecode);
+    out
+}
+
+pub fn sbnk(patches: &[Patch]) -> Vec<u8> {
+    let table_end = 60 + patches.len() * 4;
+    let total = table_end + patches.len() * 10;
+    let mut out = nitro_header(*b"SBNK", total);
+    out.extend(block_header(*b"DATA", total - 16));
+    out.extend([0; 32]);
+    out.extend(u32_bytes(patches.len()));
+    for (index, patch) in patches.iter().enumerate() {
+        let offset = u32_bytes(table_end + index * 10);
+        out.extend([patch.kind, offset[0], offset[1], 0]);
+    }
+    for patch in patches {
+        out.extend(patch.wave.to_le_bytes());
+        out.extend([0, 0, patch.base_key, 127, 127, 127, 127, patch.pan]);
+    }
+    out
+}
+
+pub fn swar(waves: &[Wave]) -> Vec<u8> {
+    let mut start = 60 + waves.len() * 4;
+    let total = start + waves.iter().map(|w| 12 + w.data.len()).sum::<usize>();
+    let mut out = nitro_header(*b"SWAR", total);
+    out.extend(block_header(*b"DATA", total - 16));
+    out.extend([0; 32]);
+    out.extend(u32_bytes(waves.len()));
+    for wave in waves {
+        out.extend(u32_bytes(start));
+        start += 12 + wave.data.len();
+    }
+    for wave in waves {
+        out.extend([wave.encoding, u8::from(wave.loops)]);
+        out.extend(wave.sample_rate.to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(wave.loop_start.to_le_bytes());
+        out.extend([0; 4]);
+        out.extend(&wave.data);
+    }
+    out
+}
+
+fn info_block() -> Vec<u8> {
+    let sequences = 0x40;
+    let banks = sequences + 8 + 12;
+    let archives = banks + 8 + 12;
+    let empty = archives + 8 + 4;
+    let mut body = block_header(*b"INFO", empty + 4);
+    for list in [
+        sequences, empty, banks, archives, empty, empty, empty, empty,
+    ] {
+        body.extend(u32_bytes(list));
+    }
+    body.resize(sequences, 0);
+    body.extend([u32_bytes(1), u32_bytes(sequences + 8)].concat());
+    body.extend([0, 0, 0, 0, 0, 0, 127, 64, 64, 0, 0, 0]);
+    body.extend([u32_bytes(1), u32_bytes(banks + 8)].concat());
+    body.extend([1, 0, 0, 0, 0, 0]);
+    for _ in 0..3 {
+        body.extend(NO_ARCHIVE.to_le_bytes());
+    }
+    body.extend([u32_bytes(1), u32_bytes(archives + 8)].concat());
+    body.extend([2, 0, 0, 0]);
+    body.extend([0; 4]);
+    body
+}
+
+pub fn sdat(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> Vec<u8> {
+    let files = [sseq(bytecode), sbnk(patches), swar(waves)];
+    let info = info_block();
+    let fat_offset = HEADER_LEN + info.len();
+    let fat_len = 12 + files.len() * 16;
+    let mut fat = block_header(*b"FAT ", fat_len);
+    fat.extend(u32_bytes(files.len()));
+    let mut data = Vec::new();
+    let data_offset = (fat_offset + fat_len).next_multiple_of(FILE_ALIGN);
+    for file in &files {
+        fat.extend(u32_bytes(data_offset + data.len()));
+        fat.extend(u32_bytes(file.len()));
+        fat.extend([0; 8]);
+        data.extend(file);
+        data.resize(data.len().next_multiple_of(FILE_ALIGN), 0);
+    }
+    let mut out = nitro_header(*b"SDAT", data_offset + data.len());
+    out.extend([0; 8]);
+    for (offset, size) in [(HEADER_LEN, info.len()), (fat_offset, fat_len)] {
+        out.extend([u32_bytes(offset), u32_bytes(size)].concat());
+    }
+    out.resize(HEADER_LEN, 0);
+    out.extend(info);
+    out.extend(fat);
+    out.resize(data_offset, 0);
+    out.extend(data);
+    out
+}

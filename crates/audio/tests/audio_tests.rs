@@ -9,12 +9,13 @@ use playdqmj1_core::nds::Rom;
 
 #[test]
 fn pcm_waves_scale_to_unit_range_and_keep_their_loop() {
-    let wave = DecodedWave::from_pcm(&PcmWave {
+    let pcm = PcmWave {
         sample_rate: 0,
         loops: true,
         loop_start: 1,
         samples: vec![i16::MIN, 0, i16::MAX],
-    });
+    };
+    let wave = DecodedWave::from_pcm(&pcm, 16);
     assert_eq!(wave.sample_rate, 1);
     assert_eq!(wave.loop_start_sample, 1);
     assert_eq!(wave.samples[0], -1.0);
