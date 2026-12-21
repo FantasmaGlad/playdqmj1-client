@@ -293,6 +293,16 @@ fn costs_settle_again_after_a_gap_and_restart_when_conditions_change() {
     assert_eq!(costs.get(settings), None);
 }
 
+fn columns(history: &History, metric: Metric, group: usize) -> Vec<Bucket> {
+    let mut columns = Vec::new();
+    history.columns(metric, group, &mut columns);
+    columns
+}
+
+fn total(history: &History, metric: Metric) -> Bucket {
+    history.columns(metric, 1, &mut Vec::new())
+}
+
 const SECOND: u64 = 1_000_000_000;
 
 fn run(hz: u64, seconds: u64, value: impl Fn(u64) -> f32) -> History {
@@ -308,8 +318,8 @@ fn run(hz: u64, seconds: u64, value: impl Fn(u64) -> f32) -> History {
 }
 
 fn peaks(history: &History, group: usize) -> Vec<Option<f32>> {
-    history
-        .columns(Metric::Cpu, group)
+    columns(history, Metric::Cpu, group)
+        .into_iter()
         .map(|bucket| (bucket.count > 0).then_some(bucket.max))
         .collect()
 }
@@ -336,14 +346,14 @@ fn a_single_slow_frame_stays_the_peak_of_its_column() {
         let spike = 9 * SECOND;
         let history = run(hz, 10, |now| if now == spike { 50.0 } else { 1.0 });
         for group in [1, 2, 3, 7] {
-            let high = history
-                .columns(Metric::Cpu, group)
+            let high = columns(&history, Metric::Cpu, group)
+                .iter()
                 .filter(|bucket| bucket.max > 49.0)
-                .collect::<Vec<Bucket>>();
+                .count();
             let spanned = if hz == 60 { 1..=2 } else { 1..=1 };
-            assert!(spanned.contains(&high.len()), "{hz} Hz group {group}");
+            assert!(spanned.contains(&high), "{hz} Hz group {group}");
         }
-        let total = history.total(Metric::Cpu);
+        let total = total(&history, Metric::Cpu);
         assert_eq!((total.min, total.max), (1.0, 50.0));
         assert!(total.mean().is_some_and(|mean| mean < 2.0));
     }
@@ -353,10 +363,10 @@ fn a_single_slow_frame_stays_the_peak_of_its_column() {
 fn grouped_columns_keep_every_bucket_of_the_window() {
     let history = run(60, 20, |_| 1.0);
     for group in [1, 2, 3, 4, 5, 6] {
-        let columns: Vec<Bucket> = history.columns(Metric::Cpu, group).collect();
+        let columns = columns(&history, Metric::Cpu, group);
         assert_eq!(columns.len(), HISTORY_BUCKETS / group);
         let kept: u32 = columns.iter().map(|bucket| bucket.count).sum();
-        let missing = history.total(Metric::Cpu).count - kept;
+        let missing = total(&history, Metric::Cpu).count - kept;
         let outside = group as u64 - 1 - history.head() % group as u64;
         assert!(
             u64::from(missing).abs_diff(outside) <= 1,
@@ -380,9 +390,9 @@ fn a_pause_is_a_hole_and_never_a_value() {
     assert_eq!(session.pauses, 1);
     assert_eq!(session.clock.dropped, dropped);
     for metric in [Metric::FramePeriod, Metric::Cpu] {
-        let total = session.history.total(metric);
+        let total = total(&session.history, metric);
         assert!(total.min > 1.9 && total.max < 17.0, "{total:?}");
-        let columns: Vec<Bucket> = session.history.columns(metric, 1).collect();
+        let columns = columns(&session.history, metric, 1);
         let first = columns.iter().position(|b| b.count > 0).unwrap_or(0);
         let holes = columns[first..].iter().filter(|b| b.count == 0).count();
         assert!((178..=180).contains(&holes), "{holes} holes");
@@ -394,19 +404,19 @@ fn the_first_frame_and_missing_readings_are_not_drawn() {
     let mut session = Session::new(0);
     session.advance(0.0, 0.0);
     session.advance(PAUSE_MS, 0.0);
-    assert_eq!(session.history.total(Metric::FramePeriod).count, 0);
+    assert_eq!(total(&session.history, Metric::FramePeriod).count, 0);
     session.readings.gpu_ms = Err("unsupported");
     session.readings.audio_load_percent = Ok(f32::NAN);
     session.readings.audio_rate_kbit_s = Ok(192.0);
     session.advance(10.0, 1.0);
     let history = &session.history;
-    assert_eq!(history.total(Metric::Gpu).mean(), None);
+    assert_eq!(total(history, Metric::Gpu).mean(), None);
     assert_eq!(history.cause(Metric::Gpu), Some("unsupported"));
-    assert_eq!(history.total(Metric::AudioLoad).mean(), None);
+    assert_eq!(total(history, Metric::AudioLoad).mean(), None);
     assert!(history.cause(Metric::AudioLoad).is_some());
-    assert_eq!(history.total(Metric::AudioRate).mean(), Some(192.0));
+    assert_eq!(total(history, Metric::AudioRate).mean(), Some(192.0));
     assert_eq!(history.cause(Metric::AudioRate), None);
-    assert_eq!(history.total(Metric::FramePeriod).mean(), Some(10.0));
+    assert_eq!(total(history, Metric::FramePeriod).mean(), Some(10.0));
 }
 
 #[test]
@@ -417,6 +427,6 @@ fn dropped_ds_frames_are_summed_once() {
     session.advance(16.0, 1.0);
     let dropped = session.clock.dropped;
     assert!(dropped > 20);
-    let total = session.history.total(Metric::DroppedFrames);
+    let total = total(&session.history, Metric::DroppedFrames);
     assert!((total.sum - dropped as f32).abs() < f32::EPSILON);
 }

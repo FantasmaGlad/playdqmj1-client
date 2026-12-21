@@ -37,8 +37,8 @@ impl Painter {
         &self.atlas
     }
 
-    pub fn clear(&mut self) {
-        self.quads.clear();
+    pub fn truncate(&mut self, quads: usize) {
+        self.quads.truncate(quads);
     }
 
     pub fn quads(&self) -> &[OverlayQuad] {
@@ -124,9 +124,15 @@ pub fn pixels(count: impl TryInto<i32>) -> i32 {
 }
 
 fn packed(rect: Rect) -> [i16; 4] {
-    [rect.x, rect.y, rect.width, rect.height].map(saturated)
+    [
+        saturated(rect.x),
+        saturated(rect.y),
+        saturated(rect.width),
+        saturated(rect.height),
+    ]
 }
 
+#[inline]
 fn saturated(value: i32) -> i16 {
-    value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    value.max(i32::from(i16::MIN)).min(i32::from(i16::MAX)) as i16
 }

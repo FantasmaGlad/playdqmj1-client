@@ -1,26 +1,13 @@
-use playdqmj1_engine::diagnostics::{
-    CostConditions, DebugSnapshot, FrameCost, MEMORY_NOT_SAMPLED, ONE_PERCENT_SAMPLES, Reading,
-    cause,
-};
+use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
 use playdqmj1_engine::{
-    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, VsyncMode,
-    Window,
+    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
 };
 use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_gfx::{MaskImage, SurfaceError};
 
-use crate::chart::Charts;
-use crate::chart::layout::ChartsLayout;
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-use crate::f3_panel::draw_panel;
-use crate::font::FontAtlas;
-use crate::menu::{EscMenu, MenuAction, MenuView};
-use crate::menu_layout::MenuLayout;
-use crate::painter::{Painter, pixels};
-
-const UI_SCALE_ROWS: u32 = 540;
-const UI_SCALE_WIDTH: u32 = 500;
-const MIB: f32 = 1_048_576.0;
+use crate::menu::{EscMenu, MenuAction};
+use crate::overlay::{Overlay, OverlayState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiEvent {
@@ -40,10 +27,7 @@ pub struct Frontend {
     pub flags: DebugFlags,
     pub menu: EscMenu,
     chord: F3Chord,
-    charts: Charts,
-    painter: Painter,
-    scratch: String,
-    menu_layout: Option<((u32, u32), MenuLayout)>,
+    overlay: Overlay,
 }
 
 impl Frontend {
@@ -53,18 +37,16 @@ impl Frontend {
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
             chord: F3Chord::default(),
-            charts: Charts::default(),
-            painter: Painter::new(FontAtlas::embedded()),
-            scratch: String::new(),
-            menu_layout: None,
+            overlay: Overlay::new(),
         }
     }
 
     pub const fn atlas(&self) -> &MaskImage {
-        self.painter.atlas().image()
+        self.overlay.atlas()
     }
 
     pub fn key_down(&mut self, key: Key) -> Option<UiEvent> {
+        self.overlay.invalidate();
         if key == Key::F3 {
             self.chord.press();
             return None;
@@ -104,6 +86,7 @@ impl Frontend {
     pub fn key_up(&mut self, key: Key) {
         if key == Key::F3 && self.chord.release() {
             self.flags.visible = !self.flags.visible;
+            self.overlay.invalidate();
         }
     }
 
@@ -121,58 +104,8 @@ impl Frontend {
         }
     }
 
-    pub fn build_overlay(&mut self, snapshot: Option<&DebugSnapshot>, size: (u32, u32)) {
-        self.painter.clear();
-        self.painter.scale = pixels((size.1 / UI_SCALE_ROWS).min(size.0 / UI_SCALE_WIDTH)).max(1);
-        if let Some(snapshot) = snapshot.filter(|_| self.flags.visible) {
-            let layout = ChartsLayout::for_surface(size, self.painter.scale);
-            let height = if self.flags.show_graphs {
-                layout.top
-            } else {
-                pixels(size.1)
-            };
-            draw_panel(
-                &mut self.painter,
-                &mut self.scratch,
-                snapshot,
-                &self.session.log,
-                (layout.width, height),
-            );
-            if self.flags.show_graphs {
-                let period = display_period(snapshot);
-                self.charts
-                    .draw(&mut self.painter, &self.session.history, period, &layout);
-            }
-        }
-        if self.menu.open {
-            let layout = self.menu_layout(size);
-            let session = &self.session;
-            let view = MenuView {
-                settings: *session.settings(),
-                costs: &session.costs,
-                model: session.model_summary().map(|m| m.label.as_str()),
-                music: session
-                    .sequence_index()
-                    .and_then(|i| session.sequences().get(i))
-                    .map(|(_, name)| name.as_str()),
-            };
-            self.menu.draw(&mut self.painter, view, &layout);
-        }
-    }
-
-    fn menu_layout(&mut self, size: (u32, u32)) -> MenuLayout {
-        match self.menu_layout {
-            Some((laid_out, layout)) if laid_out == size => layout,
-            _ => {
-                let layout = MenuLayout::for_surface(size);
-                self.menu_layout = Some((size, layout));
-                layout
-            }
-        }
-    }
-
     pub fn overlay(&self) -> &[OverlayQuad] {
-        self.painter.quads()
+        self.overlay.quads()
     }
 
     pub fn frame(
@@ -183,11 +116,12 @@ impl Frontend {
     ) -> Result<DisplayFrame, SurfaceError> {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
-        let frame = display.render(&self.session, self.painter.quads())?;
+        let result = display.render(&self.session, self.overlay.quads());
+        let stats = result.as_ref().map_or_default(|frame| frame.stats);
         let renderer = &display.renderer;
         let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
-        self.end_frame(timing, size, frame.stats, gpu_ms);
-        Ok(frame)
+        self.end_frame(timing, size, stats, gpu_ms);
+        result
     }
 
     pub fn begin_frame(
@@ -197,23 +131,13 @@ impl Frontend {
         platform: impl FnOnce() -> PlatformReport,
     ) {
         self.session.advance(timing.dt_ms, timing.cpu_ms);
-        let report = self.flags.visible.then(platform);
-        self.sample_memory(report.as_ref());
-        let snapshot = report.map(|report| self.session.snapshot(report));
-        self.build_overlay(snapshot.as_ref(), size);
-    }
-
-    fn sample_memory(&mut self, report: Option<&PlatformReport>) {
-        let readings = &mut self.session.readings;
-        let Some(report) = report else {
-            readings.module_memory_mib = MEMORY_NOT_SAMPLED;
-            readings.gpu_memory_mib = MEMORY_NOT_SAMPLED;
-            return;
+        let state = OverlayState {
+            flags: self.flags,
+            menu: &self.menu,
+            size,
+            elapsed_ms: timing.dt_ms,
         };
-        let mebibytes = |bytes: u64| bytes as f32 / MIB;
-        let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
-        readings.module_memory_mib = report.module_memory().map(mebibytes);
-        readings.gpu_memory_mib = gpu.map(mebibytes).ok_or(cause::NO_SURFACE);
+        self.overlay.prepare(&mut self.session, state, platform);
     }
 
     pub fn end_frame(
@@ -247,12 +171,6 @@ impl Frontend {
             },
         );
     }
-}
-
-fn display_period(snapshot: &DebugSnapshot) -> Option<f32> {
-    let stats = snapshot.fps.ok()?;
-    let locked = snapshot.vsync_mode == VsyncMode::Auto.id();
-    (locked && stats.samples >= ONE_PERCENT_SAMPLES).then_some(stats.median_ms)
 }
 
 const fn step(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {

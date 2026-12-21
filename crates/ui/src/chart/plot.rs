@@ -135,7 +135,7 @@ impl Plot<'_> {
     fn y(&self, value: f32) -> i32 {
         let height = self.area.height - self.painter.scale - 1;
         let share = (value / self.axis.top).clamp(0.0, 1.0);
-        self.area.y + height - (share * height as f32).round() as i32
+        self.area.y + height - (share * height as f32 + 0.5) as i32
     }
 
     fn column_x(&self, column: usize, count: usize) -> i32 {

@@ -61,18 +61,18 @@ impl Bucket {
         }
     }
 
-    #[must_use]
-    pub fn merged(self, other: Self) -> Self {
-        match (self.count, other.count) {
-            (0, _) => other,
-            (_, 0) => self,
-            _ => Self {
-                min: self.min.min(other.min),
-                max: self.max.max(other.max),
-                sum: self.sum + other.sum,
-                count: self.count + other.count,
-            },
+    fn add(&mut self, other: &Self) {
+        if other.count == 0 {
+            return;
         }
+        if self.count == 0 {
+            *self = *other;
+            return;
+        }
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
+        self.sum += other.sum;
+        self.count += other.count;
     }
 
     pub fn mean(&self) -> Option<f32> {
@@ -135,8 +135,7 @@ impl History {
         self.causes[metric as usize] = None;
         self.fill(metric, 0.0);
         let head = slot(self.head);
-        let bucket = &mut self.series[metric as usize][head];
-        *bucket = bucket.merged(Bucket::of(events as f32));
+        self.series[metric as usize][head].add(&Bucket::of(events as f32));
     }
 
     pub const fn head(&self) -> u64 {
@@ -147,33 +146,40 @@ impl History {
         self.causes[metric as usize]
     }
 
-    pub fn total(&self, metric: Metric) -> Bucket {
-        self.series[metric as usize]
-            .iter()
-            .fold(Bucket::default(), |total, bucket| total.merged(*bucket))
-    }
-
-    pub fn columns(&self, metric: Metric, group: usize) -> impl Iterator<Item = Bucket> + '_ {
-        let group = group.clamp(1, HISTORY_BUCKETS) as u64;
-        let count = HISTORY_BUCKETS as u64 / group;
-        let newest = self.head / group;
-        let oldest = self.head - HISTORY_BUCKETS as u64 + 1;
-        let series = &self.series[metric as usize];
-        (0..count).map(move |column| {
-            let start = (newest + 1 + column).saturating_sub(count) * group;
-            (start.max(oldest)..=(start + group - 1).min(self.head))
-                .fold(Bucket::default(), |merged, index| {
-                    merged.merged(series[slot(index)])
-                })
-        })
+    pub fn columns(&self, metric: Metric, group: usize, out: &mut Vec<Bucket>) -> Bucket {
+        let group = group.clamp(1, HISTORY_BUCKETS);
+        let count = (HISTORY_BUCKETS / group) as u64;
+        let oldest = self.head + 1 - HISTORY_BUCKETS as u64;
+        let first = (self.head / group as u64 + 1 - count) * group as u64;
+        let (newer, older) = self.series[metric as usize].split_at(slot(oldest));
+        let mut skipped = first - oldest;
+        let mut filled = 0;
+        let mut column = Bucket::default();
+        let mut total = Bucket::default();
+        for bucket in older.iter().chain(newer) {
+            total.add(bucket);
+            if skipped > 0 {
+                skipped -= 1;
+                continue;
+            }
+            column.add(bucket);
+            filled += 1;
+            if filled == group {
+                out.push(core::mem::take(&mut column));
+                filled = 0;
+            }
+        }
+        if filled > 0 {
+            out.push(column);
+        }
+        total
     }
 
     fn fill(&mut self, metric: Metric, value: f32) {
         let (head, opened) = (self.head, self.opened.max(1));
         let series = &mut self.series[metric as usize];
         for index in head + 1 - opened..=head {
-            let bucket = &mut series[slot(index)];
-            *bucket = bucket.merged(Bucket::of(value));
+            series[slot(index)].add(&Bucket::of(value));
         }
     }
 }

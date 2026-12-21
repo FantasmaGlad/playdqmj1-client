@@ -17,6 +17,7 @@ const WIDE_TICK_SECONDS: usize = 2;
 const SMALL_TICK_SECONDS: usize = 5;
 const WIDE_PLOT: i32 = 400;
 const SWATCH: i32 = 6;
+const MAX_SERIES: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Level {
@@ -126,8 +127,9 @@ impl Charts {
             let shown = usize::try_from(area.plot.width / layout.scale).unwrap_or(0);
             let group = HISTORY_BUCKETS.div_ceil(shown.max(1));
             self.columns.clear();
-            for series in chart.series {
-                self.columns.extend(history.columns(series.metric, group));
+            let mut totals = [Bucket::default(); MAX_SERIES];
+            for (series, total) in chart.series.iter().zip(&mut totals) {
+                *total = history.columns(series.metric, group, &mut self.columns);
             }
             let count = self.columns.len() / chart.series.len();
             let highest = chart
@@ -141,6 +143,7 @@ impl Charts {
                 chart,
                 painter,
                 history,
+                totals,
                 area,
                 axis,
             };
@@ -171,6 +174,7 @@ struct ChartView<'a> {
     chart: &'a Chart,
     painter: &'a mut Painter,
     history: &'a History,
+    totals: [Bucket; MAX_SERIES],
     area: ChartArea,
     axis: Axis,
 }
@@ -194,7 +198,7 @@ impl ChartView<'_> {
             self.painter.print((x, top), columns_from(x), MUTED, text);
         }
         let (mut x, mut y) = (left, top + self.painter.line_height());
-        for series in self.chart.series {
+        for (series, total) in self.chart.series.iter().zip(self.totals) {
             let size = SWATCH * self.painter.scale;
             let swatch = Rect {
                 x,
@@ -204,7 +208,7 @@ impl ChartView<'_> {
             };
             self.painter.rect(swatch, series.color);
             let text = x + advance;
-            let printed = self.legend(series, (text, y), columns_from(text));
+            let printed = self.legend(series, total, (text, y), columns_from(text));
             if self.area.legend_lines > 1 {
                 y += self.painter.line_height();
             } else {
@@ -218,13 +222,11 @@ impl ChartView<'_> {
     }
 
     fn is_unavailable(&self) -> bool {
-        let mut series = self.chart.series.iter();
-        series.all(|series| self.history.total(series.metric).count == 0)
+        self.totals.iter().all(|total| total.count == 0)
     }
 
-    fn legend(&mut self, series: &Series, at: (i32, i32), columns: usize) -> usize {
+    fn legend(&mut self, series: &Series, total: Bucket, at: (i32, i32), columns: usize) -> usize {
         let label = series.label;
-        let total = self.history.total(series.metric);
         let text = match (total.mean(), series.level) {
             (None, _) if self.is_unavailable() => {
                 let text = format_args!("{label} n/a");

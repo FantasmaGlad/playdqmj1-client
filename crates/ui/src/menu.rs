@@ -1,6 +1,6 @@
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{CostTable, OptionCost};
+use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Words};
 use playdqmj1_engine::{Key, SettingChange, SettingKind, Settings};
 
 use crate::menu_layout::{
@@ -50,6 +50,7 @@ pub enum MenuAction {
 pub struct MenuView<'a> {
     pub settings: Settings,
     pub costs: &'a CostTable,
+    pub cpu_scope: &'static str,
     pub model: Option<&'a str>,
     pub music: Option<&'a str>,
 }
@@ -155,8 +156,14 @@ impl Page<'_> {
             self.cost(line, cost);
             without_gpu |= cost.is_some_and(|c| c.gpu_ms.is_none());
         }
+        self.print(
+            NOTE_LINE,
+            0,
+            MUTED,
+            format_args!("CPU: {}", Words(view.cpu_scope)),
+        );
         if without_gpu {
-            self.print(NOTE_LINE, 0, MUTED, format_args!("{NO_TIMESTAMP}"));
+            self.print(NOTE_LINE + 1, 0, MUTED, format_args!("{NO_TIMESTAMP}"));
         }
     }
 

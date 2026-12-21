@@ -1,12 +1,15 @@
-use playdqmj1_engine::diagnostics::{CostConditions, CostTable, FrameCost};
+use playdqmj1_engine::diagnostics::{
+    CostConditions, CostTable, EventLog, FrameCost, Metric, ModelStats,
+};
 use playdqmj1_engine::{
     DisplayMode, FrameStats, Key, PlatformReport, QualityPreset, Session, SettingChange,
     SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
+use playdqmj1_ui::f3_panel::draw_panel;
 use playdqmj1_ui::{
-    EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend, GLYPH_SIZE, MenuAction,
-    MenuLayout, MenuRow, MenuView, Painter, UiEvent,
+    ChartsLayout, EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend, GLYPH_SIZE,
+    MenuAction, MenuLayout, MenuRow, MenuView, Painter, UiEvent,
 };
 
 fn frontend() -> Frontend {
@@ -20,6 +23,117 @@ fn report() -> PlatformReport {
         gpu: None,
         surface: None,
         memory_bytes: None,
+    }
+}
+
+const TIMING: FrameTiming = FrameTiming {
+    dt_ms: 20.0,
+    cpu_ms: 2.0,
+};
+
+fn draw(ui: &mut Frontend) {
+    ui.begin_frame(TIMING, (1280, 720), report);
+}
+
+fn press_f3(ui: &mut Frontend, chord: Option<Key>) {
+    ui.key_down(Key::F3);
+    if let Some(key) = chord {
+        ui.key_down(key);
+    }
+    ui.key_up(Key::F3);
+}
+
+fn run_frames(ui: &mut Frontend, hz: u32, frames: u32) -> u32 {
+    let timing = FrameTiming {
+        dt_ms: 1000.0 / hz as f32,
+        cpu_ms: 1.0,
+    };
+    let mut reports = 0;
+    for _ in 0..frames {
+        ui.begin_frame(timing, (1280, 720), || {
+            reports += 1;
+            report()
+        });
+        ui.end_frame(timing, (1280, 720), FrameStats::default(), Ok(0.5));
+    }
+    reports
+}
+
+#[test]
+fn a_closed_overlay_collects_nothing_but_the_history() {
+    let mut ui = frontend();
+    assert_eq!(run_frames(&mut ui, 60, 1_000), 0);
+    assert_eq!(ui.overlay().len(), 0);
+    let mut columns = Vec::new();
+    ui.session.history.columns(Metric::Cpu, 1, &mut columns);
+    assert!(columns.iter().all(|bucket| bucket.count > 0));
+    press_f3(&mut ui, None);
+    assert_eq!(run_frames(&mut ui, 60, 1), 1);
+    press_f3(&mut ui, None);
+    assert_eq!(run_frames(&mut ui, 60, 1_000), 0);
+    assert_eq!(ui.overlay().len(), 0);
+}
+
+#[test]
+fn open_text_is_rebuilt_five_times_per_second_in_the_same_buffer() {
+    for hz in [60, 144, 240, 1_000] {
+        let mut ui = frontend();
+        press_f3(&mut ui, Some(Key::Letter(b'P')));
+        press_f3(&mut ui, None);
+        run_frames(&mut ui, hz, 12 * hz);
+        let buffer = ui.overlay().as_ptr();
+        let reports = run_frames(&mut ui, hz, 10 * hz);
+        assert!((40..=51).contains(&reports), "{hz} Hz {reports}");
+        assert_eq!(ui.overlay().as_ptr(), buffer, "{hz} Hz");
+    }
+}
+
+#[test]
+fn charts_move_between_two_text_refreshes_without_touching_the_text() {
+    let mut ui = frontend();
+    press_f3(&mut ui, Some(Key::Letter(b'P')));
+    press_f3(&mut ui, None);
+    for dt_ms in [20.0, 90.0, 20.0, 40.0] {
+        let timing = FrameTiming { dt_ms, cpu_ms: 1.0 };
+        ui.begin_frame(timing, (1280, 720), report);
+    }
+    let before = ui.overlay().to_vec();
+    let timing = FrameTiming {
+        dt_ms: 36.0,
+        cpu_ms: 9.0,
+    };
+    ui.begin_frame(timing, (1280, 720), report);
+    let top = ChartsLayout::for_surface((1280, 720), 1).top;
+    let changed = changed_range(&before, ui.overlay()).map_or(0, |range| range.start);
+    let text = before
+        .iter()
+        .take_while(|quad| i32::from(quad.rect[1]) < top)
+        .count();
+    assert!(text > 100);
+    assert!((text..before.len()).contains(&changed), "{changed} {text}");
+}
+
+#[test]
+fn the_panel_text_stays_inside_its_space_on_every_surface() {
+    let session = Session::new(0);
+    let mut snapshot = session.snapshot(report());
+    snapshot.model = Ok(ModelStats {
+        path: "data/monster/".repeat(20),
+        triangles: u32::MAX,
+        textures: u32::MAX,
+        camera_target: [0.0; 3],
+    });
+    let mut log = EventLog::default();
+    for line in 0..20 {
+        log.push(format!("line {line} {}", "error ".repeat(40)));
+    }
+    for (width, height) in [(320, 144), (656, 396), (1080, 1600)] {
+        let mut painter = Painter::new(FontAtlas::embedded());
+        let mut scratch = String::new();
+        draw_panel(&mut painter, &mut scratch, &snapshot, &log, (width, height));
+        let edges = bounds(painter.quads());
+        assert!(edges[0] >= 0 && edges[1] >= 0, "{edges:?}");
+        assert!(edges[2] <= width && edges[3] <= height, "{edges:?}");
     }
 }
 
@@ -64,7 +178,7 @@ fn painter_emits_one_quad_per_visible_glyph_and_rect() {
         [0, 0, 0, 128],
     );
     assert_eq!(painter.quads().len(), 5);
-    painter.clear();
+    painter.truncate(0);
     assert_eq!(painter.quads().len(), 0);
     let clipped = painter.print((0, 0), 3, [255; 4], format_args!("abcde"));
     assert_eq!((clipped, painter.quads().len()), (3, 3));
@@ -78,7 +192,7 @@ fn only_the_changed_tail_of_the_overlay_is_uploaded() {
     assert_eq!(changed_range(&[], &before), Some(0..before.len()));
     assert_eq!(changed_range(&before, &before), None);
     assert_eq!(changed_range(&before, &before[..3]), None);
-    painter.clear();
+    painter.truncate(0);
     painter.print((0, 0), 80, [255; 4], format_args!("steady 23"));
     assert_eq!(changed_range(&before, painter.quads()), Some(6..8));
 }
@@ -104,13 +218,12 @@ fn f3_alone_toggles_and_f3_chords_do_not() {
 fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     let mut ui = frontend();
     ui.session.log.push("boot");
-    ui.build_overlay(None, (1280, 720));
+    draw(&mut ui);
     assert_eq!(ui.overlay().len(), 0);
     assert_eq!(ui.key_down(Key::F3), None);
     ui.key_up(Key::F3);
     assert!(ui.flags.visible);
-    let snapshot = ui.session.snapshot(report());
-    ui.build_overlay(Some(&snapshot), (1280, 720));
+    draw(&mut ui);
     let panel = ui.overlay().len();
     assert!(panel > 0);
     ui.key_down(Key::F3);
@@ -121,14 +234,12 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert!(ui.flags.visible);
     assert!(ui.flags.show_graphs);
     assert!(ui.session.log.is_empty());
-    ui.session.advance(16.0, 1.0);
-    ui.session.advance(16.0, 1.0);
-    ui.build_overlay(Some(&snapshot), (1280, 720));
+    draw(&mut ui);
     let with_graph = ui.overlay().len();
     ui.key_down(Key::F3);
     ui.key_down(Key::Letter(b'P'));
     ui.key_up(Key::F3);
-    ui.build_overlay(Some(&snapshot), (1280, 720));
+    draw(&mut ui);
     assert!(ui.overlay().len() < with_graph);
     assert!(ui.overlay().len() < panel);
 }
@@ -167,7 +278,7 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.menu.selected(), MenuRow::Setting(SettingKind::Display));
-    ui.build_overlay(None, (1280, 720));
+    draw(&mut ui);
     assert_ne!(ui.overlay().len(), 0);
     assert_eq!(ui.key_down(Key::Escape), None);
     assert!(!ui.menu.open);
@@ -273,6 +384,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                     vsync: VsyncMode::Unlocked,
                                 },
                                 costs,
+                                cpu_scope: "frame_with_present_wait",
                                 model: name,
                                 music: name,
                             };
@@ -293,6 +405,7 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     let view = |model| MenuView {
         settings: Settings::default(),
         costs: &costs,
+        cpu_scope: "tick_frame",
         model: Some(model),
         music: None,
     };
@@ -312,14 +425,10 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
 #[test]
 fn costs_are_measured_only_while_the_menu_is_open() {
     let mut ui = frontend();
-    let timing = FrameTiming {
-        dt_ms: 20.0,
-        cpu_ms: 2.0,
-    };
     let run = |ui: &mut Frontend, frames: u32| {
         for _ in 0..frames {
-            ui.begin_frame(timing, (1280, 720), report);
-            ui.end_frame(timing, (1280, 720), FrameStats::default(), Ok(1.0));
+            draw(ui);
+            ui.end_frame(TIMING, (1280, 720), FrameStats::default(), Ok(1.0));
         }
     };
     run(&mut ui, 100);
