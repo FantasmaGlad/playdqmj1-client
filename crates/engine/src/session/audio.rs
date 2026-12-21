@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use playdqmj1_audio::{AudioCommand, PlayerReport};
+use playdqmj1_audio::{AudioCommand, OutputReport, OutputState, PlayerReport};
 use playdqmj1_core::formats::audio::Sdat;
 
 use super::Session;
@@ -51,9 +51,32 @@ impl Session {
         Some(AudioCommand::LoadSdat(raw.into_owned()))
     }
 
-    pub const fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
+    pub fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
+        self.log_output_change(self.audio_output(), report.output);
         self.audio_report = Some(report);
         self.audio_underruns = underruns;
+    }
+
+    pub fn audio_output(&self) -> OutputReport {
+        self.audio_report
+            .map_or_else(OutputReport::default, |report| report.output)
+    }
+
+    fn log_output_change(&mut self, before: OutputReport, now: OutputReport) {
+        if before.state != now.state {
+            match (before.state, now.state) {
+                (_, OutputState::Down(fault)) => {
+                    self.log.push(format!("audio output down: {}", fault.id()));
+                }
+                (OutputState::Down(_), OutputState::Live) => {
+                    self.log.push("audio output restored");
+                }
+                _ => {}
+            }
+        }
+        if let Some(notice) = now.notice.filter(|_| before.notice != now.notice) {
+            self.log.push(format!("audio output: {}", notice.id()));
+        }
     }
 }
 
@@ -81,4 +104,38 @@ pub(super) fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use playdqmj1_audio::{OutputFault, OutputNotice};
+
+    use super::*;
+
+    #[test]
+    fn output_changes_are_logged_once_and_a_lost_output_drops_its_measures() {
+        let mut session = Session::new(0);
+        assert_eq!(session.audio_output(), OutputReport::default());
+        let live = PlayerReport {
+            output: OutputReport::without_measures(OutputState::Live),
+            ..PlayerReport::default()
+        };
+        let mut rerouted = live;
+        rerouted.output.notice = Some(OutputNotice::Rerouted);
+        let mut down = live;
+        down.output.state = OutputState::Down(OutputFault::DeviceUnavailable);
+        for report in [live, live, rerouted, rerouted, down, down, live] {
+            session.report_audio(report, Some(0));
+            assert_eq!(session.audio_output(), report.output);
+        }
+        let lines: Vec<&str> = session.log.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "audio output: output_rerouted",
+                "audio output down: device_unavailable",
+                "audio output restored",
+            ]
+        );
+    }
 }

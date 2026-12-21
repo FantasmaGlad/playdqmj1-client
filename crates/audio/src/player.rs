@@ -5,6 +5,7 @@ use playdqmj1_core::formats::audio::Sdat;
 
 use crate::channel::AudioQuality;
 use crate::mixer::DsSynth;
+use crate::output::OutputReport;
 use crate::report::{PlayerReport, quality_code, quality_of};
 use crate::volume::{MasterVolume, VolumeRamp};
 
@@ -71,6 +72,10 @@ impl AudioPlayer {
         }
     }
 
+    pub const fn sample_rate(&self) -> u32 {
+        self.synth.sample_rate()
+    }
+
     pub fn apply(&mut self, command: AudioCommand) {
         let accepted = match command {
             AudioCommand::LoadSdat(bytes) => {
@@ -121,6 +126,7 @@ impl AudioPlayer {
             metrics: Some(self.synth.metrics()),
             master_volume: Some(self.volume.volume()),
             rejected_commands: self.rejected_commands,
+            output: OutputReport::default(),
         }
     }
 }

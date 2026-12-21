@@ -2,6 +2,7 @@ use core::num::TryFromIntError;
 
 use crate::channel::AudioQuality;
 use crate::mixer::AudioMetrics;
+use crate::output::OutputReport;
 use crate::volume::MasterVolume;
 
 pub const REPORT_WORDS: usize = 18;
@@ -60,6 +61,7 @@ pub struct PlayerReport {
     pub metrics: Option<AudioMetrics>,
     pub master_volume: Option<MasterVolume>,
     pub rejected_commands: u32,
+    pub output: OutputReport,
 }
 
 impl PlayerReport {
@@ -126,6 +128,7 @@ impl PlayerReport {
             metrics,
             master_volume,
             rejected_commands: words[9],
+            output: OutputReport::default(),
         })
     }
 }
