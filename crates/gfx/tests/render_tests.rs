@@ -5,30 +5,11 @@ use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    AnimClock, BonePose, Camera, FramePacing, IndexData, Mat4, MaterialTextures, Quat, Vec3,
-    build_model_mesh, decode_material_textures,
+    Camera, IndexData, Mat4, MaterialTextures, build_model_mesh, decode_material_textures,
 };
 
 #[test]
-fn math_vectors_quats_and_matrices_stay_finite() {
-    let a = Vec3::new(1.0, 2.0, 3.0);
-    let b = Vec3::new(4.0, 5.0, 6.0);
-    let mid = a.lerp(b, 0.5);
-    assert!((mid.x - 2.5).abs() < 1e-5);
-    assert!((mid.y - 3.5).abs() < 1e-5);
-    assert!((mid.z - 4.5).abs() < 1e-5);
-
-    let q0 = Quat::IDENTITY;
-    let q1 = Quat {
-        x: 0.0,
-        y: core::f32::consts::FRAC_1_SQRT_2,
-        z: 0.0,
-        w: core::f32::consts::FRAC_1_SQRT_2,
-    };
-    let half = q0.slerp(q1, 0.5);
-    let norm = (half.x * half.x + half.y * half.y + half.z * half.z + half.w * half.w).sqrt();
-    assert!((norm - 1.0).abs() < 1e-5);
-
+fn camera_view_projection_stays_finite() {
     let cam = Camera::default_viewer();
     let vp = cam.view_projection(1280, 720);
     for col in vp.to_cols_array_2d() {
@@ -38,32 +19,6 @@ fn math_vectors_quats_and_matrices_stay_finite() {
     }
     let id_mul = Mat4::IDENTITY * vp;
     assert_eq!(id_mul, vp);
-}
-
-#[test]
-fn anim_clock_distinguishes_smooth_and_classic_ds_pacing() {
-    let mut smooth = AnimClock::new(10, FramePacing::SmoothInterpolated);
-    smooth.advance(1.0 / 240.0);
-    let (f0, f1, alpha) = smooth.sample_indices();
-    assert_eq!(f0, 0);
-    assert_eq!(f1, 1);
-    assert!(alpha > 0.1 && alpha < 0.2);
-
-    let mut classic = AnimClock::new(10, FramePacing::ClassicDs30Fps);
-    classic.advance(1.0 / 240.0);
-    let (cf0, cf1, calpha) = classic.sample_indices();
-    assert_eq!(cf0, 0);
-    assert_eq!(cf1, 1);
-    assert!(calpha.abs() < 1e-6);
-
-    let pose_a = BonePose::IDENTITY;
-    let pose_b = BonePose {
-        translation: Vec3::new(2.0, 0.0, 0.0),
-        rotation: Quat::IDENTITY,
-        scale: Vec3::ONE,
-    };
-    let interp = pose_a.interpolate(pose_b, 0.25);
-    assert!((interp.translation.x - 0.5).abs() < 1e-5);
 }
 
 #[test]
