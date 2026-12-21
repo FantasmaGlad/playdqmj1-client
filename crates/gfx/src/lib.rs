@@ -1,4 +1,4 @@
-pub mod anim;
+pub mod camera;
 pub mod context;
 pub mod gpu_model;
 pub mod math;
@@ -8,11 +8,11 @@ pub mod pipeline;
 pub mod surface;
 pub mod timing;
 
-pub use anim::{AnimClock, BonePose, Camera, FramePacing};
 pub use bytemuck;
+pub use camera::Camera;
 pub use context::{AdapterSummary, ContextError, GpuContext};
 pub use gpu_model::{DrawStats, GpuModel};
-pub use math::{Mat4, Quat, Vec3};
+pub use math::{Mat4, Vec3};
 pub use model::{
     Bounds, Draw, IndexData, MaterialState, MaterialTextures, MeshError, ModelMesh, Vertex,
     build_model_mesh, decode_material_textures,
