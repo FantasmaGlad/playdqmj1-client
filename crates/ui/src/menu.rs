@@ -1,19 +1,24 @@
-use playdqmj1_engine::diagnostics::{CostTable, OptionCost};
-use playdqmj1_engine::{
-    DisplayMode, Key, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode,
-};
+use core::fmt;
 
-use crate::painter::{Painter, Rect, Rgba, pixels};
+use playdqmj1_engine::diagnostics::{CostTable, OptionCost};
+use playdqmj1_engine::{Key, SettingChange, SettingKind, Settings};
+
+use crate::menu_layout::{
+    ARROW_COLUMNS, COST_COLUMNS, COST_LABEL_COLUMNS, COST_LINE, COST_LINES, HINT_LINE,
+    LABEL_COLUMNS, MARKER_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES,
+    TITLE_LINE,
+};
+use crate::painter::{Painter, Rgba};
 
 const TEXT: Rgba = [0xF0, 0xF0, 0xF0, 0xFF];
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const MUTED: Rgba = [0xA8, 0xB0, 0xB8, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
-const PADDING: i32 = 10;
-const TITLE: &str = "Settings";
-const HINT: &str = "Up/Down select | Left/Right change | Esc close";
+const HINTS: [&str; 2] = ["Up/Down select  Left/Right change", "Esc close"];
 const NONE: &str = "n/a (no rom loaded)";
-const LABEL_CHARS: usize = 28;
+const NOT_MEASURED: &str = "not measured yet";
+const NO_TIMESTAMP: &str = "GPU n/a: no timestamp received";
+const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuRow {
@@ -29,6 +34,11 @@ const ROWS: [MenuRow; 5] = [
     MenuRow::Model,
     MenuRow::Music,
 ];
+
+const _: () = assert!(ROWS.len() <= SETTINGS_LINES);
+const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
+const _: () = assert!(SettingKind::Quality.changes().len() <= COST_LINES);
+const _: () = assert!(SettingKind::Vsync.changes().len() <= COST_LINES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
@@ -77,92 +87,119 @@ impl EscMenu {
         })
     }
 
-    pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, size: (u32, u32)) {
-        let lines = self.lines(view);
-        let line_height = painter.line_height();
-        let columns = lines
-            .iter()
-            .map(|(text, _)| text.chars().count())
-            .fold(HINT.len(), usize::max);
-        let width = pixels(columns) * painter.advance() + PADDING * 2;
-        let height = (pixels(lines.len()) + 3) * line_height + PADDING * 2;
-        let x = ((pixels(size.0) - width) / 2).max(0);
-        let y = ((pixels(size.1) - height) / 2).max(0);
-        painter.rect(
-            Rect {
-                x,
-                y,
-                width,
-                height,
-            },
-            PANEL,
-        );
-        let mut pen = y + PADDING;
-        painter.print((x + PADDING, pen), columns, TEXT, format_args!("{TITLE}"));
-        pen += line_height * 2;
-        for (text, color) in &lines {
-            painter.print((x + PADDING, pen), columns, *color, format_args!("{text}"));
-            pen += line_height;
+    pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, layout: &MenuLayout) {
+        painter.scale = layout.scale;
+        painter.rect(layout.panel, PANEL);
+        let mut page = Page { painter, layout };
+        page.print(TITLE_LINE, 0, TEXT, format_args!("Settings"));
+        for (index, row) in ROWS.into_iter().enumerate() {
+            let selected = row == self.selected();
+            page.setting(SETTINGS_LINE + index, row, view, selected);
         }
-        painter.print((x + PADDING, pen), columns, MUTED, format_args!("{HINT}"));
-    }
-
-    fn lines(&self, view: MenuView<'_>) -> Vec<(String, Rgba)> {
-        let mut lines: Vec<(String, Rgba)> = ROWS
-            .iter()
-            .map(|row| {
-                let selected = *row == self.selected();
-                let marker = if selected { '>' } else { ' ' };
-                let (label, value) = row_text(*row, view);
-                let text = format!("{marker} {label:<8} < {value:<LABEL_CHARS$} >");
-                (text, if selected { SELECTED } else { TEXT })
-            })
-            .collect();
         if let MenuRow::Setting(kind) = self.selected() {
-            lines.push((String::new(), MUTED));
-            lines.push((
-                format!("Measured frame cost per {} value", kind.label()),
-                MUTED,
-            ));
-            for (id, label) in values(kind) {
-                let cost = view.costs.get(kind, id);
-                lines.push((format!("  {label:<20} {}", cost_text(cost)), MUTED));
-            }
+            page.costs(kind, view);
         }
-        lines
+        for (index, hint) in HINTS.into_iter().enumerate() {
+            page.print(HINT_LINE + index, 0, MUTED, format_args!("{hint}"));
+        }
     }
 }
 
-fn row_text(row: MenuRow, view: MenuView<'_>) -> (&'static str, String) {
-    let clip = |text: &str| text.chars().take(LABEL_CHARS).collect::<String>();
+struct Page<'a> {
+    painter: &'a mut Painter,
+    layout: &'a MenuLayout,
+}
+
+impl Page<'_> {
+    fn print(&mut self, line: usize, column: usize, color: Rgba, text: fmt::Arguments<'_>) {
+        let columns = self.layout.columns() - column;
+        self.painter
+            .print(self.layout.cell(line, column), columns, color, text);
+    }
+
+    fn setting(&mut self, line: usize, row: MenuRow, view: MenuView<'_>, selected: bool) {
+        let (label, value) = row_text(row, view);
+        let marker = if selected { '>' } else { ' ' };
+        let color = if selected { SELECTED } else { TEXT };
+        let width = self.layout.value_columns;
+        self.print(
+            line,
+            0,
+            color,
+            format_args!("{marker:<MARKER_COLUMNS$}{label:<LABEL_COLUMNS$}<"),
+        );
+        let (gap, tail) = clipped_tail(value, width);
+        self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
+        self.print(line, VALUE_COLUMN + width, color, format_args!(" >"));
+    }
+
+    fn costs(&mut self, kind: SettingKind, view: MenuView<'_>) {
+        let label = kind.label();
+        let title = COST_LABEL_COLUMNS + MARKER_COLUMNS;
+        self.print(
+            COST_LINE,
+            0,
+            MUTED,
+            format_args!(
+                "{label:<title$}{:>COST_COLUMNS$}{:>COST_COLUMNS$}",
+                "CPU ms", "GPU ms"
+            ),
+        );
+        let mut without_gpu = false;
+        for (index, change) in kind.changes().iter().enumerate() {
+            let line = COST_LINE + 1 + index;
+            let (id, label) = (change.value_id(), change.value_label());
+            let active = view.settings.value_id(kind) == id;
+            let marker = if active { '*' } else { ' ' };
+            self.print(line, 0, MUTED, format_args!("{marker} {label}"));
+            let cost = view.costs.get(kind, id);
+            self.cost(line, cost);
+            without_gpu |= cost.is_some_and(|c| c.gpu_ms.is_none());
+        }
+        if without_gpu {
+            self.print(NOTE_LINE, 0, MUTED, format_args!("{NO_TIMESTAMP}"));
+        }
+    }
+
+    fn cost(&mut self, line: usize, cost: Option<OptionCost>) {
+        let column = MARKER_COLUMNS + COST_LABEL_COLUMNS;
+        let Some(cost) = cost else {
+            self.print(line, column, MUTED, format_args!("{NOT_MEASURED}"));
+            return;
+        };
+        let cpu = cost.cpu_ms;
+        self.print(line, column, MUTED, format_args!("{cpu:>COST_COLUMNS$.2}"));
+        let column = column + COST_COLUMNS;
+        match cost.gpu_ms {
+            Some(gpu) => self.print(line, column, MUTED, format_args!("{gpu:>COST_COLUMNS$.2}")),
+            None => self.print(
+                line,
+                column,
+                MUTED,
+                format_args!("{:>COST_COLUMNS$}", "n/a"),
+            ),
+        }
+    }
+}
+
+fn row_text(row: MenuRow, view: MenuView<'_>) -> (&'static str, &str) {
     match row {
-        MenuRow::Setting(kind) => (kind.label(), view.settings.value_label(kind).to_owned()),
-        MenuRow::Model => ("Model", clip(view.model.unwrap_or(NONE))),
-        MenuRow::Music => ("Music", clip(view.music.unwrap_or(NONE))),
+        MenuRow::Setting(kind) => (kind.label(), view.settings.value_label(kind)),
+        MenuRow::Model => ("Model", view.model.unwrap_or(NONE)),
+        MenuRow::Music => ("Music", view.music.unwrap_or(NONE)),
     }
 }
 
-fn values(kind: SettingKind) -> Vec<(&'static str, &'static str)> {
-    match kind {
-        SettingKind::Display => DisplayMode::ALL
-            .iter()
-            .map(|v| (v.id(), v.label()))
-            .collect(),
-        SettingKind::Quality => QualityPreset::ALL
-            .iter()
-            .map(|v| (v.id(), v.label()))
-            .collect(),
-        SettingKind::Vsync => VsyncMode::ALL.iter().map(|v| (v.id(), v.label())).collect(),
+fn clipped_tail(text: &str, columns: usize) -> (&'static str, &str) {
+    const GAP: &str = "..";
+    let count = text.chars().count();
+    if count <= columns {
+        return ("", text);
     }
-}
-
-fn cost_text(cost: Option<OptionCost>) -> String {
-    let Some(cost) = cost else {
-        return String::from("n/a (not active yet)");
-    };
-    let gpu = cost.gpu_ms.map_or_else(
-        || String::from("GPU n/a (no timestamp)"),
-        |ms| format!("GPU {ms:.2} ms"),
-    );
-    format!("CPU {:.2} ms | {gpu} | {} frames", cost.cpu_ms, cost.frames)
+    let skipped = count - columns.saturating_sub(GAP.len());
+    let start = text
+        .char_indices()
+        .nth(skipped)
+        .map_or(text.len(), |(index, _)| index);
+    (GAP, &text[start..])
 }

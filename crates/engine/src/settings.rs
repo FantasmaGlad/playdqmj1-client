@@ -142,6 +142,14 @@ impl SettingKind {
             Self::Vsync => "VSync",
         }
     }
+
+    pub const fn changes(self) -> &'static [SettingChange] {
+        match self {
+            Self::Display => &DISPLAY_CHANGES,
+            Self::Quality => &QUALITY_CHANGES,
+            Self::Vsync => &VSYNC_CHANGES,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +157,48 @@ pub enum SettingChange {
     Display(DisplayMode),
     Quality(QualityPreset),
     Vsync(VsyncMode),
+}
+
+const DISPLAY_CHANGES: [SettingChange; 4] = [
+    SettingChange::Display(DisplayMode::ALL[0]),
+    SettingChange::Display(DisplayMode::ALL[1]),
+    SettingChange::Display(DisplayMode::ALL[2]),
+    SettingChange::Display(DisplayMode::ALL[3]),
+];
+const QUALITY_CHANGES: [SettingChange; 3] = [
+    SettingChange::Quality(QualityPreset::ALL[0]),
+    SettingChange::Quality(QualityPreset::ALL[1]),
+    SettingChange::Quality(QualityPreset::ALL[2]),
+];
+const VSYNC_CHANGES: [SettingChange; 2] = [
+    SettingChange::Vsync(VsyncMode::ALL[0]),
+    SettingChange::Vsync(VsyncMode::ALL[1]),
+];
+
+impl SettingChange {
+    pub const fn kind(self) -> SettingKind {
+        match self {
+            Self::Display(_) => SettingKind::Display,
+            Self::Quality(_) => SettingKind::Quality,
+            Self::Vsync(_) => SettingKind::Vsync,
+        }
+    }
+
+    pub const fn value_id(self) -> &'static str {
+        match self {
+            Self::Display(mode) => mode.id(),
+            Self::Quality(preset) => preset.id(),
+            Self::Vsync(mode) => mode.id(),
+        }
+    }
+
+    pub const fn value_label(self) -> &'static str {
+        match self {
+            Self::Display(mode) => mode.label(),
+            Self::Quality(preset) => preset.label(),
+            Self::Vsync(mode) => mode.label(),
+        }
+    }
 }
 
 impl Settings {
@@ -169,15 +219,20 @@ impl Settings {
     }
 
     pub fn cycled(&self, kind: SettingKind, forward: bool) -> SettingChange {
-        match kind {
-            SettingKind::Display => {
-                SettingChange::Display(cycle(&DisplayMode::ALL, self.display, forward))
-            }
-            SettingKind::Quality => {
-                SettingChange::Quality(cycle(&QualityPreset::ALL, self.quality, forward))
-            }
-            SettingKind::Vsync => SettingChange::Vsync(cycle(&VsyncMode::ALL, self.vsync, forward)),
-        }
+        let changes = kind.changes();
+        let len = changes.len();
+        let current = self.value_id(kind);
+        let index = changes
+            .iter()
+            .position(|change| change.value_id() == current)
+            .unwrap_or(0);
+        changes[(index + if forward { 1 } else { len - 1 }) % len]
+    }
+
+    #[must_use]
+    pub const fn with(mut self, change: SettingChange) -> Self {
+        self.apply(change);
+        self
     }
 
     pub const fn apply(&mut self, change: SettingChange) {
@@ -187,15 +242,4 @@ impl Settings {
             SettingChange::Vsync(mode) => self.vsync = mode,
         }
     }
-}
-
-fn cycle<T: Copy + PartialEq>(values: &[T], current: T, forward: bool) -> T {
-    let len = values.len();
-    let index = values.iter().position(|v| *v == current).unwrap_or(0);
-    let next = if forward {
-        (index + 1) % len
-    } else {
-        (index + len - 1) % len
-    };
-    values[next]
 }

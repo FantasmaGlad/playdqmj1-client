@@ -9,6 +9,7 @@ use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::f3_panel::{draw_frame_graph, draw_panel, snapshot_lines};
 use crate::font::FontAtlas;
 use crate::menu::{EscMenu, MenuAction, MenuView};
+use crate::menu_layout::MenuLayout;
 use crate::painter::{Painter, pixels};
 
 const UI_SCALE_ROWS: u32 = 540;
@@ -32,6 +33,7 @@ pub struct Frontend {
     pub menu: EscMenu,
     chord: F3Chord,
     painter: Painter,
+    menu_layout: Option<((u32, u32), MenuLayout)>,
 }
 
 impl Frontend {
@@ -42,6 +44,7 @@ impl Frontend {
             menu: EscMenu::default(),
             chord: F3Chord::default(),
             painter: Painter::new(FontAtlas::embedded()),
+            menu_layout: None,
         }
     }
 
@@ -117,6 +120,7 @@ impl Frontend {
             }
         }
         if self.menu.open {
+            let layout = self.menu_layout(size);
             let session = &self.session;
             let view = MenuView {
                 settings: *session.settings(),
@@ -127,7 +131,18 @@ impl Frontend {
                     .and_then(|i| session.sequences().get(i))
                     .map(|(_, name)| name.as_str()),
             };
-            self.menu.draw(&mut self.painter, view, size);
+            self.menu.draw(&mut self.painter, view, &layout);
+        }
+    }
+
+    fn menu_layout(&mut self, size: (u32, u32)) -> MenuLayout {
+        match self.menu_layout {
+            Some((laid_out, layout)) if laid_out == size => layout,
+            _ => {
+                let layout = MenuLayout::for_surface(size);
+                self.menu_layout = Some((size, layout));
+                layout
+            }
         }
     }
 

@@ -3,10 +3,10 @@ use playdqmj1_engine::{
     DisplayMode, Key, PlatformReport, QualityPreset, Session, SettingChange, SettingKind, Settings,
     VsyncMode,
 };
-use playdqmj1_gfx::overlay::changed_range;
+use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::{
-    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, MenuAction, MenuRow, Painter,
-    UiEvent,
+    EscMenu, F3Chord, F3Shortcut, FontAtlas, Frontend, GLYPH_SIZE, MenuAction, MenuLayout, MenuRow,
+    MenuView, Painter, UiEvent,
 };
 
 fn frontend() -> Frontend {
@@ -195,6 +195,104 @@ fn menu_wraps_both_directions() {
         settings.cycled(SettingKind::Display, false),
         SettingChange::Display(DisplayMode::DualWindow)
     );
+}
+
+const SURFACES: [(u32, u32); 5] = [
+    (320, 480),
+    (1080, 2340),
+    (1280, 720),
+    (1920, 1080),
+    (3840, 2160),
+];
+
+fn bounds(quads: &[OverlayQuad]) -> [i32; 4] {
+    quads
+        .iter()
+        .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |edges, quad| {
+            let [x, y, width, height] = quad.rect.map(i32::from);
+            [
+                edges[0].min(x),
+                edges[1].min(y),
+                edges[2].max(x + width),
+                edges[3].max(y + height),
+            ]
+        })
+}
+
+fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
+    let layout = MenuLayout::for_surface(size);
+    let panel = layout.panel;
+    let mut painter = Painter::new(FontAtlas::embedded());
+    menu.draw(&mut painter, view, &layout);
+    let edges = [
+        panel.x,
+        panel.y,
+        panel.x + panel.width,
+        panel.y + panel.height,
+    ];
+    assert_eq!(bounds(painter.quads()), edges, "{size:?} {menu:?} {view:?}");
+    assert!(edges[0] >= 0 && edges[1] >= 0, "{size:?}");
+    assert!(
+        edges[2] <= size.0.cast_signed() && edges[3] <= size.1.cast_signed(),
+        "{size:?} {edges:?}"
+    );
+}
+
+#[test]
+fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
+    let mut measured = CostTable::default();
+    measured.record(&Settings::default(), 999.99, Some(999.99));
+    let mut partial = CostTable::default();
+    partial.record(&Settings::default(), 0.01, None);
+    let long = "data/monster/".repeat(20);
+    for size in SURFACES {
+        for costs in [&CostTable::default(), &measured, &partial] {
+            for name in [None, Some("m"), Some(long.as_str())] {
+                let mut menu = EscMenu::default();
+                for _ in 0..5 {
+                    for display in DisplayMode::ALL {
+                        for quality in QualityPreset::ALL {
+                            let view = MenuView {
+                                settings: Settings {
+                                    display,
+                                    quality,
+                                    vsync: VsyncMode::Unlocked,
+                                },
+                                costs,
+                                model: name,
+                                music: name,
+                            };
+                            assert_menu_bounds(&menu, view, size);
+                        }
+                    }
+                    menu.handle(Key::Down, Settings::default());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
+    let layout = MenuLayout::for_surface((320, 480));
+    let costs = CostTable::default();
+    let view = |model| MenuView {
+        settings: Settings::default(),
+        costs: &costs,
+        model: Some(model),
+        music: None,
+    };
+    let glyphs = |model| {
+        let mut painter = Painter::new(FontAtlas::embedded());
+        EscMenu::default().draw(&mut painter, view(model), &layout);
+        painter.quads().to_vec()
+    };
+    let long = format!("{}/m000b.nsbmd", "directory".repeat(9));
+    let clipped = format!("..{}", &long[long.len() - (layout.value_columns - 2)..]);
+    assert_eq!(glyphs(&long), glyphs(&clipped));
+    for display in DisplayMode::ALL {
+        assert!(display.label().len() < layout.value_columns.min(19));
+    }
 }
 
 #[test]
