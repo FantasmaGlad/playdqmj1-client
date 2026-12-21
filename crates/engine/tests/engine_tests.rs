@@ -2,17 +2,28 @@ use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
 use playdqmj1_engine::{DisplayMode, DsClock, QualityPreset, Window, screen_layout};
 
 #[test]
-fn ds_clock_runs_exactly_the_hardware_frame_rate() {
-    let mut clock = DsClock::new(u32::MAX);
+fn ds_clock_runs_exactly_the_hardware_frame_rate_at_every_display_rate() {
     let second = 1_000_000_000u64;
-    let mut frames = 0u64;
-    for _ in 0..600 {
-        frames += u64::from(clock.advance(second / 60).steps);
-    }
     let expected = 10 * DS_CPU_HZ / DS_FRAME_CYCLES;
-    assert_eq!(u128::from(frames), expected);
-    assert_eq!(clock.frames, frames);
-    assert_eq!(clock.dropped, 0);
+    for hz in [60u64, 75, 120, 144, 165] {
+        let mut clock = DsClock::default();
+        let mut frames = 0u64;
+        let mut previous = 0u64;
+        for refresh in 1..=10 * hz {
+            let now = refresh * second / hz;
+            let step = clock.advance(now - previous);
+            previous = now;
+            assert!(step.steps <= 1, "{hz} Hz refresh {refresh}");
+            assert!(
+                (0.0..1.0).contains(&step.alpha),
+                "{hz} Hz refresh {refresh}"
+            );
+            frames += u64::from(step.steps);
+        }
+        assert_eq!(u128::from(frames), expected, "{hz} Hz");
+        assert_eq!(clock.frames, frames, "{hz} Hz");
+        assert_eq!(clock.dropped, 0, "{hz} Hz");
+    }
 }
 
 #[test]
