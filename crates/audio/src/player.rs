@@ -14,7 +14,7 @@ pub enum AudioCommand {
     SetQuality(AudioQuality),
 }
 
-const TAG_LOAD_SDAT: u8 = 1;
+pub const TAG_LOAD_SDAT: u8 = 1;
 const TAG_PLAY: u8 = 2;
 const TAG_SET_QUALITY: u8 = 3;
 const NO_ID: u32 = u32::MAX;

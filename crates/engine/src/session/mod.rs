@@ -1,11 +1,13 @@
+mod audio;
 mod snapshot;
 
 pub use snapshot::PlatformReport;
 
+use audio::playable_sequences;
+
 use core::fmt;
 
 use playdqmj1_audio::{AudioCommand, AudioQuality, PlayerReport};
-use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::NdsError;
 use playdqmj1_core::nds::region::Region;
 use playdqmj1_gfx::FilterMode;
@@ -20,7 +22,6 @@ use crate::rom_store::{RomSource, RomStore};
 use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
 
-const MIN_SEQUENCE_BYTES: usize = 64;
 const NANOS_PER_MS: f64 = 1_000_000.0;
 const DIGEST_PENDING: &str = "pending";
 const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
@@ -99,6 +100,7 @@ struct RomState {
     game_code: String,
     sha256_prefix: String,
     sequences: Vec<(usize, String)>,
+    sdat_pending: bool,
 }
 
 #[derive(Debug)]
@@ -168,13 +170,12 @@ impl Session {
         self.rom.sha256_prefix = String::from(DIGEST_PENDING);
         self.rom.catalog = ModelCatalog::default();
         self.rom.scan = Some(CatalogScan::default());
-        let (sequences, sdat) = playable_sequences(&store);
-        self.rom.sequences = sequences;
+        self.rom.sequences = playable_sequences(&store);
+        self.rom.sdat_pending = !self.rom.sequences.is_empty();
         let files = store.entries().len();
         self.rom.store = Some(store);
-        if let Some(sdat) = sdat {
-            self.audio_outbox.push(AudioCommand::LoadSdat(sdat));
-        }
+        self.audio_outbox
+            .retain(|command| !matches!(command, AudioCommand::Play(_)));
         self.sequence_index = None;
         self.select_sequence(0);
         self.model = None;
@@ -262,38 +263,8 @@ impl Session {
         self.model_summary.as_ref()
     }
 
-    pub fn sequences(&self) -> &[(usize, String)] {
-        &self.rom.sequences
-    }
-
-    pub fn select_sequence(&mut self, index: usize) -> bool {
-        let Some(&(id, _)) = self.rom.sequences.get(index) else {
-            return false;
-        };
-        self.audio_outbox.push(AudioCommand::Play(id));
-        self.sequence_index = Some(index);
-        true
-    }
-
     pub const fn model_index(&self) -> Option<usize> {
         self.model_index
-    }
-
-    pub const fn sequence_index(&self) -> Option<usize> {
-        self.sequence_index
-    }
-
-    pub fn drain_audio_commands(&mut self) -> Vec<AudioCommand> {
-        core::mem::take(&mut self.audio_outbox)
-    }
-
-    pub fn next_audio_command(&mut self) -> Option<AudioCommand> {
-        (!self.audio_outbox.is_empty()).then(|| self.audio_outbox.remove(0))
-    }
-
-    pub const fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
-        self.audio_report = Some(report);
-        self.audio_underruns = underruns;
     }
 
     pub const fn settings(&self) -> &Settings {
@@ -369,32 +340,4 @@ const fn audio_quality(preset: QualityPreset) -> AudioQuality {
         QualityPreset::High => AudioQuality::High,
         QualityPreset::Ultra => AudioQuality::Ultra,
     }
-}
-
-fn playable_sequences(store: &RomStore) -> (Vec<(usize, String)>, Option<Vec<u8>>) {
-    let path = store.index().profile().sdat_path;
-    let Some(Ok(raw)) = store.file_by_path(path) else {
-        return (Vec::new(), None);
-    };
-    let Ok(sdat) = Sdat::parse(&raw) else {
-        return (Vec::new(), None);
-    };
-    let symbols = sdat.sequence_symbols();
-    let sequences = sdat
-        .sequences()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| {
-            let info = entry.as_ref()?;
-            let file = sdat.file_data(info.file_id).ok()?;
-            (file.len() > MIN_SEQUENCE_BYTES).then(|| {
-                let label = symbols
-                    .get(index)
-                    .and_then(Option::clone)
-                    .unwrap_or_else(|| format!("SEQ_{index:03}"));
-                (index, label)
-            })
-        })
-        .collect();
-    (sequences, Some(raw.into_owned()))
 }
