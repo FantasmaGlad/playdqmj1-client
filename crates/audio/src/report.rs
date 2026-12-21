@@ -2,10 +2,13 @@ use core::num::TryFromIntError;
 
 use crate::channel::AudioQuality;
 use crate::mixer::AudioMetrics;
-use crate::output::OutputReport;
+use crate::output::{OUTPUT_WORDS, OutputReport};
 use crate::volume::MasterVolume;
 
-pub const REPORT_WORDS: usize = 18;
+const REJECTED_COMMANDS_AT: usize = 9;
+const MASTER_VOLUME_AT: usize = 15;
+const OUTPUT_AT: usize = 18;
+pub const REPORT_WORDS: usize = OUTPUT_AT + OUTPUT_WORDS;
 pub const OUTPUT_CHANNELS: u8 = 2;
 pub const OUTPUT_BITS: u8 = 32;
 const NO_ID: u32 = u32::MAX;
@@ -82,35 +85,14 @@ impl PlayerReport {
     }
 
     pub fn to_words(&self) -> [u32; REPORT_WORDS] {
-        let volume = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
-        let Some(m) = self.metrics else {
-            let mut words = [0; REPORT_WORDS];
-            words[9] = self.rejected_commands;
-            words[15] = volume;
-            return words;
-        };
-        let [frames_low, frames_high] = counter_words(m.frames_rendered);
-        let [bits_low, bits_high] = counter_words(m.source_bits);
-        [
-            1,
-            id_word(m.active_sseq_id),
-            id_word(m.active_sbnk_id),
-            count_word(m.active_channels),
-            m.sample_rate,
-            u32::from(quality_code(m.quality)),
-            m.rejected_waves,
-            m.rejected_instruments,
-            m.missed_notes,
-            self.rejected_commands,
-            m.missing_waves,
-            frames_low,
-            frames_high,
-            bits_low,
-            bits_high,
-            volume,
-            u32::from(m.output_channels),
-            u32::from(m.output_bits),
-        ]
+        let mut words = [0; REPORT_WORDS];
+        if let Some(metrics) = &self.metrics {
+            words[..OUTPUT_AT].copy_from_slice(&metrics_words(metrics));
+        }
+        words[REJECTED_COMMANDS_AT] = self.rejected_commands;
+        words[MASTER_VOLUME_AT] = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
+        words[OUTPUT_AT..].copy_from_slice(&self.output.to_words());
+        words
     }
 
     pub fn from_words(words: &[u32]) -> Option<Self> {
@@ -120,17 +102,42 @@ impl PlayerReport {
             1 => Some(metrics_of(words)?),
             _ => return None,
         };
-        let master_volume = match words[15] {
+        let master_volume = match words[MASTER_VOLUME_AT] {
             NO_ID => None,
             step => Some(MasterVolume::from_step(u8::try_from(step).ok()?)?),
         };
         Some(Self {
             metrics,
             master_volume,
-            rejected_commands: words[9],
-            output: OutputReport::default(),
+            rejected_commands: words[REJECTED_COMMANDS_AT],
+            output: OutputReport::from_words(*words[OUTPUT_AT..].first_chunk()?)?,
         })
     }
+}
+
+fn metrics_words(m: &AudioMetrics) -> [u32; OUTPUT_AT] {
+    let [frames_low, frames_high] = counter_words(m.frames_rendered);
+    let [bits_low, bits_high] = counter_words(m.source_bits);
+    [
+        1,
+        id_word(m.active_sseq_id),
+        id_word(m.active_sbnk_id),
+        count_word(m.active_channels),
+        m.sample_rate,
+        u32::from(quality_code(m.quality)),
+        m.rejected_waves,
+        m.rejected_instruments,
+        m.missed_notes,
+        0,
+        m.missing_waves,
+        frames_low,
+        frames_high,
+        bits_low,
+        bits_high,
+        0,
+        u32::from(m.output_channels),
+        u32::from(m.output_bits),
+    ]
 }
 
 fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {

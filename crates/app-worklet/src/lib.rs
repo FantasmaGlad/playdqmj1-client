@@ -1,4 +1,4 @@
-use playdqmj1_audio::{AudioCommand, AudioPlayer};
+use playdqmj1_audio::{AudioCommand, AudioPlayer, OutputReport};
 use wasm_bindgen::prelude::*;
 
 pub const MAX_FRAMES: usize = 1_024;
@@ -44,6 +44,7 @@ impl WorkletPlayer {
     pub fn report(&self) -> Vec<u32> {
         let mut report = self.player.report();
         report.rejected_commands = report.rejected_commands.saturating_add(self.malformed);
+        report.output = OutputReport::worklet();
         report.to_words().to_vec()
     }
 }

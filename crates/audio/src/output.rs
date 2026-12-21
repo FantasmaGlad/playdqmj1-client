@@ -4,6 +4,8 @@ const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LONGEST_RETRY: Duration = Duration::from_secs(8);
 const STALL: Duration = Duration::from_secs(2);
 const PPM: u64 = 1_000_000;
+const FIRST_FAULT: u32 = 2;
+pub(crate) const OUTPUT_WORDS: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFault {
@@ -18,6 +20,17 @@ pub enum OutputFault {
 }
 
 impl OutputFault {
+    const ALL: [Self; 8] = [
+        Self::NoDevice,
+        Self::DeviceUnavailable,
+        Self::DeviceBusy,
+        Self::HostUnavailable,
+        Self::PermissionDenied,
+        Self::UnsupportedConfig,
+        Self::StreamFailed,
+        Self::Stalled,
+    ];
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::NoDevice => "no_default_device",
@@ -47,6 +60,8 @@ pub enum OutputNotice {
 }
 
 impl OutputNotice {
+    const ALL: [Self; 2] = [Self::Rerouted, Self::RealtimeDenied];
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::Rerouted => "output_rerouted",
@@ -60,14 +75,26 @@ pub enum MeasureGap {
     OutputClosed,
     FirstWindow,
     NoTimestamp,
+    NoWorkletClock,
+    MeasuredByPage,
 }
 
 impl MeasureGap {
+    const ALL: [Self; 5] = [
+        Self::OutputClosed,
+        Self::FirstWindow,
+        Self::NoTimestamp,
+        Self::NoWorkletClock,
+        Self::MeasuredByPage,
+    ];
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::OutputClosed => "output_closed",
             Self::FirstWindow => "first_window_incomplete",
             Self::NoTimestamp => "no_playback_timestamp",
+            Self::NoWorkletClock => "no_clock_in_audio_worklet",
+            Self::MeasuredByPage => "measured_by_page",
         }
     }
 }
@@ -95,6 +122,68 @@ impl OutputReport {
             latency_us: Err(MeasureGap::OutputClosed),
         }
     }
+
+    pub const fn worklet() -> Self {
+        Self {
+            state: OutputState::Live,
+            notice: None,
+            load: Err(MeasureGap::NoWorkletClock),
+            latency_us: Err(MeasureGap::MeasuredByPage),
+        }
+    }
+
+    pub(crate) fn to_words(self) -> [u32; OUTPUT_WORDS] {
+        let state = match self.state {
+            OutputState::Closed => 0,
+            OutputState::Live => 1,
+            OutputState::Down(fault) => FIRST_FAULT + fault as u32,
+        };
+        let notice = self.notice.map_or(0, |notice| 1 + notice as u32);
+        let (load_gap, mean, max) = match self.load {
+            Ok(load) => (0, load.mean_ppm, load.max_ppm),
+            Err(gap) => (1 + gap as u32, 0, 0),
+        };
+        let (latency_gap, latency) = match self.latency_us {
+            Ok(latency) => (0, latency),
+            Err(gap) => (1 + gap as u32, 0),
+        };
+        [state, notice, load_gap, mean, max, latency_gap, latency]
+    }
+
+    pub(crate) fn from_words(words: [u32; OUTPUT_WORDS]) -> Option<Self> {
+        let [
+            state,
+            notice,
+            load_gap,
+            mean_ppm,
+            max_ppm,
+            latency_gap,
+            latency,
+        ] = words;
+        Some(Self {
+            state: match state {
+                0 => OutputState::Closed,
+                1 => OutputState::Live,
+                code => OutputState::Down(entry(&OutputFault::ALL, code - FIRST_FAULT)?),
+            },
+            notice: match notice {
+                0 => None,
+                code => Some(entry(&OutputNotice::ALL, code - 1)?),
+            },
+            load: match load_gap {
+                0 => Ok(SynthesisLoad { mean_ppm, max_ppm }),
+                code => Err(entry(&MeasureGap::ALL, code - 1)?),
+            },
+            latency_us: match latency_gap {
+                0 => Ok(latency),
+                code => Err(entry(&MeasureGap::ALL, code - 1)?),
+            },
+        })
+    }
+}
+
+fn entry<T: Copy>(all: &[T], code: u32) -> Option<T> {
+    all.get(usize::try_from(code).ok()?).copied()
 }
 
 impl Default for OutputReport {

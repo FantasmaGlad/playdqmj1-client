@@ -2,7 +2,7 @@ use core::time::Duration;
 
 use playdqmj1_audio::{
     AudioCommand, AudioQuality, CommandMemory, LoadMeter, MasterVolume, MeasureGap, OutputFault,
-    OutputState, Recovery, SynthesisLoad,
+    OutputNotice, OutputReport, OutputState, PlayerReport, Recovery, SynthesisLoad,
 };
 
 const fn ms(value: u64) -> Duration {
@@ -124,4 +124,52 @@ fn a_replay_restores_the_last_settings_before_the_sequence() {
             AudioCommand::Play(5),
         ]
     );
+}
+
+#[test]
+fn output_reports_round_trip_through_words_and_refuse_unknown_codes() {
+    use OutputFault as Fault;
+    let load = SynthesisLoad {
+        mean_ppm: 3_000,
+        max_ppm: 9_000,
+    };
+    let measured = OutputReport {
+        state: OutputState::Live,
+        notice: Some(OutputNotice::RealtimeDenied),
+        load: Ok(load),
+        latency_us: Ok(21_333),
+    };
+    let mut reports = vec![OutputReport::default(), OutputReport::worklet(), measured];
+    for fault in [
+        Fault::NoDevice,
+        Fault::DeviceUnavailable,
+        Fault::DeviceBusy,
+        Fault::HostUnavailable,
+        Fault::PermissionDenied,
+        Fault::UnsupportedConfig,
+        Fault::StreamFailed,
+        Fault::Stalled,
+    ] {
+        reports.push(OutputReport::without_measures(OutputState::Down(fault)));
+    }
+    for gap in [MeasureGap::FirstWindow, MeasureGap::NoTimestamp] {
+        reports.push(OutputReport {
+            load: Err(gap),
+            latency_us: Err(gap),
+            ..measured
+        });
+    }
+    for output in reports {
+        let report = PlayerReport {
+            output,
+            ..PlayerReport::default()
+        };
+        assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
+    }
+    let words = PlayerReport::default().to_words();
+    for (index, code) in [(18, 10), (19, 3), (20, 6), (23, 6), (18, u32::MAX)] {
+        let mut unknown = words;
+        unknown[index] = code;
+        assert_eq!(PlayerReport::from_words(&unknown), None);
+    }
 }
