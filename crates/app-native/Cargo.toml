@@ -10,8 +10,6 @@ publish = false
 playdqmj1-core.workspace = true
 playdqmj1-engine = { version = "0.1.0", path = "../engine" }
 playdqmj1-gfx = { version = "0.1.0", path = "../gfx" }
-playdqmj1-audio = { version = "0.1.0", path = "../audio" }
-playdqmj1-ui = { version = "0.1.0", path = "../ui" }
 pollster.workspace = true
 
 [lints]

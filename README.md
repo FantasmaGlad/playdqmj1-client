@@ -8,9 +8,12 @@ Native and WebAssembly 3D client for PlayDQMJ1. It renders Dragon Quest Monsters
 | :--- | :--- |
 | `playdqmj1-gfx` | GPU context, surfaces and DS model rendering |
 | `playdqmj1-audio` | Multi-channel DS music and sound synthesizer |
-| `playdqmj1-ui` | Display modes and F3 diagnostics overlay |
+| `playdqmj1-engine` | Platform-free session, DS fixed-step clock, screen layouts, display windows and diagnostics |
+| `playdqmj1-ui` | Embedded bitmap font, F3 overlay, settings menu and keyboard routing |
 | `playdqmj1-native` | Desktop executable client |
 | `playdqmj1-wasm` | WebAssembly client bindings |
+
+The JSON exchanged between the WebAssembly module and the web shell follows `schema/contract-v0.schema.json`; engine tests validate every emitted document against it.
 
 ## Related
 

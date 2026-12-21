@@ -1,17 +1,27 @@
 pub mod clock;
+pub mod contract;
+pub mod diagnostics;
+pub mod display;
+pub mod input;
 pub mod layout;
 pub mod model_catalog;
 pub mod renderer;
 pub mod rom_store;
+pub mod session;
 pub mod settings;
 pub mod tool_scene;
 
 pub use clock::{DsClock, FrameSteps};
+pub use display::{Display, DisplayError, DisplayFrame};
+pub use input::Key;
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{AssetLocation, LoadedModel, ModelCatalog, ModelEntry, SceneError};
-pub use renderer::{Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState};
+pub use renderer::{
+    FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState, WindowFrame,
+};
 pub use rom_store::RomStore;
-pub use settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
+pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
+pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
 pub use tool_scene::Orbit;
 
 pub const BUILD_VERSION: &str = env!("PLAYDQMJ1_BUILD_VERSION");

@@ -1,0 +1,493 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FantasmaGlad/playdqmj1-client/schema/contract-v0.schema.json",
+  "title": "PlayDQMJ1 module contract v0",
+  "$defs": {
+    "display_mode": {
+      "type": "string",
+      "enum": [
+        "adaptive",
+        "classic_ds",
+        "split_screen",
+        "dual_window"
+      ]
+    },
+    "quality_preset": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "high",
+        "ultra"
+      ]
+    },
+    "vsync_mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "unlocked"
+      ]
+    },
+    "debug_snapshot": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "wasm32",
+            "native"
+          ]
+        },
+        "rom_region": {
+          "type": "string",
+          "enum": [
+            "unloaded",
+            "eur",
+            "usa",
+            "jpn"
+          ]
+        },
+        "rom_sha256_prefix": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{8}|pending)?$"
+        },
+        "rom_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instance_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_backend": {
+          "type": "string"
+        },
+        "gpu_adapter": {
+          "type": "string"
+        },
+        "fps_instant": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fps_min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fps_one_percent_low": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fps_point_one_percent_low": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "frame_jitter_ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "frame_samples": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cpu_ms": {
+          "type": "number"
+        },
+        "cpu_scope": {
+          "type": "string",
+          "enum": [
+            "tick_frame",
+            "rom_probe"
+          ]
+        },
+        "gpu_ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "gpu_timing": {
+          "type": "string",
+          "enum": [
+            "timestamp_query",
+            "pending",
+            "unsupported",
+            "no_surface"
+          ]
+        },
+        "draw_calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "overlay_triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ds_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ds_frames_dropped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "surface_skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "surface_reconfigured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_textures": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_allocated_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_path": {
+          "type": "string"
+        },
+        "model_triangles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "model_textures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "dpi_scale": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "display_mode": {
+          "$ref": "#/$defs/display_mode"
+        },
+        "quality_preset": {
+          "$ref": "#/$defs/quality_preset"
+        },
+        "vsync_mode": {
+          "$ref": "#/$defs/vsync_mode"
+        },
+        "texture_filter": {
+          "type": "string",
+          "enum": [
+            "nearest",
+            "linear"
+          ]
+        },
+        "audio_sseq_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_sbnk_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_active_channels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "audio_sample_rate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "audio_underruns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_interpolation": {
+          "type": "string",
+          "enum": [
+            "none",
+            "linear",
+            "cubic4"
+          ]
+        },
+        "audio_pan_law": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "equal_power"
+          ]
+        },
+        "audio_modulation": {
+          "type": "boolean"
+        },
+        "camera_target": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "wasm_memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "version",
+        "target",
+        "rom_region",
+        "rom_sha256_prefix",
+        "rom_files",
+        "instance_id",
+        "frame_index",
+        "gpu_backend",
+        "gpu_adapter",
+        "fps_instant",
+        "fps_min",
+        "fps_one_percent_low",
+        "fps_point_one_percent_low",
+        "frame_jitter_ms",
+        "frame_samples",
+        "cpu_ms",
+        "cpu_scope",
+        "gpu_ms",
+        "gpu_timing",
+        "draw_calls",
+        "triangles",
+        "overlay_triangles",
+        "ds_frames",
+        "ds_frames_dropped",
+        "surface_skipped",
+        "surface_reconfigured",
+        "gpu_textures",
+        "gpu_allocated_bytes",
+        "model_path",
+        "model_triangles",
+        "model_textures",
+        "width",
+        "height",
+        "dpi_scale",
+        "display_mode",
+        "quality_preset",
+        "vsync_mode",
+        "texture_filter",
+        "audio_sseq_id",
+        "audio_sbnk_id",
+        "audio_active_channels",
+        "audio_sample_rate",
+        "audio_underruns",
+        "audio_interpolation",
+        "audio_pan_law",
+        "audio_modulation",
+        "camera_target",
+        "wasm_memory_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "rom_summary": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "enum": [
+            "eur",
+            "usa",
+            "jpn"
+          ]
+        },
+        "game_code": {
+          "type": "string"
+        },
+        "models": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sequences": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "region",
+        "game_code",
+        "models",
+        "sequences"
+      ],
+      "additionalProperties": false
+    },
+    "model_summary": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "triangles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "textures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "model",
+        "triangles",
+        "textures"
+      ],
+      "additionalProperties": false
+    },
+    "gpu_summary": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "adapter": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend",
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "display_mode": {
+          "$ref": "#/$defs/display_mode"
+        },
+        "quality_preset": {
+          "$ref": "#/$defs/quality_preset"
+        },
+        "vsync_mode": {
+          "$ref": "#/$defs/vsync_mode"
+        }
+      },
+      "required": [
+        "display_mode",
+        "quality_preset",
+        "vsync_mode"
+      ],
+      "additionalProperties": false
+    },
+    "ui_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "display_mode",
+                "quality_preset",
+                "vsync_mode"
+              ]
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "copy_snapshot"
+              ]
+            },
+            "snapshot": {
+              "$ref": "#/$defs/debug_snapshot"
+            }
+          },
+          "required": [
+            "event",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

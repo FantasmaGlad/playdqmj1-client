@@ -45,14 +45,14 @@ impl AudioQuality {
         match self {
             Self::Classic => "none",
             Self::High => "linear",
-            Self::Ultra => "4-point cubic",
+            Self::Ultra => "cubic4",
         }
     }
 
     pub const fn pan_law(self) -> &'static str {
         match self {
             Self::Classic => "linear",
-            Self::High | Self::Ultra => "equal-power",
+            Self::High | Self::Ultra => "equal_power",
         }
     }
 

@@ -1,4 +1,3 @@
-use alloc::string::String;
 use core::fmt::{Display, Write};
 
 const DIGEST_HEX_LEN: usize = 64;
@@ -118,6 +117,13 @@ impl JsonObject {
     }
 
     #[must_use]
+    pub fn raw(mut self, key: &str, json: &str) -> Self {
+        self.key(key);
+        self.out.push_str(json);
+        self
+    }
+
+    #[must_use]
     pub fn null(mut self, key: &str) -> Self {
         self.key(key);
         self.out.push_str("null");
@@ -134,23 +140,6 @@ impl Default for JsonObject {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub fn rom_summary_json(region: &str, game_code: &str, models: usize, sequences: usize) -> String {
-    JsonObject::new()
-        .string("region", region)
-        .string("game_code", game_code)
-        .number("models", models)
-        .number("sequences", sequences)
-        .finish()
-}
-
-pub fn model_json(path: &str, triangles: u32, textures: u32) -> String {
-    JsonObject::new()
-        .string("model", path)
-        .number("triangles", triangles)
-        .number("textures", textures)
-        .finish()
 }
 
 pub fn gpu_json(backend: &str, adapter: &str) -> String {
