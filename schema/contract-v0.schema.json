@@ -115,6 +115,7 @@
           "type": "string",
           "enum": [
             "tick_frame",
+            "frame_with_present_wait",
             "rom_probe"
           ]
         },
@@ -246,11 +247,17 @@
           "minimum": 0
         },
         "audio_active_channels": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "audio_sample_rate": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "audio_underruns": {
@@ -261,22 +268,33 @@
           "minimum": 0
         },
         "audio_interpolation": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "enum": [
             "none",
             "linear",
-            "cubic4"
+            "cubic4",
+            null
           ]
         },
         "audio_pan_law": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "enum": [
             "linear",
-            "equal_power"
+            "equal_power",
+            null
           ]
         },
         "audio_modulation": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "camera_target": {
           "type": [

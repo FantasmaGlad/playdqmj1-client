@@ -119,7 +119,9 @@ fn surface_line(s: &DebugSnapshot) -> String {
 }
 
 fn audio_line(s: &DebugSnapshot) -> String {
-    let a = &s.audio;
+    let Some(a) = s.audio.as_ref() else {
+        return format!("Audio {NA} (no output reported)");
+    };
     format!(
         "Audio seq {} | bank {} | {} ch | {} Hz | {} | {} | underruns {}",
         a.sseq_id

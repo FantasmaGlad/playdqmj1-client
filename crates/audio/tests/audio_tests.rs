@@ -126,3 +126,22 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
     assert!(loaded);
     Ok(())
 }
+
+#[test]
+fn player_rejects_commands_without_valid_sdat_and_accepts_quality() {
+    use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality};
+    let mut player = AudioPlayer::new(48_000);
+    player.apply(AudioCommand::Play(0));
+    player.apply(AudioCommand::LoadSdat(vec![0; 16]));
+    player.apply(AudioCommand::Play(0));
+    player.apply(AudioCommand::SetQuality(AudioQuality::Classic));
+    let report = player.report();
+    assert_eq!(report.rejected_commands, 3);
+    assert_eq!(
+        report.metrics.map(|m| m.quality),
+        Some(AudioQuality::Classic)
+    );
+    let mut out = vec![1.0f32; 64];
+    player.render(&mut out);
+    assert!(out.iter().all(|s| *s == 0.0));
+}

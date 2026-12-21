@@ -63,9 +63,9 @@ impl Session {
         }
     }
 
-    fn audio_stats(&self) -> AudioStats {
-        let audio = self.audio_metrics();
-        AudioStats {
+    fn audio_stats(&self) -> Option<AudioStats> {
+        let audio = self.audio_metrics()?;
+        Some(AudioStats {
             sseq_id: audio.active_sseq_id,
             sbnk_id: audio.active_sbnk_id,
             active_channels: audio.active_channels,
@@ -74,6 +74,6 @@ impl Session {
             interpolation: audio.quality.interpolation(),
             pan_law: audio.quality.pan_law(),
             modulation: audio.quality.modulation(),
-        }
+        })
     }
 }

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract::{copy_snapshot_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
@@ -239,7 +240,7 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
 
 #[test]
 fn unloaded_session_snapshot_and_copy_event_match_the_schema() -> Result<(), String> {
-    let mut session = Session::new(48_000, 0);
+    let mut session = Session::new(0);
     session.advance(16.0, 0.5);
     let snapshot = session.snapshot(probe_report()).to_json();
     assert_valid("debug_snapshot", &snapshot)?;
@@ -273,16 +274,24 @@ fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
         return Ok(());
     }
     let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
-    let mut session = Session::new(48_000, 0);
+    let mut session = Session::new(0);
     let summary = session.load_rom(bytes).map_err(|e| e.to_string())?;
     assert_valid("rom_summary", &summary.to_json())?;
     assert_eq!(summary.region, "eur");
     assert_eq!(summary.models, 1_069);
     let model = session.select_model(1).map_err(|e| e.to_string())?;
     assert_valid("model_summary", &model.to_json())?;
+    let mut player = AudioPlayer::new(48_000);
+    for command in session.drain_audio_commands() {
+        player.apply(command);
+    }
+    let mut pcm = vec![0.0f32; 2_048];
+    player.render(&mut pcm);
+    let report = player.report();
+    assert_eq!(report.rejected_commands, 0);
+    session.report_audio(report, Some(0));
     session.advance(16.7, 1.0);
-    assert_valid(
-        "debug_snapshot",
-        &session.snapshot(probe_report()).to_json(),
-    )
+    let snapshot = session.snapshot(probe_report());
+    assert!(snapshot.audio.is_some_and(|a| a.sseq_id.is_some()));
+    assert_valid("debug_snapshot", &snapshot.to_json())
 }

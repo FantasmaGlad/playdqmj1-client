@@ -7,7 +7,7 @@ use playdqmj1_gfx::{MaskImage, OverlayVertex, SurfaceError};
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::f3_panel::{draw_frame_graph, draw_panel, snapshot_lines};
 use crate::font::FontAtlas;
-use crate::menu::EscMenu;
+use crate::menu::{EscMenu, MenuAction, MenuView};
 use crate::painter::Painter;
 
 const UI_SCALE_ROWS: u32 = 540;
@@ -63,9 +63,26 @@ impl Frontend {
         if !self.menu.open {
             return None;
         }
-        let change = self.menu.handle(key, *self.session.settings())?;
-        self.session.apply(change);
-        Some(UiEvent::SettingChanged(change))
+        match self.menu.handle(key, *self.session.settings())? {
+            MenuAction::Setting(change) => {
+                self.session.apply(change);
+                Some(UiEvent::SettingChanged(change))
+            }
+            MenuAction::Model { forward } => {
+                let count = self.session.models().len();
+                let next = step(self.session.model_index(), count, forward)?;
+                if let Err(err) = self.session.select_model(next) {
+                    self.session.log.push(err.to_string());
+                }
+                None
+            }
+            MenuAction::Music { forward } => {
+                let count = self.session.sequences().len();
+                let next = step(self.session.sequence_index(), count, forward)?;
+                self.session.select_sequence(next);
+                None
+            }
+        }
     }
 
     pub fn key_up(&mut self, key: Key) {
@@ -99,12 +116,17 @@ impl Frontend {
             }
         }
         if self.menu.open {
-            self.menu.draw(
-                &mut self.painter,
-                *self.session.settings(),
-                &self.session.costs,
-                size,
-            );
+            let session = &self.session;
+            let view = MenuView {
+                settings: *session.settings(),
+                costs: &session.costs,
+                model: session.model_summary().map(|m| m.label.as_str()),
+                music: session
+                    .sequence_index()
+                    .and_then(|i| session.sequences().get(i))
+                    .map(|(_, name)| name.as_str()),
+            };
+            self.menu.draw(&mut self.painter, view, size);
         }
     }
 
@@ -130,4 +152,15 @@ impl Frontend {
             .record_frame(frame.stats, display.renderer.gpu_ms());
         Ok(frame)
     }
+}
+
+const fn step(current: Option<usize>, count: usize, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    Some(match (current, forward) {
+        (None, _) => 0,
+        (Some(i), true) => (i + 1) % count,
+        (Some(i), false) => (i + count - 1) % count,
+    })
 }

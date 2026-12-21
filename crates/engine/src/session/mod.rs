@@ -4,7 +4,7 @@ pub use snapshot::PlatformReport;
 
 use core::fmt;
 
-use playdqmj1_audio::{AudioQuality, DsSynth};
+use playdqmj1_audio::{AudioCommand, AudioQuality, PlayerReport};
 use playdqmj1_core::formats::audio::Sdat;
 use playdqmj1_core::nds::NdsError;
 use playdqmj1_core::nds::region::Region;
@@ -105,10 +105,13 @@ pub struct Session {
     rom: RomState,
     model: Option<LoadedModel>,
     model_summary: Option<ModelSummary>,
+    model_index: Option<usize>,
+    sequence_index: Option<usize>,
     settings: Settings,
     pub clock: DsClock,
     pub orbit: Orbit,
-    synth: DsSynth,
+    audio_outbox: Vec<AudioCommand>,
+    audio_report: Option<PlayerReport>,
     pub log: EventLog,
     pub ring: FrameTimeRing,
     pub costs: CostTable,
@@ -121,7 +124,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(sample_rate: u32, instance_id: u8) -> Self {
+    pub fn new(instance_id: u8) -> Self {
         Self {
             instance_id,
             rom: RomState {
@@ -130,10 +133,15 @@ impl Session {
             },
             model: None,
             model_summary: None,
+            model_index: None,
+            sequence_index: None,
             settings: Settings::default(),
             clock: DsClock::default(),
             orbit: Orbit::default(),
-            synth: DsSynth::new(sample_rate),
+            audio_outbox: vec![AudioCommand::SetQuality(audio_quality(
+                Settings::default().quality,
+            ))],
+            audio_report: None,
             log: EventLog::default(),
             ring: FrameTimeRing::new(),
             costs: CostTable::default(),
@@ -157,13 +165,17 @@ impl Session {
         self.rom.generation = self.rom.generation.wrapping_add(1);
         self.rom.sha256_prefix = String::from(DIGEST_PENDING);
         self.rom.catalog = ModelCatalog::scan(&store);
-        self.rom.sequences = playable_sequences(&store);
+        let (sequences, sdat) = playable_sequences(&store);
+        self.rom.sequences = sequences;
         self.rom.store = Some(store);
-        if let Some(&(first, _)) = self.rom.sequences.first() {
-            self.load_sequence(first);
+        if let Some(sdat) = sdat {
+            self.audio_outbox.push(AudioCommand::LoadSdat(sdat));
         }
+        self.sequence_index = None;
+        self.select_sequence(0);
         self.model = None;
         self.model_summary = None;
+        self.model_index = None;
         self.scene_revision = self.scene_revision.wrapping_add(1);
         if !self.rom.catalog.models().is_empty()
             && let Err(err) = self.select_model(0)
@@ -216,6 +228,7 @@ impl Session {
         let summary = ModelSummary::of(&loaded);
         self.model = Some(loaded);
         self.model_summary = Some(summary.clone());
+        self.model_index = Some(index);
         self.scene_revision = self.scene_revision.wrapping_add(1);
         Ok(summary)
     }
@@ -236,11 +249,26 @@ impl Session {
         let Some(&(id, _)) = self.rom.sequences.get(index) else {
             return false;
         };
-        self.load_sequence(id)
+        self.audio_outbox.push(AudioCommand::Play(id));
+        self.sequence_index = Some(index);
+        true
     }
 
-    pub fn render_audio(&mut self, out: &mut [f32]) {
-        self.synth.render_interleaved(out);
+    pub const fn model_index(&self) -> Option<usize> {
+        self.model_index
+    }
+
+    pub const fn sequence_index(&self) -> Option<usize> {
+        self.sequence_index
+    }
+
+    pub fn drain_audio_commands(&mut self) -> Vec<AudioCommand> {
+        core::mem::take(&mut self.audio_outbox)
+    }
+
+    pub const fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
+        self.audio_report = Some(report);
+        self.audio_underruns = underruns;
     }
 
     pub const fn settings(&self) -> &Settings {
@@ -251,7 +279,8 @@ impl Session {
         let filter = self.filter();
         self.settings.apply(change);
         if let SettingChange::Quality(preset) = change {
-            self.synth.set_quality(audio_quality(preset));
+            self.audio_outbox
+                .push(AudioCommand::SetQuality(audio_quality(preset)));
         }
         if self.filter() != filter {
             self.scene_revision = self.scene_revision.wrapping_add(1);
@@ -297,25 +326,8 @@ impl Session {
         )
     }
 
-    pub(crate) fn audio_metrics(&self) -> playdqmj1_audio::AudioMetrics {
-        self.synth.metrics()
-    }
-
-    fn load_sequence(&mut self, id: usize) -> bool {
-        let Some(store) = self.rom.store.as_ref() else {
-            return false;
-        };
-        let path = store.index().profile().sdat_path;
-        let loaded = match store.file_by_path(path) {
-            Some(Ok(raw)) => {
-                Sdat::parse(raw).is_ok_and(|sdat| self.synth.load_sdat_sequence(&sdat, id))
-            }
-            Some(Err(_)) | None => false,
-        };
-        if !loaded {
-            self.log.push(format!("sequence {id} could not be loaded"));
-        }
-        loaded
+    pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {
+        self.audio_report.and_then(|report| report.metrics)
     }
 }
 
@@ -335,16 +347,17 @@ const fn audio_quality(preset: QualityPreset) -> AudioQuality {
     }
 }
 
-fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
+fn playable_sequences(store: &RomStore) -> (Vec<(usize, String)>, Option<Vec<u8>>) {
     let path = store.index().profile().sdat_path;
     let Some(Ok(raw)) = store.file_by_path(path) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let Ok(sdat) = Sdat::parse(raw) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let symbols = sdat.sequence_symbols();
-    sdat.sequences()
+    let sequences = sdat
+        .sequences()
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
@@ -358,5 +371,6 @@ fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
                 (index, label)
             })
         })
-        .collect()
+        .collect();
+    (sequences, Some(raw.to_vec()))
 }

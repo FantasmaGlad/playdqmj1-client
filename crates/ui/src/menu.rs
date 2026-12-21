@@ -12,6 +12,38 @@ const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
 const PADDING: f32 = 10.0;
 const TITLE: &str = "Settings";
 const HINT: &str = "Up/Down select | Left/Right change | Esc close";
+const NONE: &str = "n/a (no rom loaded)";
+const LABEL_CHARS: usize = 28;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuRow {
+    Setting(SettingKind),
+    Model,
+    Music,
+}
+
+const ROWS: [MenuRow; 5] = [
+    MenuRow::Setting(SettingKind::Display),
+    MenuRow::Setting(SettingKind::Quality),
+    MenuRow::Setting(SettingKind::Vsync),
+    MenuRow::Model,
+    MenuRow::Music,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuAction {
+    Setting(SettingChange),
+    Model { forward: bool },
+    Music { forward: bool },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MenuView<'a> {
+    pub settings: Settings,
+    pub costs: &'a CostTable,
+    pub model: Option<&'a str>,
+    pub music: Option<&'a str>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EscMenu {
@@ -20,35 +52,33 @@ pub struct EscMenu {
 }
 
 impl EscMenu {
-    pub const fn selected(&self) -> SettingKind {
-        SettingKind::ALL[self.selected]
+    pub const fn selected(&self) -> MenuRow {
+        ROWS[self.selected]
     }
 
-    pub fn handle(&mut self, key: Key, settings: Settings) -> Option<SettingChange> {
-        let count = SettingKind::ALL.len();
-        match key {
+    pub fn handle(&mut self, key: Key, settings: Settings) -> Option<MenuAction> {
+        let forward = match key {
             Key::Up => {
-                self.selected = (self.selected + count - 1) % count;
-                None
+                self.selected = (self.selected + ROWS.len() - 1) % ROWS.len();
+                return None;
             }
             Key::Down => {
-                self.selected = (self.selected + 1) % count;
-                None
+                self.selected = (self.selected + 1) % ROWS.len();
+                return None;
             }
-            Key::Left => Some(settings.cycled(self.selected(), false)),
-            Key::Right | Key::Enter => Some(settings.cycled(self.selected(), true)),
-            Key::Escape | Key::F3 | Key::Letter(_) => None,
-        }
+            Key::Left => false,
+            Key::Right | Key::Enter => true,
+            Key::Escape | Key::F3 | Key::Letter(_) => return None,
+        };
+        Some(match self.selected() {
+            MenuRow::Setting(kind) => MenuAction::Setting(settings.cycled(kind, forward)),
+            MenuRow::Model => MenuAction::Model { forward },
+            MenuRow::Music => MenuAction::Music { forward },
+        })
     }
 
-    pub fn draw(
-        &self,
-        painter: &mut Painter,
-        settings: Settings,
-        costs: &CostTable,
-        size: (u32, u32),
-    ) {
-        let lines = self.lines(settings, costs);
+    pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, size: (u32, u32)) {
+        let lines = self.lines(view);
         let line_height = painter.line_height();
         let width = lines
             .iter()
@@ -77,29 +107,38 @@ impl EscMenu {
         painter.text(x + PADDING, pen, HINT, MUTED);
     }
 
-    fn lines(&self, settings: Settings, costs: &CostTable) -> Vec<(String, Rgba)> {
-        let mut lines = Vec::new();
-        for kind in SettingKind::ALL {
-            let selected = kind == self.selected();
-            let marker = if selected { '>' } else { ' ' };
-            let text = format!(
-                "{marker} {:<8} < {:<20} >",
-                kind.label(),
-                settings.value_label(kind)
-            );
-            lines.push((text, if selected { SELECTED } else { TEXT }));
-        }
-        lines.push((String::new(), MUTED));
-        let kind = self.selected();
-        lines.push((
-            format!("Measured frame cost per {} value", kind.label()),
-            MUTED,
-        ));
-        for (id, label) in values(kind) {
-            let cost = costs.get(kind, id);
-            lines.push((format!("  {label:<20} {}", cost_text(cost)), MUTED));
+    fn lines(&self, view: MenuView<'_>) -> Vec<(String, Rgba)> {
+        let mut lines: Vec<(String, Rgba)> = ROWS
+            .iter()
+            .map(|row| {
+                let selected = *row == self.selected();
+                let marker = if selected { '>' } else { ' ' };
+                let (label, value) = row_text(*row, view);
+                let text = format!("{marker} {label:<8} < {value:<LABEL_CHARS$} >");
+                (text, if selected { SELECTED } else { TEXT })
+            })
+            .collect();
+        if let MenuRow::Setting(kind) = self.selected() {
+            lines.push((String::new(), MUTED));
+            lines.push((
+                format!("Measured frame cost per {} value", kind.label()),
+                MUTED,
+            ));
+            for (id, label) in values(kind) {
+                let cost = view.costs.get(kind, id);
+                lines.push((format!("  {label:<20} {}", cost_text(cost)), MUTED));
+            }
         }
         lines
+    }
+}
+
+fn row_text(row: MenuRow, view: MenuView<'_>) -> (&'static str, String) {
+    let clip = |text: &str| text.chars().take(LABEL_CHARS).collect::<String>();
+    match row {
+        MenuRow::Setting(kind) => (kind.label(), view.settings.value_label(kind).to_owned()),
+        MenuRow::Model => ("Model", clip(view.model.unwrap_or(NONE))),
+        MenuRow::Music => ("Music", clip(view.music.unwrap_or(NONE))),
     }
 }
 

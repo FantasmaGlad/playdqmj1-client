@@ -7,13 +7,15 @@ Native and WebAssembly 3D client for PlayDQMJ1. It renders Dragon Quest Monsters
 | Crate | Role |
 | :--- | :--- |
 | `playdqmj1-gfx` | GPU context, surfaces and DS model rendering |
-| `playdqmj1-audio` | Multi-channel DS music and sound synthesizer |
+| `playdqmj1-audio` | Multi-channel DS music and sound synthesizer driven by commands on the audio thread |
 | `playdqmj1-engine` | Platform-free session, DS fixed-step clock, screen layouts, display windows and diagnostics |
 | `playdqmj1-ui` | Embedded bitmap font, F3 overlay, settings menu and keyboard routing |
-| `playdqmj1-native` | Desktop executable client |
+| `playdqmj1-native` | Desktop client: winit windows, cpal audio output and headless GPU and ROM probes |
 | `playdqmj1-wasm` | WebAssembly client bindings |
 
 The JSON exchanged between the WebAssembly module and the web shell follows `schema/contract-v0.schema.json`; engine tests validate every emitted document against it.
+
+On Linux the native client builds against the ALSA headers (`libasound2-dev` on Debian and Ubuntu). `cargo run -p playdqmj1-native --release -- --rom <path>` opens the windowed client; `--help` lists the probe modes.
 
 ## Related
 
