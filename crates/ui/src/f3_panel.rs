@@ -1,4 +1,7 @@
-use playdqmj1_engine::diagnostics::{DebugSnapshot, EventLog, FrameTimeRing};
+use playdqmj1_engine::diagnostics::{
+    DebugSnapshot, EventLog, HISTORY_BUCKETS, History, Metric, ONE_PERCENT_SAMPLES,
+    POINT_ONE_PERCENT_SAMPLES,
+};
 
 use crate::painter::{Painter, Rect, Rgba, pixels};
 
@@ -10,7 +13,8 @@ const GRAPH_SLOW: Rgba = [0xE0, 0x60, 0x40, 0xFF];
 const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
 const GRAPH_HEIGHT: i32 = 48;
-const GRAPH_SAMPLES: usize = 240;
+const GRAPH_GROUP: usize = 3;
+const GRAPH_SAMPLES: usize = HISTORY_BUCKETS / GRAPH_GROUP;
 const GRAPH_FULL_SCALE_MS: f32 = 33.3;
 const SLOW_FRAME_MS: f32 = 16.7;
 const MIB: f64 = 1_048_576.0;
@@ -87,15 +91,24 @@ fn fps_line(s: &DebugSnapshot) -> String {
         || format!("FPS {NA} (no frame measured)"),
         |f| {
             format!(
-                "FPS {:.0} | min {:.0} | 1% {:.0} | 0.1% {:.0} | jitter {:.2} ms ({} frames)",
-                f.instant,
+                "FPS {} | min {:.0} | 1% {} | 0.1% {} | jitter {} ({} frames)",
+                f.instant
+                    .map_or_else(|| String::from(NA), |fps| format!("{fps:.0}")),
                 f.min,
-                f.one_percent_low,
-                f.point_one_percent_low,
-                f.jitter_ms,
+                low_text(f.one_percent_low, ONE_PERCENT_SAMPLES),
+                low_text(f.point_one_percent_low, POINT_ONE_PERCENT_SAMPLES),
+                f.jitter_ms
+                    .map_or_else(|| String::from(NA), |ms| format!("{ms:.2} ms")),
                 f.samples
             )
         },
+    )
+}
+
+fn low_text(fps: Option<f32>, required: usize) -> String {
+    fps.map_or_else(
+        || format!("{NA} (under {required} frames)"),
+        |fps| format!("{fps:.0}"),
     )
 }
 
@@ -168,9 +181,7 @@ pub fn draw_panel(painter: &mut Painter, lines: &[String], log: &EventLog) -> i3
     height
 }
 
-pub fn draw_frame_graph(painter: &mut Painter, ring: &FrameTimeRing, top: i32) {
-    let samples: Vec<f32> = ring.chronological().collect();
-    let recent = &samples[samples.len().saturating_sub(GRAPH_SAMPLES)..];
+pub fn draw_frame_graph(painter: &mut Painter, history: &History, top: i32) {
     let bar = painter.scale;
     let height = GRAPH_HEIGHT * painter.scale;
     painter.rect(
@@ -182,9 +193,11 @@ pub fn draw_frame_graph(painter: &mut Painter, ring: &FrameTimeRing, top: i32) {
         },
         PANEL,
     );
-    for (i, ms) in recent.iter().enumerate() {
+    let columns = history.columns(Metric::FramePeriod, GRAPH_GROUP);
+    for (i, bucket) in columns.enumerate() {
+        let ms = bucket.max;
         let bar_height = ((ms / GRAPH_FULL_SCALE_MS).min(1.0) * height as f32).round() as i32;
-        let color = if *ms > SLOW_FRAME_MS {
+        let color = if ms > SLOW_FRAME_MS {
             GRAPH_SLOW
         } else {
             GRAPH_BAR

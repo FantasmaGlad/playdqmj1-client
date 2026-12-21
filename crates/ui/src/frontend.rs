@@ -116,7 +116,7 @@ impl Frontend {
             let lines = snapshot_lines(snapshot);
             let bottom = draw_panel(&mut self.painter, &lines, &self.session.log);
             if self.flags.show_graphs {
-                draw_frame_graph(&mut self.painter, &self.session.ring, bottom);
+                draw_frame_graph(&mut self.painter, &self.session.history, bottom);
             }
         }
         if self.menu.open {

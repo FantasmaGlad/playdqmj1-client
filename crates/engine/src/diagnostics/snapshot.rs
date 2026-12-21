@@ -1,7 +1,7 @@
 use playdqmj1_gfx::SurfaceCounters;
 
+use crate::diagnostics::frame_times::FpsStats;
 use crate::diagnostics::report::JsonObject;
-use crate::diagnostics::ring::FpsStats;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GpuMemoryStats {
@@ -92,15 +92,19 @@ impl DebugSnapshot {
             .number("frame_index", self.frame_index)
             .string("gpu_backend", &self.gpu_backend)
             .string("gpu_adapter", &self.gpu_adapter)
-            .opt_fixed("fps_instant", fps.map(|f| f.instant), 2)
+            .opt_fixed("fps_instant", fps.and_then(|f| f.instant), 2)
             .opt_fixed("fps_min", fps.map(|f| f.min), 2)
-            .opt_fixed("fps_one_percent_low", fps.map(|f| f.one_percent_low), 2)
             .opt_fixed(
-                "fps_point_one_percent_low",
-                fps.map(|f| f.point_one_percent_low),
+                "fps_one_percent_low",
+                fps.and_then(|f| f.one_percent_low),
                 2,
             )
-            .opt_fixed("frame_jitter_ms", fps.map(|f| f.jitter_ms), 3)
+            .opt_fixed(
+                "fps_point_one_percent_low",
+                fps.and_then(|f| f.point_one_percent_low),
+                2,
+            )
+            .opt_fixed("frame_jitter_ms", fps.and_then(|f| f.jitter_ms), 3)
             .opt_number("frame_samples", fps.map(|f| f.samples))
             .fixed("cpu_ms", self.cpu_ms, 3)
             .string("cpu_scope", self.cpu_scope)

@@ -1,9 +1,9 @@
 use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    AudioStats, CostConditions, CostTable, DebugSnapshot, FRAME_RING_LEN, FpsStats, FrameCost,
-    FrameTimeRing, GpuMemoryStats, JsonObject, SETTLE_FRAMES, SETTLE_MS, SurfaceStats, escape_json,
-    sha256_prefix, sha256_prefix_from_hex,
+    AudioStats, CostConditions, CostTable, DebugSnapshot, FpsStats, FrameCost, FrameTimes,
+    GpuMemoryStats, JsonObject, SETTLE_FRAMES, SETTLE_MS, SurfaceStats, escape_json, sha256_prefix,
+    sha256_prefix_from_hex,
 };
 use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric};
 use playdqmj1_engine::session::PAUSE_MS;
@@ -153,18 +153,18 @@ fn measured_snapshot(fps: Option<FpsStats>) -> DebugSnapshot {
 }
 
 #[test]
-fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
-    let mut ring = FrameTimeRing::new();
+fn frame_times_and_snapshot_json_are_valid() -> Result<(), String> {
+    let mut times = FrameTimes::default();
     for i in 0..120u16 {
         let ms = if i == 119 { 20.0 } else { 4.166 };
-        ring.push(ms);
+        times.push(ms);
     }
-    let stats = ring
+    let stats = times
         .fps_stats()
-        .ok_or_else(|| String::from("a filled ring must report fps"))?;
-    assert!((stats.instant - 50.0).abs() < 0.5);
+        .ok_or_else(|| String::from("a filled window must report fps"))?;
+    assert!(stats.instant.is_some_and(|fps| (fps - 50.0).abs() < 0.5));
     assert!((stats.min - 50.0).abs() < 0.5);
-    assert!(stats.one_percent_low <= 241.0);
+    assert!(stats.one_percent_low.is_some_and(|fps| fps <= 241.0));
 
     let json = measured_snapshot(Some(stats)).to_json();
     assert!(json.starts_with('{'));
@@ -191,25 +191,85 @@ fn frame_time_ring_and_snapshot_json_are_valid() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn full_ring_reports_tail_lows_and_frame_jitter() -> Result<(), String> {
-    let mut ring = FrameTimeRing::new();
-    for i in 0..FRAME_RING_LEN + 10 {
-        ring.push(if i % 200 == 0 { 50.0 } else { 10.0 });
+fn filled(groups: &[(usize, f32)]) -> FrameTimes {
+    let mut times = FrameTimes::default();
+    for &(count, ms) in groups {
+        for _ in 0..count {
+            times.push(ms);
+        }
     }
-    let stats = ring
+    times
+}
+
+#[test]
+fn tail_lows_are_ranks_of_the_window_and_not_its_worst_frame() -> Result<(), String> {
+    let times = filled(&[(2_955, 5.0), (40, 25.0), (4, 50.0), (1, 100.0)]);
+    let stats = times
         .fps_stats()
-        .ok_or_else(|| String::from("filled ring"))?;
-    assert_eq!(stats.samples, FRAME_RING_LEN);
-    assert!((stats.one_percent_low - 100.0).abs() < 0.01);
-    assert!((stats.point_one_percent_low - 20.0).abs() < 0.01);
-    assert!((stats.jitter_ms - 400.0 / 999.0).abs() < 0.001);
+        .ok_or_else(|| String::from("filled window"))?;
+    assert_eq!(stats.samples, 3_000);
+    assert!((stats.min - 10.0).abs() < 0.01);
+    assert!(
+        stats
+            .point_one_percent_low
+            .is_some_and(|fps| (fps - 20.0).abs() < 0.01)
+    );
+    assert!(
+        stats
+            .one_percent_low
+            .is_some_and(|fps| (fps - 40.0).abs() < 0.01)
+    );
+    assert!((stats.median_ms - 5.0).abs() < 0.001);
+    assert!(
+        stats
+            .jitter_ms
+            .is_some_and(|ms| (ms - 95.0 / 2_999.0).abs() < 0.001)
+    );
     Ok(())
 }
 
 #[test]
-fn empty_frame_ring_reports_no_fps() {
-    assert_eq!(FrameTimeRing::new().fps_stats(), None);
+fn tail_lows_need_enough_frames_to_hold_a_rank() {
+    let low = |count: usize| {
+        let stats = filled(&[(count, 10.0)]).fps_stats();
+        stats.map(|s| (s.one_percent_low, s.point_one_percent_low))
+    };
+    assert_eq!(low(99), Some((None, None)));
+    assert_eq!(low(999), Some((Some(100.0), None)));
+    assert_eq!(low(1_000), Some((Some(100.0), Some(100.0))));
+}
+
+#[test]
+fn frame_statistics_cover_the_same_time_at_every_rate() {
+    for (ms, frames_per_second) in [(16.0, 62), (4.0, 250), (1.0, 1_000)] {
+        let mut times = filled(&[(1, 200.0)]);
+        for _ in 0..20 * frames_per_second {
+            times.push(ms);
+        }
+        let min = |times: &FrameTimes| times.fps_stats().map(|s| s.min);
+        assert_eq!(min(&times), Some(5.0), "{ms} ms after 20 s");
+        for _ in 0..11 * frames_per_second {
+            times.push(ms);
+        }
+        assert_eq!(min(&times), Some(1000.0 / ms), "{ms} ms after 31 s");
+    }
+}
+
+#[test]
+fn a_long_pause_empties_the_statistics() {
+    let mut times = filled(&[(100, 10.0)]);
+    times.pause(2_000.0);
+    assert_eq!(times.fps_stats().and_then(|s| s.instant), None);
+    times.pause(600_000.0);
+    assert_eq!(times.fps_stats(), None);
+    times.push(20.0);
+    let stats = times.fps_stats();
+    assert_eq!(stats.map(|s| (s.min, s.jitter_ms)), Some((50.0, None)));
+}
+
+#[test]
+fn an_empty_window_reports_no_fps() {
+    assert_eq!(FrameTimes::default().fps_stats(), None);
 }
 
 #[test]

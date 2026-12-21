@@ -14,8 +14,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimeRing, History, JsonObject, Metric, Reading, Readings,
-    sha256_prefix, sha256_prefix_from_hex,
+    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, sha256_prefix,
+    sha256_prefix_from_hex,
 };
 use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -119,7 +119,7 @@ pub struct Session {
     audio_outbox: Vec<AudioCommand>,
     audio_report: Option<PlayerReport>,
     pub log: EventLog,
-    pub ring: FrameTimeRing,
+    pub frame_times: FrameTimes,
     pub costs: CostTable,
     pub history: History,
     pub readings: Readings,
@@ -152,7 +152,7 @@ impl Session {
             ))],
             audio_report: None,
             log: EventLog::default(),
-            ring: FrameTimeRing::new(),
+            frame_times: FrameTimes::default(),
             costs: CostTable::default(),
             history: History::default(),
             readings: Readings::default(),
@@ -312,6 +312,7 @@ impl Session {
         }
         if dt_ms >= PAUSE_MS {
             self.pauses = self.pauses.saturating_add(u32::from(!first));
+            self.frame_times.pause(dt_ms);
             self.steps = self.clock.advance(0);
             return self.steps;
         }
@@ -325,7 +326,7 @@ impl Session {
     }
 
     fn record_history(&mut self, dt_ms: f32, dropped: u64) {
-        self.ring.push(dt_ms);
+        self.frame_times.push(dt_ms);
         let readings = self.readings;
         let history = &mut self.history;
         history.record(Metric::FramePeriod, Ok(dt_ms));

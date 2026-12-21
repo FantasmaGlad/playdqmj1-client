@@ -37,7 +37,7 @@ impl Session {
             frame_index: self.frame_index,
             gpu_backend: gpu.map_or_else(|| NO_SURFACE.to_owned(), |g| g.backend.clone()),
             gpu_adapter: gpu.map_or_else(|| NO_SURFACE.to_owned(), |g| g.adapter.clone()),
-            fps: self.ring.fps_stats(),
+            fps: self.frame_times.fps_stats(),
             cpu_ms: self.last_cpu_ms,
             cpu_scope,
             gpu_ms: gpu.and_then(|g| g.gpu_ms),
