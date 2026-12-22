@@ -20,6 +20,7 @@ pub enum ExtractError {
     UnknownStream(usize),
     UnreadableFile(u16),
     Format(FormatError),
+    SequenceOutOfRange(usize),
     NoStreamPlayer(u8),
     StreamOutOfRange(usize),
     TooLarge,
@@ -32,6 +33,12 @@ impl fmt::Display for ExtractError {
             Self::UnknownStream(index) => write!(f, "no stream {index} in the sound archive"),
             Self::UnreadableFile(id) => write!(f, "sound file {id} is outside the archive"),
             Self::Format(err) => write!(f, "{err}"),
+            Self::SequenceOutOfRange(index) => {
+                write!(
+                    f,
+                    "sequence {index} has a volume or a player that does not exist"
+                )
+            }
             Self::NoStreamPlayer(player) => write!(f, "stream player {player} has no voice"),
             Self::StreamOutOfRange(index) => write!(f, "stream {index} does not fit its player"),
             Self::TooLarge => f.write_str("sequence data exceeds the 32 bit sample index"),

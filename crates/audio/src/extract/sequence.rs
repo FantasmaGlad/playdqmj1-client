@@ -35,10 +35,14 @@ pub fn extract_sequence<'r>(
         .flatten()
         .ok_or(unknown)?;
     let files = Files::new(index, read);
+    let summary = summary_of(sequence_id, info, files.player_voices(info.player_id));
+    if !summary.is_in_range() {
+        return Err(ExtractError::SequenceOutOfRange(sequence));
+    }
     let raw = files.file(info.file_id)?;
     let sseq = Sseq::parse(&raw).map_err(ExtractError::Format)?;
     let mut parts = SequenceParts {
-        summary: summary_of(sequence_id, info, files.player_voices(info.player_id)),
+        summary,
         bytecode: sseq.bytecode(),
         ..SequenceParts::default()
     };

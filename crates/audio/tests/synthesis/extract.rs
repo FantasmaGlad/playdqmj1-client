@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use playdqmj1_audio::{AudioCommand, AudioPlayer, ExtractError, PreparedSequence};
 
-use crate::archive::{Patch, Wave, sdat, sdat_with_bank};
+use crate::archive::{Patch, Place, Wave, pack, sbnk, sdat, sdat_with_bank, sseq, swar};
 use crate::{
     ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
     held_note, patch, render,
@@ -113,6 +113,47 @@ fn unusable_waves_and_unknown_sequences_are_reported() -> Result<(), ExtractErro
     }
     assert_eq!(index(4), None);
     assert_eq!(extract(&archive, 1), Err(ExtractError::UnknownSequence(1)));
+    Ok(())
+}
+
+fn placed(place: Place) -> Vec<u8> {
+    let files = [sseq(&held_note(BASE_KEY)), sbnk(&[]), swar(&[])];
+    pack(&files, place)
+}
+
+#[test]
+fn a_volume_or_a_player_out_of_range_is_named() {
+    let (loud, unknown) = (
+        Place {
+            volume: 128,
+            ..Place::default()
+        },
+        Place {
+            player: 32,
+            ..Place::default()
+        },
+    );
+    for place in [loud, unknown] {
+        let refused = extract(&placed(place), 0);
+        assert_eq!(refused, Err(ExtractError::SequenceOutOfRange(0)));
+    }
+}
+
+#[test]
+fn a_player_missing_from_the_list_leaves_every_voice_open() -> Result<(), String> {
+    const INFO: usize = 0x40;
+    const PLAYER_LIST: usize = INFO + 0x18;
+    let mut archive = placed(Place {
+        player: 1,
+        voices: 0b11,
+        ..Place::default()
+    });
+    let voices = |archive: &[u8]| extract(archive, 0).map(|sequence| sequence.summary().voices);
+    assert_eq!(voices(&archive), Ok(0b11));
+    let list = archive[PLAYER_LIST..].first_chunk().copied();
+    let list = INFO + u32::from_le_bytes(list.ok_or("no player list")?) as usize;
+    archive[list] = 1;
+    assert_eq!(voices(&archive), Ok(0));
     Ok(())
 }
 

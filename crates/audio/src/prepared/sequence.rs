@@ -120,7 +120,7 @@ impl Summary {
         }
     }
 
-    const fn is_in_range(&self) -> bool {
+    pub(crate) const fn is_in_range(&self) -> bool {
         self.volume <= LOUDEST && self.player < SEQUENCE_PLAYERS
     }
 }
