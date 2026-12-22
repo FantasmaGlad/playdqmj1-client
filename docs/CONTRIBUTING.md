@@ -35,7 +35,7 @@ cargo test --workspace --exclude playdqmj1-wasm --locked
 cargo deny check
 ```
 
-With a ROM of your own, `PLAYDQMJ1_ROM_EUR=game.nds cargo test --workspace --exclude playdqmj1-wasm --locked -- --include-ignored` runs the remaining tests.
+With a European ROM of your own, `PLAYDQMJ1_ROM_EUR=/roms/game.nds cargo test --workspace --exclude playdqmj1-wasm --locked -- --include-ignored` runs the remaining tests. The path is absolute.
 
 Commits follow Conventional Commits, in lower case, with a scope: `fix(engine): keep the last picture of a lost surface`.
 
