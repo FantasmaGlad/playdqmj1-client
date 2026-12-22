@@ -1,0 +1,155 @@
+use std::rc::Rc;
+
+use playdqmj1_engine::{
+    Display, Instance, Overlays, QualityPreset, Scene, SettingChange, Settings,
+};
+use playdqmj1_gfx::{AddressMode, Mat4, ModelId};
+
+use crate::models::{Quad, WHITE, camera, model, scene, texture};
+use crate::support::{Picture, Screen, display, picture};
+
+const ID: ModelId = ModelId { rom: 1, index: 0 };
+const PIXEL_ALIGNED_DISTANCE: f32 = 3.621_32;
+const TEXEL_PIXELS: usize = 8;
+
+fn draw(quad: Quad, clear: f64, quality: QualityPreset) -> Result<(Display, Picture), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (256, 192))?;
+    display.insert_model(ID, &model(&[quad])?);
+    let mut scene: Scene = scene(Some(camera(PIXEL_ALIGNED_DISTANCE)), None);
+    scene.params.clear = [clear; 3];
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    let settings = Settings::default().with(SettingChange::Quality(quality));
+    display.acquire(16.0);
+    display.render(&scene, settings, Overlays::default());
+    let picture = picture(&display, &screen)?;
+    assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok((display, picture))
+}
+
+fn pattern(size: u16, texel: impl Fn(u16, u16) -> [u8; 4]) -> Vec<u8> {
+    let rows = (0..size).flat_map(|y| (0..size).map(move |x| (x, y)));
+    rows.flat_map(|(x, y)| texel(x, y)).collect()
+}
+
+fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= tolerance)
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn transparent_texels_leave_no_dark_edge_in_any_quality() -> Result<(), String> {
+    let disc = pattern(16, |x, y| {
+        let (dx, dy) = (i32::from(x) * 2 - 15, i32::from(y) * 2 - 15);
+        if dx * dx + dy * dy < 140 {
+            [255; 4]
+        } else {
+            [0; 4]
+        }
+    });
+    for quality in QualityPreset::ALL {
+        let mut quad = Quad::plain(WHITE, 31);
+        quad.texture = Some(texture(1, 16, &disc));
+        let (_, over_white) = draw(quad.clone(), 1.0, quality)?;
+        let dark = over_white
+            .pixels
+            .iter()
+            .filter(|[red, green, blue, _]| *red.min(green).min(blue) < 253)
+            .count();
+        assert_eq!(dark, 0, "{quality:?}");
+        let (_, over_black) = draw(quad, 0.0, quality)?;
+        assert_eq!(over_black.at(128, 96), [255; 3], "{quality:?}");
+        assert_eq!(over_black.at(66, 34), [0; 3], "{quality:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn an_upscaled_texture_continues_across_its_repeated_border() -> Result<(), String> {
+    let stripes = pattern(8, |x, y| {
+        if (x + y) % 4 < 2 {
+            [240, 40, 40, 255]
+        } else {
+            [40, 40, 240, 255]
+        }
+    });
+    let mut quad = Quad::plain(WHITE, 31);
+    quad.material.address_s = AddressMode::Repeat;
+    quad.material.address_t = AddressMode::Repeat;
+    quad.texture = Some(texture(1, 8, &stripes));
+    let (_, repeated) = draw(quad.clone(), 0.0, QualityPreset::Ultra)?;
+    quad.material.address_s = AddressMode::Clamp;
+    let (_, clamped) = draw(quad, 0.0, QualityPreset::Ultra)?;
+    let mut torn = 0;
+    for y in 40..150 {
+        for x in 66..126 {
+            let shifted = |picture: &Picture| near(picture.at(x, y), picture.at(x + 64, y), 3);
+            assert!(shifted(&repeated), "{x} {y}");
+            torn += u32::from(!shifted(&clamped));
+        }
+    }
+    assert!(torn > 50, "{torn}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn an_upscaled_diagonal_is_sharp_and_a_ramp_stays_smooth() -> Result<(), String> {
+    let diagonal = pattern(16, |x, y| if x > y { [255; 4] } else { [0, 0, 0, 255] });
+    let mut quad = Quad::plain(WHITE, 31);
+    quad.texture = Some(texture(1, 16, &diagonal));
+    let (_, high) = draw(quad.clone(), 0.0, QualityPreset::High)?;
+    let (_, ultra) = draw(quad.clone(), 0.0, QualityPreset::Ultra)?;
+    let widest = |picture: &Picture| {
+        let blurred = |y: u32| {
+            (66..190)
+                .filter(|x| (13..=242).contains(&picture.at(*x, y)[0]))
+                .count()
+        };
+        (60..130).map(blurred).max()
+    };
+    let (high, ultra) = (widest(&high), widest(&ultra));
+    assert!(
+        high > Some(TEXEL_PIXELS) && ultra < Some(TEXEL_PIXELS),
+        "{high:?} {ultra:?}"
+    );
+    let ramp = pattern(16, |x, _| {
+        let level = (x * 16) as u8;
+        [level, level, level, 255]
+    });
+    quad.texture = Some(texture(2, 16, &ramp));
+    let (_, ramp) = draw(quad, 0.0, QualityPreset::Ultra)?;
+    for x in 72..180 {
+        let step = ramp.at(x + 1, 96)[0].abs_diff(ramp.at(x, 96)[0]);
+        assert!(step <= 5, "{x}: {step}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn textures_are_upscaled_over_several_frames_and_once() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (64, 48))?;
+    let gray = pattern(256, |x, y| [(x ^ y) as u8, 0, 0, 255]);
+    let quads: Vec<Quad> = (0..4)
+        .map(|id| {
+            let mut quad = Quad::plain(WHITE, 31);
+            quad.texture = Some(texture(id, 256, &gray));
+            quad
+        })
+        .collect();
+    display.insert_model(ID, &model(&quads)?);
+    let mut scene = scene(Some(camera(4.0)), None);
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    let mut textures = Vec::new();
+    for _ in 0..6 {
+        display.acquire(16.0);
+        display.render(&scene, Settings::default(), Overlays::default());
+        textures.push(display.report().ok_or("report")?.memory.textures);
+    }
+    let first = textures[0];
+    assert_eq!(textures, [0, 1, 2, 3, 3, 3].map(|more| first + more));
+    Ok(())
+}

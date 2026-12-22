@@ -3,14 +3,17 @@ use std::rc::Rc;
 use wgpu::util::DeviceExt;
 
 use crate::context::GpuContext;
-use crate::gpu_texture::{GpuTexture, TextureCache};
+use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey};
 use crate::model::{
     AddressMode, CullMode, Draw, IndexData, MaterialState, MaterialTexture, ModelMesh,
     OPAQUE_ALPHA, Skeleton,
 };
 use crate::pipeline::{
-    DsPipeline, FilterMode, MATERIAL_STRIDE, MaterialUniforms, Phase, PipelineKey, SamplerKey,
+    COLOR_TEXEL_BYTES, DsPipeline, FilterMode, MATERIAL_STRIDE, MaterialUniforms, Phase,
+    PipelineKey, SamplerKey,
 };
+
+const MIN_UPSCALE_COST: u64 = 1 << 14;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DrawStats {
@@ -27,15 +30,23 @@ pub struct GpuDraw {
 
 #[derive(Debug)]
 struct GpuMaterial {
+    key: Option<TextureKey>,
     texture: Rc<GpuTexture>,
+    upscaled: Option<Rc<GpuTexture>>,
     address_s: AddressMode,
     address_t: AddressMode,
 }
 
 impl GpuMaterial {
-    fn new(material: Option<&MaterialState>, texture: Rc<GpuTexture>) -> Self {
+    fn new(
+        material: Option<&MaterialState>,
+        key: Option<TextureKey>,
+        texture: Rc<GpuTexture>,
+    ) -> Self {
         Self {
+            key,
             texture,
+            upscaled: None,
             address_s: material.map_or(AddressMode::Clamp, |m| m.address_s),
             address_t: material.map_or(AddressMode::Clamp, |m| m.address_t),
         }
@@ -79,7 +90,11 @@ impl GpuModel {
         let materials = (0..=mesh.materials.len())
             .map(|index| {
                 let texture = cache.get(ctx, rom, texture_of(index));
-                GpuMaterial::new(mesh.materials.get(index), texture)
+                let key = texture_of(index).map(|texture| TextureKey {
+                    rom,
+                    id: texture.id,
+                });
+                GpuMaterial::new(mesh.materials.get(index), key, texture)
             })
             .collect();
         let (opaque, translucent) = gpu_draws(mesh, |material| {
@@ -132,6 +147,11 @@ impl GpuModel {
         filter: FilterMode,
     ) -> wgpu::BindGroup {
         let material = &self.materials[index];
+        let (texture, filter) = match (filter, &material.upscaled) {
+            (FilterMode::Detailed, Some(upscaled)) => (upscaled, filter),
+            (FilterMode::Detailed, None) => (&material.texture, FilterMode::LinearSmooth),
+            _ => (&material.texture, filter),
+        };
         let sampler = pipeline.sampler(
             &ctx.device,
             SamplerKey {
@@ -146,7 +166,7 @@ impl GpuModel {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&material.texture.view),
+                    resource: wgpu::BindingResource::TextureView(&texture.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -164,13 +184,41 @@ impl GpuModel {
         })
     }
 
-    pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size() + self.uniforms.size()
+    pub fn upscale_textures(
+        &mut self,
+        ctx: &GpuContext,
+        (pipeline, cache): (&mut DsPipeline, &mut TextureCache),
+        encoder: &mut wgpu::CommandEncoder,
+        cost: &mut u64,
+    ) {
+        for index in 0..self.materials.len() {
+            let material = &self.materials[index];
+            let (Some(key), None) = (material.key, &material.upscaled) else {
+                continue;
+            };
+            if *cost == 0 {
+                return;
+            }
+            let address = (material.address_s, material.address_t);
+            let sampler = SamplerKey {
+                address_s: address.0,
+                address_t: address.1,
+                filter: FilterMode::NearestDs,
+            };
+            let source = Rc::clone(&material.texture);
+            let upscaled = cache.upscaled(key, address, || {
+                let sampler = pipeline.sampler(&ctx.device, sampler);
+                let texels = source.bytes / COLOR_TEXEL_BYTES;
+                *cost = cost.saturating_sub(texels.max(MIN_UPSCALE_COST));
+                pipeline.upscaler.upscale(ctx, encoder, &source, &sampler)
+            });
+            self.materials[index].upscaled = Some(upscaled);
+            self.groups[index] = self.bind(ctx, pipeline, index, FilterMode::Detailed);
+        }
     }
 
-    pub fn texture_bytes(&self) -> u64 {
-        let textures = self.materials.iter().map(|material| &material.texture);
-        textures.map(|texture| texture.bytes).sum()
+    pub fn buffer_bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size() + self.uniforms.size()
     }
 
     pub fn bind_geometry(&self, pass: &mut wgpu::RenderPass<'_>) {

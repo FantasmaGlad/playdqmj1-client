@@ -14,13 +14,14 @@ pub mod surface;
 pub mod swapchain;
 pub mod targets;
 pub mod timing;
+pub mod upscale;
 
 pub use bytemuck;
 pub use camera::Camera;
 pub use context::{AdapterChoice, AdapterSummary, ContextError, GpuContext, backend_id};
 pub use errors::ErrorQueue;
 pub use gpu_model::{DrawStats, GpuDraw, GpuModel};
-pub use gpu_texture::{GpuTexture, TextureCache};
+pub use gpu_texture::{GpuTexture, TextureCache, TextureKey};
 pub use math::{Mat4, Vec3};
 pub use model::{
     AddressMode, Bounds, CullMode, Draw, IndexData, MaterialState, MaterialTexture,
@@ -44,4 +45,5 @@ pub use surface::{
 pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
 pub use targets::{MSAA_SAMPLES, SceneTarget, TargetSpec, supports_multisampling};
 pub use timing::{GpuTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms};
+pub use upscale::{UPSCALE_SHADER_WGSL, Upscaler};
 pub use wgpu;

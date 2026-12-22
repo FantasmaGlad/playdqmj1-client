@@ -155,8 +155,14 @@ impl Renderer {
         let descriptor = wgpu::CommandEncoderDescriptor {
             label: Some("ds_frame"),
         };
+        let mut encoder = self.ctx.device.create_command_encoder(&descriptor);
+        if filter == FilterMode::Detailed {
+            let ids = scene.instances.iter().map(|instance| instance.model);
+            self.models
+                .upscale_textures(&self.ctx, &mut self.pipeline, &mut encoder, ids);
+        }
         EncodedFrame {
-            encoder: self.ctx.device.create_command_encoder(&descriptor),
+            encoder,
             targets: Vec::new(),
         }
     }

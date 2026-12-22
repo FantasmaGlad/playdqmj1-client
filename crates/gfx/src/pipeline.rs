@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::math::Mat4;
 use crate::model::{AddressMode, CullMode, MAX_MODEL_MATRICES, MaterialState, Vertex};
+use crate::upscale::Upscaler;
 
 pub const DS_SHADER_WGSL: &str = include_str!("shader.wgsl");
 pub const COLOR_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -55,20 +56,21 @@ impl MaterialUniforms {
 pub enum FilterMode {
     NearestDs,
     LinearSmooth,
+    Detailed,
 }
 
 impl FilterMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NearestDs => "nearest",
-            Self::LinearSmooth => "linear",
+            Self::LinearSmooth | Self::Detailed => "linear",
         }
     }
 
     const fn wgpu(self) -> wgpu::FilterMode {
         match self {
             Self::NearestDs => wgpu::FilterMode::Nearest,
-            Self::LinearSmooth => wgpu::FilterMode::Linear,
+            Self::LinearSmooth | Self::Detailed => wgpu::FilterMode::Linear,
         }
     }
 }
@@ -106,6 +108,7 @@ pub struct PipelineKey {
     pub phase: Phase,
 }
 
+const ANISOTROPY: u16 = 8;
 const CULL_MODES: [CullMode; 3] = [CullMode::None, CullMode::Back, CullMode::Front];
 pub const VIEW_SLOTS: usize = 4;
 pub const MATERIAL_STRIDE: usize = 256;
@@ -127,6 +130,7 @@ pub struct DsPipeline {
     pub material_layout: wgpu::BindGroupLayout,
     pub palette_layout: wgpu::BindGroupLayout,
     pub format: wgpu::TextureFormat,
+    pub upscaler: Upscaler,
 }
 
 impl DsPipeline {
@@ -175,6 +179,7 @@ impl DsPipeline {
             material_layout,
             palette_layout,
             format: target_format,
+            upscaler: Upscaler::new(device),
         }
     }
 
@@ -229,7 +234,16 @@ impl DsPipeline {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: key.filter.wgpu(),
             min_filter: key.filter.wgpu(),
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            mipmap_filter: if key.filter == FilterMode::Detailed {
+                wgpu::MipmapFilterMode::Linear
+            } else {
+                wgpu::MipmapFilterMode::Nearest
+            },
+            anisotropy_clamp: if key.filter == FilterMode::Detailed {
+                ANISOTROPY
+            } else {
+                1
+            },
             ..wgpu::SamplerDescriptor::default()
         });
         self.samplers.push((key, sampler.clone()));

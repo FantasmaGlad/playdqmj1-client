@@ -5,7 +5,7 @@ use playdqmj1_core::formats::g3d::texture::Rgba8Image;
 use wgpu::util::DeviceExt;
 
 use crate::context::GpuContext;
-use crate::model::{MaterialTexture, TextureId};
+use crate::model::{AddressMode, MaterialTexture, TextureId};
 use crate::pipeline::{COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT};
 
 const WHITE_TEXEL: [u8; 4] = [0xFF; 4];
@@ -13,12 +13,21 @@ const WHITE_TEXEL: [u8; 4] = [0xFF; 4];
 #[derive(Debug)]
 pub struct GpuTexture {
     pub view: wgpu::TextureView,
+    pub width: u32,
+    pub height: u32,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureKey {
+    pub rom: u32,
+    pub id: TextureId,
 }
 
 #[derive(Debug)]
 pub struct TextureCache {
-    textures: HashMap<(u32, TextureId), Rc<GpuTexture>>,
+    textures: HashMap<TextureKey, Rc<GpuTexture>>,
+    upscaled: HashMap<(TextureKey, AddressMode, AddressMode), Rc<GpuTexture>>,
     white: Rc<GpuTexture>,
 }
 
@@ -31,6 +40,7 @@ impl TextureCache {
         };
         Self {
             textures: HashMap::new(),
+            upscaled: HashMap::new(),
             white: Rc::new(GpuTexture::upload(ctx, &white)),
         }
     }
@@ -46,18 +56,33 @@ impl TextureCache {
         };
         let cached = self
             .textures
-            .entry((rom, texture.id))
+            .entry(TextureKey {
+                rom,
+                id: texture.id,
+            })
             .or_insert_with(|| Rc::new(GpuTexture::upload(ctx, &texture.image)));
         Rc::clone(cached)
     }
 
+    pub fn upscaled(
+        &mut self,
+        key: TextureKey,
+        address: (AddressMode, AddressMode),
+        create: impl FnOnce() -> GpuTexture,
+    ) -> Rc<GpuTexture> {
+        let entry = self.upscaled.entry((key, address.0, address.1));
+        Rc::clone(entry.or_insert_with(|| Rc::new(create())))
+    }
+
     pub fn drop_unused(&mut self) {
+        self.upscaled
+            .retain(|_, texture| Rc::strong_count(texture) > 1);
         self.textures
             .retain(|_, texture| Rc::strong_count(texture) > 1);
     }
 
     pub fn len(&self) -> usize {
-        self.textures.len() + 1
+        self.textures.len() + self.upscaled.len() + 1
     }
 
     pub fn is_empty(&self) -> bool {
@@ -65,7 +90,8 @@ impl TextureCache {
     }
 
     pub fn bytes(&self) -> u64 {
-        let textures = self.textures.values().chain([&self.white]);
+        let textures = self.textures.values().chain(self.upscaled.values());
+        let textures = textures.chain([&self.white]);
         textures.map(|texture| texture.bytes).sum()
     }
 }
@@ -95,6 +121,8 @@ impl GpuTexture {
         );
         Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            width: size.width,
+            height: size.height,
             bytes: u64::from(size.width) * u64::from(size.height) * COLOR_TEXEL_BYTES,
         }
     }

@@ -6,3 +6,4 @@ mod scene;
 mod support;
 mod surface;
 mod timing;
+mod upscaling;

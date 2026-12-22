@@ -7,6 +7,7 @@ use crate::model::{MaterialTexture, ModelMesh};
 use crate::pipeline::{DsPipeline, FilterMode};
 
 const BUDGET_BYTES: u64 = 128 << 20;
+const UPSCALE_COST_PER_FRAME: u64 = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModelId {
@@ -74,6 +75,26 @@ impl ModelCache {
             model.set_filter(ctx, pipeline, filter);
         }
         true
+    }
+
+    pub fn upscale_textures(
+        &mut self,
+        ctx: &GpuContext,
+        pipeline: &mut DsPipeline,
+        encoder: &mut wgpu::CommandEncoder,
+        ids: impl Iterator<Item = ModelId>,
+    ) {
+        let mut cost = UPSCALE_COST_PER_FRAME;
+        for id in ids {
+            let model = self.entries.get_mut(&id);
+            if let Some(model) = model.and_then(|entry| entry.model.as_mut()) {
+                let shared = (&mut *pipeline, &mut self.textures);
+                model.upscale_textures(ctx, shared, encoder, &mut cost);
+            }
+        }
+        if cost < UPSCALE_COST_PER_FRAME {
+            self.evict();
+        }
     }
 
     pub fn get(&self, id: ModelId) -> Option<&GpuModel> {

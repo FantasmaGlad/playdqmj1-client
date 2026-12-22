@@ -244,9 +244,10 @@ impl Display {
         let Some(mode) = self.choose_output(settings) else {
             return FrameStats::default();
         };
-        let filter = match mode {
-            OutputMode::Classic => FilterMode::NearestDs,
-            OutputMode::Window { .. } => FilterMode::LinearSmooth,
+        let filter = match effective_quality(settings) {
+            QualityPreset::Classic => FilterMode::NearestDs,
+            QualityPreset::High => FilterMode::LinearSmooth,
+            QualityPreset::Ultra => FilterMode::Detailed,
         };
         let timed = self.measure_gpu || self.supersampling.is_measuring();
         let mut missing = Vec::new();

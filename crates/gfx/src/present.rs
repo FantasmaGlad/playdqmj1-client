@@ -16,6 +16,10 @@ pub struct PresentPipeline {
 
 impl PresentPipeline {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::with_shader(device, format, PRESENT_SHADER_WGSL)
+    }
+
+    pub fn with_shader(device: &wgpu::Device, format: wgpu::TextureFormat, shader: &str) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("present_layout"),
             entries: &[
@@ -46,7 +50,7 @@ impl PresentPipeline {
             })
         };
         Self {
-            pipeline: render_pipeline(device, &layout, format),
+            pipeline: render_pipeline(device, &layout, format, shader),
             layout,
             nearest: sampler("present_nearest", wgpu::FilterMode::Nearest),
             average: sampler("present_average", wgpu::FilterMode::Linear),
@@ -63,6 +67,15 @@ impl PresentPipeline {
             Scaling::Nearest => &self.nearest,
             Scaling::Average => &self.average,
         };
+        self.bind_sampled(device, picture, sampler)
+    }
+
+    pub fn bind_sampled(
+        &self,
+        device: &wgpu::Device,
+        picture: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("present_bg"),
             layout: &self.layout,
@@ -90,10 +103,11 @@ fn render_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
+    shader: &str,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("present_shader"),
-        source: wgpu::ShaderSource::Wgsl(PRESENT_SHADER_WGSL.into()),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("present_pipeline_layout"),
