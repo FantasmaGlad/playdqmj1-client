@@ -10,7 +10,7 @@ use crate::layout::{Window, screen_layout};
 use crate::output::{
     DrawnPicture, OutputMode, effective_quality, filter_of, output_mode, scene_passes,
 };
-use crate::renderer::{Renderer, WindowFrame};
+use crate::renderer::WindowFrame;
 use crate::scene::Scene;
 use crate::settings::{DisplayMode, QualityPreset, SettingKind, Settings, ValueId};
 use crate::stopwatch::Stopwatch;
@@ -168,7 +168,7 @@ impl Display {
             sizes: self.sizes(),
             other: settings.value_id(other),
             format: settings.format,
-            supersampling: self.supersampling.is_on(),
+            supersampling: self.supersamples(),
         }
     }
 
@@ -232,12 +232,12 @@ impl Display {
             let seen = self.comparisons.trial_readings;
             self.supersampling.observe(load, seen, None);
         }
-        let Some(limits) = self.renderer.as_ref().map(Renderer::limits) else {
+        let Some(limits) = self.limits() else {
             return;
         };
         let candidate = Candidate {
             screens: (settings.display, settings.format),
-            mode: output_mode(QualityPreset::Ultra, limits, self.supersampling.is_on()),
+            mode: output_mode(QualityPreset::Ultra, limits, self.supersamples()),
             filter: filter_of(QualityPreset::Ultra),
         };
         self.rehearse(scene, candidate, TRIAL);
@@ -249,7 +249,7 @@ impl Display {
         settings: Settings,
         conditions: Conditions,
     ) -> Option<Running> {
-        let limits = self.renderer.as_ref()?.limits();
+        let limits = self.limits()?;
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut values = [None; MAX_COMPARED_VALUES];
         for (value, change) in values.iter_mut().zip(kind.changes()) {
@@ -261,7 +261,7 @@ impl Display {
             let quality = effective_quality(settings);
             let candidate = Candidate {
                 screens: (settings.display, settings.format),
-                mode: output_mode(quality, limits, self.supersampling.is_on()),
+                mode: output_mode(quality, limits, self.supersamples()),
                 filter: filter_of(quality),
             };
             let known = candidates.iter().position(|other| *other == candidate);

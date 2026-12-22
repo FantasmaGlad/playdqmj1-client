@@ -1,14 +1,50 @@
 use std::rc::Rc;
 
+use playdqmj1_engine::diagnostics::cause;
 use playdqmj1_engine::{
-    DisplayMode, OutputMode, PictureFormat, Renderer, Window, WindowFrame, screen_layout,
+    Display, DisplayMode, Instance, OutputMode, Overlays, PictureFormat, QualityPreset, Renderer,
+    Scene, SettingChange, SettingKind, Settings, Window, WindowFrame, screen_layout,
 };
-use playdqmj1_gfx::{AdapterChoice, FilterMode, GpuContext, WindowSurface};
+use playdqmj1_gfx::{
+    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, TimingState, WindowSurface,
+};
 
-use crate::models::{camera, scene};
-use crate::support::{FORMAT, atlas, finish, swapchain};
+use crate::models::{Quad, RED, camera, model, scene};
+use crate::support::{FORMAT, Screen, atlas, display, finish, swapchain};
 
 const SIZE: (u32, u32) = (64, 48);
+const MOST_FRAMES: u32 = 20_000;
+
+fn weighing(display: &mut Display, index: u32, quads: usize) -> Result<Scene, String> {
+    let id = ModelId { rom: 1, index };
+    if !display.has_model(id) {
+        display.insert_model(id, &model(&vec![Quad::plain(RED, 31); quads])?);
+    }
+    let mut scene = scene(Some(camera(4.0)), Some(camera(4.0)));
+    scene.instances.push(Instance::new(id, Mat4::IDENTITY));
+    Ok(scene)
+}
+
+fn with(quality: QualityPreset) -> Settings {
+    Settings::default().with(SettingChange::Quality(quality))
+}
+
+fn frame(display: &mut Display, scene: &Scene, settings: Settings) {
+    display.acquire(16.0);
+    display.render(scene, settings, Overlays::default());
+}
+
+fn settle(display: &mut Display, scene: &Scene) -> Result<(), String> {
+    let ultra = with(QualityPreset::Ultra);
+    for frames in 0..MOST_FRAMES {
+        frame(display, scene, ultra);
+        if frames > 3 && display.gpu_timing() == Some(TimingState::Idle) {
+            return Ok(());
+        }
+        std::thread::yield_now();
+    }
+    Err(format!("never settled, {:?}", display.take_events()))
+}
 
 const fn window(samples: u32, scale: u32) -> OutputMode {
     OutputMode::Window { samples, scale }
@@ -62,5 +98,41 @@ fn a_scale_already_drawn_at_this_size_creates_no_target() -> Result<(), String> 
     assert_eq!(draw(window(4, 1), SIZE)?, single);
     draw(window(4, 2), SIZE)?;
     assert_eq!(draw(window(1, 1), SIZE)?.0, single.0 - 1);
+    Ok(())
+}
+
+fn too_wide(display: &Display) -> Result<(u32, u32), String> {
+    let limits = display.context().ok_or("device")?.device.limits();
+    Ok((limits.max_texture_dimension_2d / 2 + 8, 4))
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_window_enlarged_in_high_is_never_doubled_nor_priced_doubled() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), SIZE)?;
+    let scene = weighing(&mut display, 0, 1)?;
+    settle(&mut display, &scene)?;
+    let (width, height) = too_wide(&display)?;
+    let high = with(QualityPreset::High);
+    frame(&mut display, &scene, high);
+    display.resize(Window::Main, width, height);
+    display.compare(Some(SettingKind::Quality));
+    for _ in 0..MOST_FRAMES {
+        if display.costs().quality.is_some() {
+            break;
+        }
+        frame(&mut display, &scene, high);
+        std::thread::yield_now();
+    }
+    let line = display.costs().quality.ok_or("no costs")?;
+    assert_eq!(line.supersampling_gap, Some(cause::PICTURE_TOO_LARGE));
+    let ultra = line.values[2]
+        .ok_or("not measured")?
+        .map_err(str::to_owned)?;
+    assert_eq!(ultra.picture.drawn, (width, height));
+    display.compare(None);
+    frame(&mut display, &scene, with(QualityPreset::Ultra));
+    assert_eq!(display.output(), Some(window(4, 1)));
+    assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
 }

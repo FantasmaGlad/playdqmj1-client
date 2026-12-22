@@ -1,3 +1,5 @@
+use crate::output::OutputLimits;
+
 const BUDGET_MS: f32 = 4.0;
 const SETTLE_SAMPLES: u32 = 10;
 const TRIAL_SAMPLES: usize = 31;
@@ -56,6 +58,10 @@ impl Default for Supersampling {
 impl Supersampling {
     pub const fn is_on(&self) -> bool {
         matches!(self.trial, Trial::Double | Trial::Done { double: true })
+    }
+
+    pub fn doubles(&self, limits: OutputLimits, sizes: [Option<(u32, u32)>; 2]) -> bool {
+        self.is_on() && limits.allow_supersampling(sizes)
     }
 
     pub const fn is_measuring(&self) -> bool {

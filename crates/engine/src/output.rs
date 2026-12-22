@@ -22,6 +22,11 @@ pub struct OutputLimits {
 }
 
 impl OutputLimits {
+    pub fn allow_supersampling(self, sizes: [Option<(u32, u32)>; 2]) -> bool {
+        let mut sizes = sizes.into_iter().flatten();
+        sizes.all(|size| self.allows_supersampling(size))
+    }
+
     pub fn allows_supersampling(self, (width, height): (u32, u32)) -> bool {
         let (width, height) = (u64::from(width) * 2, u64::from(height) * 2);
         width.max(height) <= u64::from(self.max_texture_size)

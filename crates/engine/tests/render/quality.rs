@@ -168,6 +168,22 @@ fn a_gpu_that_gave_no_time_is_asked_again_for_the_next_load() {
 }
 
 #[test]
+fn a_doubled_picture_stops_at_the_sizes_the_limits_allow() {
+    let mut trial = Supersampling::default();
+    settle(&mut trial, weighing(700), &mut 0, [1.0, 1.0]);
+    assert!(trial.is_on());
+    for (sizes, doubled) in [
+        (SIZES, true),
+        ([Some((1_920, 1_080)), None], true),
+        ([Some((2_100, 1_100)), None], false),
+        ([Some((1_280, 720)), Some((2_100, 1_100))], false),
+        ([Some((4_097, 8)), None], false),
+    ] {
+        assert_eq!(trial.doubles(LIMITS, sizes), doubled, "{sizes:?}");
+    }
+}
+
+#[test]
 fn another_picture_size_is_another_load() {
     let load = |main, second| Load {
         sizes: [Some(main), second],

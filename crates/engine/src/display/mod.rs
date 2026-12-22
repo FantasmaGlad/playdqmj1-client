@@ -18,7 +18,7 @@ use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
-use crate::output::{OutputMode, effective_quality, filter_of, output_mode};
+use crate::output::{OutputLimits, OutputMode, effective_quality, filter_of, output_mode};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
@@ -230,7 +230,9 @@ impl Display {
         };
         let quality = effective_quality(settings);
         let filter = filter_of(quality);
-        let tried = quality == QualityPreset::Ultra && self.supersampling.is_measuring();
+        let tried = quality == QualityPreset::Ultra
+            && self.supersampling.is_measuring()
+            && self.fits_supersampling();
         let timed = self.measure_gpu || tried;
         let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
@@ -271,12 +273,18 @@ impl Display {
         [self.main.size(), self.secondary.size()]
     }
 
+    fn limits(&self) -> Option<OutputLimits> {
+        self.renderer.as_ref().map(Renderer::limits)
+    }
+
     fn fits_supersampling(&self) -> bool {
-        let Some(limits) = self.renderer.as_ref().map(Renderer::limits) else {
-            return false;
-        };
-        let mut sizes = self.sizes().into_iter().flatten();
-        sizes.all(|size| limits.allows_supersampling(size))
+        self.limits()
+            .is_some_and(|limits| limits.allow_supersampling(self.sizes()))
+    }
+
+    fn supersamples(&self) -> bool {
+        self.limits()
+            .is_some_and(|limits| self.supersampling.doubles(limits, self.sizes()))
     }
 
     fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
@@ -288,8 +296,6 @@ impl Display {
             let load = self.load();
             self.supersampling
                 .observe(load, timer.readings(), timer.last_ms());
-        } else if quality == QualityPreset::Ultra {
-            self.supersampling.stop();
         }
         if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
         {
@@ -299,7 +305,7 @@ impl Display {
                 "ultra: no 4x multisampling on {format:?}, one sample per pixel"
             ));
         }
-        let mode = output_mode(quality, limits, self.supersampling.is_on());
+        let mode = output_mode(quality, limits, self.supersamples());
         self.output = Some(mode);
         Some(mode)
     }
