@@ -32,7 +32,7 @@ Only the latest release of each repository receives fixes. Until the first relea
 
 ## Scope
 
-Covered: the latest release and the main branch of every PlayDQMJ1 repository, the game page and portal at play.dqmj1.wiki, the PvP server, the public API, security.dqmj1.wiki and the release workflows.
+Covered: the latest release and the main branch of every PlayDQMJ1 repository, the game page and portal at play.dqmj1.wiki, the PvP server, the public API, dqmj1.wiki, security.dqmj1.wiki and the release workflows.
 
 Not covered: denial of service tests, access to the data of other players, social engineering, scanner findings without a demonstrated effect, and flaws of the original game or console.
 
