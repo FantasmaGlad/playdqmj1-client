@@ -1,3 +1,4 @@
+mod redraws;
 mod rom_source;
 mod surfaces;
 
@@ -9,13 +10,14 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Cadence, Display, DisplayConfig, Key, KeyPress, PlatformReport, ScreenRate,
-    SequenceJob, SequenceStep, Session, SettingChange, Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, SequenceJob,
+    SequenceStep, Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
+use crate::redraws::Redraws;
 use crate::rom_source::JsRomSource;
 use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
 
@@ -34,10 +36,7 @@ pub struct PlayDqmj1Session {
     width: u32,
     height: u32,
     dpi_scale: f32,
-    cadence: Cadence,
-    clock: Duration,
-    held_ms: f32,
-    screen_rate: ScreenRate,
+    redraws: Redraws,
 }
 
 #[wasm_bindgen]
@@ -78,10 +77,7 @@ impl PlayDqmj1Session {
             width: 1280,
             height: 720,
             dpi_scale: 1.0,
-            cadence: Cadence::default(),
-            clock: Duration::ZERO,
-            held_ms: 0.0,
-            screen_rate: ScreenRate::default(),
+            redraws: Redraws::default(),
         }
     }
 
@@ -190,7 +186,7 @@ impl PlayDqmj1Session {
         self.height = height.max(1);
         let dpi_scale = dpi_scale.max(0.5);
         if dpi_scale.to_bits() != self.dpi_scale.to_bits() {
-            self.screen_rate.forget();
+            self.redraws.forget_screen();
         }
         self.dpi_scale = dpi_scale;
         if let Some(display) = self.display.as_mut() {
@@ -205,8 +201,8 @@ impl PlayDqmj1Session {
     }
 
     pub fn tick_frame(&mut self, dt_ms: f32) -> bool {
-        self.screen_rate.follow(dt_ms);
-        let Some(dt_ms) = self.due_after(dt_ms) else {
+        let limit = self.frontend.session.settings().limit;
+        let Some(dt_ms) = self.redraws.due_after(dt_ms, limit) else {
             return false;
         };
         let surface = self.surface_stats();
@@ -217,7 +213,7 @@ impl PlayDqmj1Session {
         if self.canvas.as_ref().is_some_and(WatchedCanvas::is_lost) {
             display.lose_device(CONTEXT_LOST);
         }
-        display.set_refresh_hz(self.screen_rate.hertz());
+        display.set_refresh_hz(self.redraws.screen_hz());
         let clock = web_sys::window().and_then(|window| window.performance());
         match clock.as_ref() {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
@@ -332,19 +328,6 @@ impl PlayDqmj1Session {
 }
 
 impl PlayDqmj1Session {
-    fn due_after(&mut self, dt_ms: f32) -> Option<f32> {
-        let callback = Duration::try_from_secs_f32(dt_ms / 1_000.0).unwrap_or_default();
-        self.clock += callback;
-        self.held_ms += dt_ms;
-        let limit = self.frontend.session.settings().limit;
-        let early = self.cadence.wait(limit, self.clock, callback / 2);
-        if early.is_some() {
-            return None;
-        }
-        self.cadence.drawn(self.clock);
-        Some(core::mem::take(&mut self.held_ms))
-    }
-
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
     }
