@@ -40,8 +40,8 @@ pub use pipeline::{
 };
 pub use present::{PRESENT_SHADER_WGSL, PresentPipeline, Scaling};
 pub use surface::{
-    SurfaceCounters, SurfaceError, SurfaceFormat, WindowSurface, present_mode_id, select_format,
-    select_present_mode,
+    FRAME_LATENCY, SurfaceCounters, SurfaceError, SurfaceFormat, WindowSurface, present_mode_id,
+    select_format, select_present_mode,
 };
 pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
 pub use targets::{MSAA_SAMPLES, SceneTarget, TargetSpec, supports_multisampling};

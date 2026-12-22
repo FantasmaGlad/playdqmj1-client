@@ -1,4 +1,4 @@
-use playdqmj1_gfx::{FilterMode, ModelId, TimingState};
+use playdqmj1_gfx::{FRAME_LATENCY, FilterMode, ModelId, TimingState};
 
 use super::Display;
 use crate::comparison::Comparison;
@@ -53,6 +53,7 @@ pub(super) struct Comparisons {
     measured: [Option<Conditions>; SettingKind::COMPARED.len()],
     running: Option<Running>,
     trial_readings: u64,
+    undrawn: u32,
 }
 
 impl Comparisons {
@@ -110,14 +111,22 @@ impl Display {
         &self.comparisons.costs
     }
 
-    fn stop_comparison(&mut self) {
+    pub(super) fn stop_comparison(&mut self) {
         self.comparisons.running = None;
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.end_rehearsals();
         }
     }
 
+    pub(super) fn wait_to_compare(&mut self) {
+        self.comparisons.undrawn = self.comparisons.undrawn.saturating_add(1);
+        if self.comparisons.undrawn > FRAME_LATENCY {
+            self.stop_comparison();
+        }
+    }
+
     pub(super) fn continue_comparison(&mut self, scene: &Scene, settings: Settings) {
+        self.comparisons.undrawn = 0;
         let wanted = self.comparisons.wanted;
         if scene.instances.is_empty() {
             self.comparisons.reset();
@@ -126,7 +135,7 @@ impl Display {
             self.stop_comparison();
             return;
         };
-        if self.drawn.is_empty() || !self.missing.is_empty() {
+        if !self.missing.is_empty() {
             return;
         }
         self.collect_samples();

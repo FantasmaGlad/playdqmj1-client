@@ -174,6 +174,9 @@ impl Display {
             Window::Secondary => &mut self.secondary,
         };
         slot.resize(ctx, width, height);
+        if self.sizes().into_iter().flatten().all(is_empty) {
+            self.stop_comparison();
+        }
     }
 
     pub fn set_unlocked(&mut self, unlocked: bool) {
@@ -218,6 +221,7 @@ impl Display {
     ) -> FrameStats {
         self.sync(settings);
         if !self.has_frame() {
+            self.wait_to_compare();
             return FrameStats::default();
         }
         let Some(mode) = self.choose_output(settings) else {
@@ -381,4 +385,8 @@ impl Display {
             Window::Secondary => &mut self.secondary,
         }
     }
+}
+
+const fn is_empty((width, height): (u32, u32)) -> bool {
+    width == 0 || height == 0
 }

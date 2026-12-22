@@ -2,6 +2,7 @@ use crate::context::GpuContext;
 use crate::swapchain::{Acquired, Swapchain, SwapchainFrame};
 
 const ACQUIRE_ATTEMPTS: u32 = 2;
+pub const FRAME_LATENCY: u32 = 2;
 const SUBOPTIMAL_INTERVAL_MS: f32 = 1_000.0;
 const DS_FORMATS: [wgpu::TextureFormat; 2] = [
     wgpu::TextureFormat::Bgra8Unorm,
@@ -124,7 +125,7 @@ impl WindowSurface {
             width: width.max(1),
             height: height.max(1),
             present_mode: select_present_mode(&caps, unlocked),
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: FRAME_LATENCY,
             alpha_mode,
             view_formats: if format.view == format.storage {
                 Vec::new()

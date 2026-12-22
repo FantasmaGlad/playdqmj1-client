@@ -9,7 +9,7 @@ use playdqmj1_engine::{
 use playdqmj1_gfx::{Mat4, ModelId, TimingState};
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
-use crate::support::{Screen, display, picture, source};
+use crate::support::{Fault, Screen, display, picture, source};
 
 const ID: ModelId = ModelId { rom: 1, index: 0 };
 const MOST_FRAMES: u32 = 2_000;
@@ -248,5 +248,41 @@ fn a_gpu_time_that_always_fails_ends_the_comparison_with_its_cause() -> Result<(
         }
         assert_eq!(display.gpu_timing(), Some(TimingState::Idle));
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_comparison_returns_its_memory_once_no_image_is_shown() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (320, 240))?;
+    let scene = filled(&mut display, ID)?;
+    let high = with(QualityPreset::High);
+    let line = Some(SettingKind::Quality);
+    frame(&mut display, &scene, high, None);
+    let before = memory(&display);
+    let compare = |display: &mut Display| {
+        frame(display, &scene, high, line);
+        memory(display) > before
+    };
+    let skip = |count| {
+        let mut faults = screen.faults.borrow_mut();
+        faults.extend([Fault::Skipped].repeat(count));
+    };
+    for _ in 0..3 {
+        assert!(compare(&mut display));
+        display.resize(Window::Main, 0, 0);
+        assert_eq!(memory(&display), before);
+        assert!(!compare(&mut display));
+        display.resize(Window::Main, 320, 240);
+        assert!(compare(&mut display));
+        skip(2);
+        assert!(compare(&mut display) && compare(&mut display));
+        assert!(compare(&mut display));
+        skip(3);
+        assert!(compare(&mut display) && compare(&mut display));
+        assert!(!compare(&mut display));
+    }
+    assert_eq!(display.costs().quality, None);
     Ok(())
 }
