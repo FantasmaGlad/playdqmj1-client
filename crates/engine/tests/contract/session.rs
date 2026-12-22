@@ -18,7 +18,7 @@ pub fn presented_report() -> PlatformReport {
         target: "wasm32",
         cpu_scope: "tick_frame",
         gpu: Some(GpuReport {
-            backend: String::from("BrowserWebGpu"),
+            backend: String::from("webgpu"),
             adapter: String::new(),
             gpu_ms: None,
             timing: "pending",

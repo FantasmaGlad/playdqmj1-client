@@ -17,7 +17,8 @@ pub const fn timing_id(state: TimingState) -> &'static str {
     match state {
         TimingState::Measured => "timestamp_query",
         TimingState::Idle | TimingState::Pending => "pending",
-        TimingState::Failed | TimingState::Unsupported => "unsupported",
+        TimingState::Failed => "failed",
+        TimingState::Unsupported => "unsupported",
     }
 }
 

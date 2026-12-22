@@ -57,6 +57,7 @@ pub mod cause {
     pub const NO_SURFACE: &str = "no_surface";
     pub const PENDING: &str = "pending";
     pub const UNSUPPORTED: &str = "unsupported";
+    pub const FAILED: &str = "failed";
     pub const NOT_EXPOSED: &str = "not_exposed";
     pub const NO_ROM: &str = "no_rom";
     pub const NO_MODEL: &str = "no_model";
@@ -66,7 +67,7 @@ pub mod cause {
     pub const NATIVE_TARGET: &str = "native_target";
     pub const F3_CLOSED: &str = "f3_closed";
 
-    const OWN: [&str; 16] = [
+    const OWN: [&str; 17] = [
         NO_FRAME,
         AFTER_PAUSE,
         NOT_ENOUGH_FRAMES,
@@ -76,6 +77,7 @@ pub mod cause {
         NO_SURFACE,
         PENDING,
         UNSUPPORTED,
+        FAILED,
         NOT_EXPOSED,
         NO_ROM,
         NO_MODEL,

@@ -26,11 +26,23 @@ fn the_time_of_a_frame_adds_every_window_and_rejects_reversed_ticks() {
 }
 
 #[test]
-fn a_failed_measure_has_another_identifier_than_a_pending_one() {
-    assert_ne!(
-        timing_id(TimingState::Failed),
-        timing_id(TimingState::Pending)
-    );
+fn a_measure_that_failed_is_neither_pending_nor_unsupported() {
+    let ids = [
+        TimingState::Measured,
+        TimingState::Idle,
+        TimingState::Pending,
+        TimingState::Failed,
+        TimingState::Unsupported,
+    ]
+    .map(timing_id);
+    let expected = [
+        "timestamp_query",
+        "pending",
+        "pending",
+        "failed",
+        "unsupported",
+    ];
+    assert_eq!(ids, expected);
 }
 
 fn frames(display: &mut Display, session: &Session, count: u32) {

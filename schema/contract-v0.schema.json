@@ -129,6 +129,7 @@
             "no_surface",
             "pending",
             "unsupported",
+            "failed",
             "not_exposed",
             "no_rom",
             "no_model",
@@ -231,6 +232,16 @@
           "type": [
             "string",
             "null"
+          ],
+          "enum": [
+            "webgpu",
+            "webgl2",
+            "vulkan",
+            "metal",
+            "dx12",
+            "gles",
+            "noop",
+            null
           ]
         },
         "gpu_adapter": {
@@ -322,6 +333,7 @@
             "timestamp_query",
             "pending",
             "unsupported",
+            "failed",
             "no_surface"
           ]
         },
@@ -793,7 +805,16 @@
       "type": "object",
       "properties": {
         "backend": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "webgpu",
+            "webgl2",
+            "vulkan",
+            "metal",
+            "dx12",
+            "gles",
+            "noop"
+          ]
         },
         "adapter": {
           "type": "string"

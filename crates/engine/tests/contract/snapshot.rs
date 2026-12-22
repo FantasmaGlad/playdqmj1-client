@@ -4,8 +4,10 @@ use playdqmj1_engine::diagnostics::{
     AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure,
     ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
-use playdqmj1_engine::{PlatformReport, Session, SettingChange, Settings, VsyncMode};
-use playdqmj1_gfx::{SurfaceCounters, present_mode_id, select_present_mode, wgpu};
+use playdqmj1_engine::{PlatformReport, Session, SettingChange, Settings, VsyncMode, timing_id};
+use playdqmj1_gfx::{
+    SurfaceCounters, TimingState, backend_id, present_mode_id, select_present_mode, wgpu,
+};
 use serde_json::Value;
 
 use crate::schema::{assert_valid, schema};
@@ -16,7 +18,7 @@ fn measured_platform() -> PlatformReport {
         target: "wasm32",
         cpu_scope: "tick_frame",
         gpu: Some(GpuReport {
-            backend: String::from("BrowserWebGpu"),
+            backend: String::from("webgpu"),
             adapter: String::from("GPU \"Test\""),
             gpu_ms: Some(0.75),
             timing: "timestamp_query",
@@ -333,15 +335,63 @@ fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String>
 
 #[test]
 fn schema_lists_exactly_the_snapshot_causes() -> Result<(), String> {
+    let causes = listed("/$defs/unavailable_field/properties/cause/enum")?;
+    let every: Vec<&str> = cause::snapshot().collect();
+    assert_eq!(causes, ids(&every));
+    Ok(())
+}
+
+fn listed(pointer: &str) -> Result<Vec<Option<String>>, String> {
     let root = schema()?;
-    let causes = root.pointer("/$defs/unavailable_field/properties/cause/enum");
-    let listed: Vec<&str> = causes
-        .and_then(Value::as_array)
-        .ok_or("no cause list")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(listed, cause::snapshot().collect::<Vec<&str>>());
+    let values = root.pointer(pointer).and_then(Value::as_array);
+    let values = values.ok_or_else(|| format!("no list at {pointer}"))?;
+    let ids = values.iter().map(|value| value.as_str().map(str::to_owned));
+    Ok(ids.collect())
+}
+
+fn ids(expected: &[&str]) -> Vec<Option<String>> {
+    let ids = expected.iter().map(|id| Some((*id).to_owned()));
+    ids.collect()
+}
+
+#[test]
+fn the_schema_lists_every_gpu_backend_and_every_timing_state() -> Result<(), String> {
+    use wgpu::Backend::{BrowserWebGpu, Dx12, Gl, Metal, Noop, Vulkan};
+    let backends = [BrowserWebGpu, Vulkan, Metal, Dx12, Gl, Noop].map(backend_id);
+    let mut every = vec!["webgpu", "webgl2"];
+    every.extend(&backends[1..]);
+    assert_eq!(backends[0], every[0]);
+    assert_eq!(
+        listed("/$defs/gpu_summary/properties/backend/enum")?,
+        ids(&every)
+    );
+    let mut nullable = ids(&every);
+    nullable.push(None);
+    let snapshot = "/$defs/debug_snapshot/properties";
+    assert_eq!(listed(&format!("{snapshot}/gpu_backend/enum"))?, nullable);
+    let states = [
+        TimingState::Measured,
+        TimingState::Pending,
+        TimingState::Unsupported,
+        TimingState::Failed,
+    ]
+    .map(timing_id);
+    let mut every = states.to_vec();
+    every.push(cause::NO_SURFACE);
+    assert_eq!(listed(&format!("{snapshot}/gpu_timing/enum"))?, ids(&every));
+    Ok(())
+}
+
+#[test]
+fn a_failed_gpu_measure_is_null_with_the_cause_failed() -> Result<(), String> {
+    let mut snapshot = measured_snapshot(Ok(FULL_FPS));
+    if let Some(gpu) = snapshot.platform.gpu.as_mut() {
+        (gpu.gpu_ms, gpu.timing) = (None, timing_id(TimingState::Failed));
+    }
+    let json = snapshot.to_json();
+    assert_eq!(assert_gaps_match_nulls(&json)?, 1);
+    assert!(json.contains("\"gpu_timing\":\"failed\""), "{json}");
+    assert!(json.contains("{\"field\":\"gpu_ms\",\"cause\":\"failed\"}"));
     Ok(())
 }
 
@@ -361,11 +411,9 @@ fn the_schema_lists_every_present_mode_a_surface_can_select() -> Result<(), Stri
     ]
     .map(present_mode_id);
     assert_eq!(selected, ["fifo", "immediate", "mailbox", "fifo"]);
-    let root = schema()?;
-    let modes = root.pointer("/$defs/debug_snapshot/properties/present_mode/enum");
-    let modes = modes.and_then(Value::as_array).ok_or("no mode list")?;
-    let listed: Vec<Option<&str>> = modes.iter().map(Value::as_str).collect();
-    let expected = [Some("fifo"), Some("immediate"), Some("mailbox"), None];
-    assert_eq!(listed, expected);
+    let mut nullable = ids(&selected[..3]);
+    nullable.push(None);
+    let modes = listed("/$defs/debug_snapshot/properties/present_mode/enum")?;
+    assert_eq!(modes, nullable);
     Ok(())
 }
