@@ -90,8 +90,12 @@ impl Canvas {
         })
     }
 
+    fn prepare(&mut self, quads: &[OverlayQuad], size: (u32, u32)) {
+        self.layer.prepare(&self.ctx, quads, size);
+    }
+
     fn draw(&mut self, quads: &[OverlayQuad]) -> Result<Vec<[u8; 4]>, String> {
-        self.layer.prepare(&self.ctx, quads, (WIDTH, HEIGHT));
+        self.prepare(quads, (WIDTH, HEIGHT));
         let device = &self.ctx.device;
         let view = self
             .texture
@@ -164,6 +168,18 @@ fn every_change_of_the_quads_reaches_the_picture() -> Result<(), String> {
         ("quads again", &grown),
     ] {
         assert!(canvas.draw(quads)? == expected(quads), "{step}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_same_quads_follow_another_size_of_the_window() -> Result<(), String> {
+    let mut canvas = Canvas::new()?;
+    let quads: Vec<OverlayQuad> = (0..40).map(|cell| quad(cell, 200)).collect();
+    for size in [(WIDTH / 2, HEIGHT / 2), (WIDTH, HEIGHT / 4), (900, 700)] {
+        canvas.prepare(&quads, size);
+        assert!(canvas.draw(&quads)? == expected(&quads), "{size:?}");
     }
     Ok(())
 }

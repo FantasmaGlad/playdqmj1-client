@@ -368,7 +368,7 @@ impl DsPipeline {
                     format: self.format,
                     blend: (key.phase == Phase::Blended)
                         .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: wgpu::ColorWrites::COLOR,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),

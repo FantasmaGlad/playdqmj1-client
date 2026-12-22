@@ -7,11 +7,18 @@ use playdqmj1_engine::{
 const SCREEN_MS: f32 = 1_000.0 / 60.0;
 const WHOLE: &str = "100%";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Timed {
+    Never,
+    WhenAsked,
+    Always,
+}
+
 struct Machine {
     auto: AutoResolution,
     target_ms: f32,
     paced: bool,
-    timed: bool,
+    timed: Timed,
     changes: Vec<(f32, &'static str)>,
     clock_ms: f32,
 }
@@ -22,7 +29,7 @@ impl Machine {
             auto: AutoResolution::default(),
             target_ms,
             paced,
-            timed: true,
+            timed: Timed::WhenAsked,
             changes: Vec::new(),
             clock_ms: 0.0,
         }
@@ -33,10 +40,15 @@ impl Machine {
         let gpu_ms = whole_gpu_ms * before.pixels();
         let least = if self.paced { self.target_ms } else { 0.0 };
         let period_ms = cpu_ms.max(gpu_ms).max(least);
+        let is_timed = match self.timed {
+            Timed::Never => false,
+            Timed::WhenAsked => self.auto.needs_gpu(),
+            Timed::Always => true,
+        };
         let load = FrameLoad {
             period_ms,
             cpu_ms: Some(cpu_ms),
-            gpu_ms: (self.timed && self.auto.needs_gpu()).then_some(gpu_ms),
+            gpu_ms: is_timed.then_some(gpu_ms),
         };
         self.auto.observe(self.target_ms, load);
         self.clock_ms += period_ms;
@@ -62,7 +74,8 @@ impl Machine {
 
 #[test]
 fn a_steady_load_settles_once_and_a_held_rate_changes_nothing() {
-    for paced in [true, false] {
+    let clocks = [Timed::WhenAsked, Timed::Always];
+    for (paced, timed) in clocks.into_iter().flat_map(|t| [(true, t), (false, t)]) {
         for (whole_gpu_ms, settled) in [
             (0.3, WHOLE),
             (8.0, WHOLE),
@@ -74,6 +87,7 @@ fn a_steady_load_settles_once_and_a_held_rate_changes_nothing() {
             (200.0, "50%"),
         ] {
             let mut machine = Machine::new(SCREEN_MS, paced);
+            machine.timed = timed;
             machine.run(600.0, |_| (0.2, whole_gpu_ms));
             assert_eq!(machine.auto.scale().label(), settled, "{whole_gpu_ms} ms");
             assert_eq!(machine.after(20.0), 0, "{:?}", machine.changes);
@@ -122,13 +136,24 @@ fn one_long_image_changes_nothing() {
 }
 
 #[test]
+fn a_window_hidden_again_and_again_changes_nothing() {
+    let mut machine = Machine::new(SCREEN_MS, true);
+    machine.timed = Timed::Always;
+    for _ in 0..50 {
+        machine.run(0.3, |_| (2.0, 15.8));
+        machine.frame(3_000.0, 15.8);
+    }
+    assert_eq!(machine.changes, []);
+}
+
+#[test]
 fn nothing_drops_when_the_processor_is_slow_or_the_gpu_is_not_timed() {
     let mut machine = Machine::new(SCREEN_MS, false);
     machine.run(60.0, |_| (30.0, 5.0));
     machine.run(60.0, |_| (30.0, 25.0));
     assert_eq!(machine.changes, []);
     let mut machine = Machine::new(SCREEN_MS, false);
-    machine.timed = false;
+    machine.timed = Timed::Never;
     machine.run(60.0, |_| (2.0, 40.0));
     assert_eq!(machine.changes, []);
     let mut auto = AutoResolution::default();

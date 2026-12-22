@@ -20,6 +20,8 @@ struct Palette {
     matrices: array<mat4x4<f32>, 256>,
 }
 
+const WIDEST_EDGE: f32 = 0.75;
+
 @group(0) @binding(0)
 var<uniform> view: View;
 
@@ -102,7 +104,7 @@ fn fs_opaque(input: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_opaque_covered(input: VertexOut) -> @location(0) vec4<f32> {
     let texel = textureSample(material_texture, material_sampler, input.uv);
-    let coverage = clamp((texel.a - 0.5) / max(fwidth(texel.a), 0.0001) + 0.5, 0.0, 1.0);
+    let coverage = clamp((texel.a - 0.5) / clamp(fwidth(texel.a), 0.0001, WIDEST_EDGE) + 0.5, 0.0, 1.0);
     if coverage <= 0.0 {
         discard;
     }
