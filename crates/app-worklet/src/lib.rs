@@ -14,12 +14,16 @@ pub struct WorkletPlayer {
 #[wasm_bindgen]
 impl WorkletPlayer {
     #[wasm_bindgen(constructor)]
-    pub fn new(sample_rate: u32) -> Self {
-        Self {
-            player: AudioPlayer::new(sample_rate),
+    pub fn new(sample_rate: u32) -> Result<Self, String> {
+        let player = AudioPlayer::new(sample_rate);
+        if player.sample_rate() != sample_rate {
+            return Err(format!("no sound at {sample_rate} Hz"));
+        }
+        Ok(Self {
+            player,
             buffer: vec![0.0; MAX_FRAMES * 2],
             malformed: 0,
-        }
+        })
     }
 
     pub fn apply(&mut self, tag: u8, payload: Vec<u8>) -> bool {

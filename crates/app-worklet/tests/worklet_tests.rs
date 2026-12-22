@@ -2,8 +2,8 @@ use playdqmj1_audio::{AudioCommand, AudioQuality, MeasureGap, OutputState, Playe
 use playdqmj1_worklet::{MAX_FRAMES, WorkletPlayer};
 
 #[test]
-fn malformed_commands_are_counted_and_rendering_is_bounded() {
-    let mut player = WorkletPlayer::new(48_000);
+fn malformed_commands_are_counted_and_rendering_is_bounded() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
     assert!(!player.apply(0xFF, Vec::new()));
     let (tag, payload) = AudioCommand::SetQuality(AudioQuality::High).into_parts();
     assert!(player.apply(tag, payload));
@@ -14,20 +14,22 @@ fn malformed_commands_are_counted_and_rendering_is_bounded() {
         report.and_then(|r| r.metrics).map(|m| m.quality),
         Some(AudioQuality::High)
     );
+    Ok(())
 }
 
 #[test]
-fn a_volume_above_the_scale_is_refused_and_counted() {
-    let mut player = WorkletPlayer::new(48_000);
+fn a_volume_above_the_scale_is_refused_and_counted() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
     assert!(player.apply(4, vec![20]));
     assert!(!player.apply(4, vec![21]));
     let report = PlayerReport::from_words(&player.report());
     assert_eq!(report.map(|r| r.rejected_commands), Some(1));
+    Ok(())
 }
 
 #[test]
-fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() {
-    let mut player = WorkletPlayer::new(48_000);
+fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
     let mut empty = b"SEQ1".to_vec();
     empty.resize(32, 0);
     let mut stream = b"STR1".to_vec();
@@ -54,11 +56,12 @@ fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() {
     }
     let report = PlayerReport::from_words(&player.report());
     assert_eq!(report.map(|r| r.rejected_commands), Some(3));
+    Ok(())
 }
 
 #[test]
-fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() {
-    let mut player = WorkletPlayer::new(48_000);
+fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
     for _ in 0..4 {
         player.render(128);
     }
@@ -75,4 +78,16 @@ fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() {
         output.map(|o| o.latency_us),
         Some(Err(MeasureGap::NoTimestamp))
     );
+    Ok(())
+}
+
+#[test]
+fn an_output_that_the_synthesizer_cannot_follow_is_refused() {
+    for rate in [8_000, 44_100, 192_000] {
+        assert!(WorkletPlayer::new(rate).is_ok(), "{rate}");
+    }
+    for rate in [0, 7_999, 192_001, 384_000] {
+        let refused = WorkletPlayer::new(rate).err();
+        assert_eq!(refused, Some(format!("no sound at {rate} Hz")));
+    }
 }
