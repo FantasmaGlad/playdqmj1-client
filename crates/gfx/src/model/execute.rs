@@ -8,7 +8,10 @@ use super::primitive::PrimitiveAssembler;
 use crate::math::Mat4;
 
 use super::skeleton::{SkeletonBuilder, fx, inverse_bind_matrix, node_matrix};
-use super::{Bounds, Draw, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh, Vertex};
+use super::{
+    Bounds, Draw, FARTHEST_POSITION, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh,
+    Vertex,
+};
 
 const GX_MTX_RESTORE: u8 = 0x14;
 const GX_MTX_SCALE: u8 = 0x1B;
@@ -61,7 +64,7 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
         skeleton: exec.skeleton.finish()?,
         ignored_commands: exec.ignored,
     };
-    mesh.bounds = drawn_bounds(&mesh);
+    mesh.bounds = drawn_bounds(&mesh)?;
     Ok(mesh)
 }
 
@@ -295,34 +298,42 @@ impl ShapeState {
     }
 }
 
-fn drawn_bounds(mesh: &ModelMesh) -> Option<Bounds> {
+fn drawn_bounds(mesh: &ModelMesh) -> Result<Option<Bounds>, MeshError> {
     let mut palette = Vec::with_capacity(mesh.skeleton.matrix_count());
     mesh.skeleton.palette(&[], Mat4::IDENTITY, &mut palette);
     let drawn = mesh.draws.iter().filter(|draw| mesh.is_drawn(draw));
-    bounds_of(mesh, &palette, drawn).or_else(|| bounds_of(mesh, &palette, mesh.draws.iter()))
+    match bounds_of(mesh, &palette, drawn)? {
+        None => bounds_of(mesh, &palette, mesh.draws.iter()),
+        bounds => Ok(bounds),
+    }
 }
 
 fn bounds_of<'a>(
     mesh: &ModelMesh,
     palette: &[Mat4],
     draws: impl Iterator<Item = &'a Draw>,
-) -> Option<Bounds> {
+) -> Result<Option<Bounds>, MeshError> {
     let mut indices = draws.flat_map(|draw| draw.indices.clone());
     let position = |index: u32| {
         let vertex = &mesh.vertices[usize::from(mesh.indices[index as usize])];
-        palette[usize::from(vertex.flags[1])].transform_point(vertex.position)
+        let position = palette[usize::from(vertex.flags[1])].transform_point(vertex.position);
+        let near = position.iter().all(|axis| axis.abs() <= FARTHEST_POSITION);
+        near.then_some(position).ok_or(MeshError::Position)
     };
-    let first = position(indices.next()?);
+    let Some(first) = indices.next() else {
+        return Ok(None);
+    };
+    let first = position(first)?;
     let mut bounds = Bounds {
         min: first,
         max: first,
     };
     for index in indices {
-        let position = position(index);
+        let position = position(index)?;
         for axis in 0..3 {
             bounds.min[axis] = bounds.min[axis].min(position[axis]);
             bounds.max[axis] = bounds.max[axis].max(position[axis]);
         }
     }
-    Some(bounds)
+    Ok(Some(bounds))
 }

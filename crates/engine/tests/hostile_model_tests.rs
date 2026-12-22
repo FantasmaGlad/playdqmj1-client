@@ -13,6 +13,7 @@ const END: u8 = 0x01;
 const LOAD_MATRIX: [u8; 2] = [0x03, 4];
 const BLEND: u8 = 0x09;
 const POSITION_SCALE: u8 = 0x0B;
+const INVERSE_SCALE: u8 = 0x2B;
 const BEGIN_TRIANGLES: u8 = 0x40;
 const VERTEX_XY: u8 = 0x25;
 const RESTORE_MATRIX: u8 = 0x14;
@@ -260,6 +261,39 @@ fn a_refused_model_is_logged_and_the_rom_stays_open() -> Result<(), String> {
         session.model().map(|model| model.mesh.vertices.len()),
         Some(192)
     );
+    Ok(())
+}
+
+#[test]
+fn a_model_with_a_vertex_out_of_the_numbers_of_the_console_is_refused_and_logged()
+-> Result<(), String> {
+    let list = [vec![BEGIN_TRIANGLES, VERTEX_XY, VERTEX_XY, VERTEX_XY], {
+        let ends = [0x1000_1000, 0x1000_F000, 0xF000_F000];
+        words(&[&[0], &ends[..]].concat())
+    }]
+    .concat();
+    let refusal = "a vertex is not within 524288 units of the model";
+    for (scale, commands, expected) in [
+        (0, &[][..], None),
+        (0, &[INVERSE_SCALE], Some(refusal)),
+        (i32::MAX, &[POSITION_SCALE], None),
+        (i32::MAX, &[POSITION_SCALE; 2], Some(refusal)),
+        (i32::MAX, &[POSITION_SCALE; 9], Some(refusal)),
+    ] {
+        let mut model = model(&[commands, &shapes(1)].concat(), &list);
+        model[0x1C..0x20].copy_from_slice(&scale.to_le_bytes());
+        let mut session = Session::new(0);
+        session
+            .load_rom(Box::new(cartridge(&file(&model))))
+            .map_err(|err| err.to_string())?;
+        session.log.clear();
+        assert!(session.finish_loading());
+        assert_eq!(session.log.lines().next_back(), expected, "{commands:?}");
+        assert_eq!(session.model().is_some(), expected.is_none());
+        let center = session.orbit.camera_target();
+        let finite = center.iter().all(|axis| axis.is_finite());
+        assert!(finite && session.orbit.distance.is_finite(), "{commands:?}");
+    }
     Ok(())
 }
 

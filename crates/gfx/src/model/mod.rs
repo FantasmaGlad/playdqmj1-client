@@ -9,6 +9,7 @@ use core::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use playdqmj1_core::formats::FormatError;
+use playdqmj1_core::formats::g3d::model::FX_ONE;
 use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
 
 pub use material::{AddressMode, CullMode, MaterialState, OPAQUE_ALPHA};
@@ -19,6 +20,7 @@ pub use textures::{
 
 pub const MAX_MODEL_MATRICES: usize = 256;
 pub const MAX_MODEL_VERTICES: usize = 6_144;
+const FARTHEST_POSITION: f32 = (1u32 << 31) as f32 / FX_ONE as f32;
 pub const MAX_MODEL_COMMANDS: usize = 560_190;
 const MATRIX_STACK_SLOTS: usize = 32;
 pub const MAX_SKELETON_OPERATIONS: usize = MAX_MODEL_MATRICES * MATRIX_STACK_SLOTS;
@@ -80,6 +82,7 @@ pub enum MeshError {
     Vertices(usize),
     Commands(usize),
     Skeleton(usize),
+    Position,
     Texels(usize),
 }
 
@@ -96,6 +99,10 @@ impl fmt::Display for MeshError {
             Self::Skeleton(limit) => {
                 write!(f, "model needs more than {limit} matrix operations")
             }
+            Self::Position => write!(
+                f,
+                "a vertex is not within {FARTHEST_POSITION} units of the model"
+            ),
             Self::Texels(limit) => write!(f, "model needs more than {limit} texels"),
             Self::InverseBind(node) => write!(f, "missing inverse bind matrix for node {node}"),
         }
