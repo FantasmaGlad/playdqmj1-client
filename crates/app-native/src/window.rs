@@ -129,6 +129,26 @@ pub fn remember_geometry(window: &Window, saved: &mut Preferences) {
 mod tests {
     use super::*;
 
+    const DESKTOP_ENTRY: &str =
+        include_str!("../../../packaging/linux/wiki.dqmj1.PlayDQMJ1.desktop");
+    const METAINFO: &str =
+        include_str!("../../../packaging/linux/wiki.dqmj1.PlayDQMJ1.metainfo.xml");
+    const INFO_PLIST: &str = include_str!("../../../packaging/macos/Info.plist");
+
+    #[test]
+    fn the_packaging_files_name_this_application_and_this_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        for (file, expected) in [
+            (DESKTOP_ENTRY, format!("StartupWMClass={APPLICATION_ID}")),
+            (METAINFO, format!("<id>{APPLICATION_ID}</id>")),
+            (METAINFO, format!(">{APPLICATION_ID}.desktop</launchable>")),
+            (INFO_PLIST, format!("<string>{APPLICATION_ID}</string>")),
+            (INFO_PLIST, format!("<string>{version}</string>")),
+        ] {
+            assert!(file.contains(&expected), "{expected}");
+        }
+    }
+
     #[test]
     fn f11_and_alt_enter_switch_full_screen_and_nothing_else_does() {
         let (none, alt) = (ModifiersState::empty(), ModifiersState::ALT);
