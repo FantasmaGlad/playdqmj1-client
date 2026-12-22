@@ -3,12 +3,12 @@ use playdqmj1_core::formats::g3d::gx::Primitive;
 #[derive(Debug, Default)]
 pub struct PrimitiveAssembler {
     kind: Option<Primitive>,
-    first: u32,
-    count: u32,
+    first: u16,
+    count: u16,
 }
 
 impl PrimitiveAssembler {
-    pub const fn begin(&mut self, kind: Primitive, first: u32) {
+    pub const fn begin(&mut self, kind: Primitive, first: u16) {
         self.kind = Some(kind);
         self.first = first;
         self.count = 0;
@@ -24,7 +24,7 @@ impl PrimitiveAssembler {
         self.kind.is_some()
     }
 
-    pub fn finish(&mut self, out: &mut Vec<u32>) {
+    pub fn finish(&mut self, out: &mut Vec<u16>) {
         let Some(kind) = self.kind.take() else {
             return;
         };

@@ -8,15 +8,14 @@ use super::primitive::PrimitiveAssembler;
 use crate::math::Mat4;
 
 use super::skeleton::{SkeletonBuilder, fx, inverse_bind_matrix, node_matrix};
-use super::{
-    Bounds, Draw, IndexData, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh, Vertex,
-};
+use super::{Bounds, Draw, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh, Vertex};
 
 const GX_MTX_RESTORE: u8 = 0x14;
 const GX_MTX_SCALE: u8 = 0x1B;
 const GX_NORMAL_ONE: f32 = 512.0;
 const GX_TEXCOORD_ONE: f32 = 16.0;
 const WHITE: [u8; 3] = [31; 3];
+const _: () = assert!(MAX_MODEL_VERTICES <= u16::MAX as usize);
 
 struct Executor<'a> {
     polygons: Vec<Polygon<'a>>,
@@ -25,7 +24,7 @@ struct Executor<'a> {
     skeleton: SkeletonBuilder,
     material: Option<u8>,
     vertices: Vec<Vertex>,
-    indices: Vec<u32>,
+    indices: Vec<u16>,
     draws: Vec<Draw>,
     ignored: u32,
     commands: usize,
@@ -53,10 +52,9 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
     for command in info.render_commands()? {
         exec.apply(command?)?;
     }
-    let vertex_count = exec.vertices.len();
     let mut mesh = ModelMesh {
         vertices: exec.vertices,
-        indices: IndexData::from_wide(exec.indices, vertex_count),
+        indices: exec.indices,
         draws: exec.draws,
         materials: exec.materials,
         bounds: None,
@@ -214,7 +212,7 @@ impl ShapeState {
         command: GxCommand<'_>,
         skeleton: &mut SkeletonBuilder,
         vertices: &mut Vec<Vertex>,
-        indices: &mut Vec<u32>,
+        indices: &mut Vec<u16>,
     ) -> Result<(), MeshError> {
         let p = |v: i16| f32::from(v) / 4096.0;
         match command {
@@ -248,7 +246,7 @@ impl ShapeState {
             }
             GxCommand::Begin(kind) => {
                 self.assembler.finish(indices);
-                self.assembler.begin(kind, vertices.len() as u32);
+                self.assembler.begin(kind, vertices.len() as u16);
             }
             GxCommand::End => self.assembler.finish(indices),
             GxCommand::Other { opcode, params } => self.other(opcode, params, skeleton),
@@ -310,8 +308,8 @@ fn bounds_of<'a>(
     draws: impl Iterator<Item = &'a Draw>,
 ) -> Option<Bounds> {
     let mut indices = draws.flat_map(|draw| draw.indices.clone());
-    let position = |index| {
-        let vertex = &mesh.vertices[mesh.indices.at(index)];
+    let position = |index: u32| {
+        let vertex = &mesh.vertices[usize::from(mesh.indices[index as usize])];
         palette[usize::from(vertex.flags[1])].transform_point(vertex.position)
     };
     let first = position(indices.next()?);

@@ -32,40 +32,6 @@ pub struct Vertex {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexData {
-    U16(Vec<u16>),
-    U32(Vec<u32>),
-}
-
-impl IndexData {
-    fn from_wide(indices: Vec<u32>, vertex_count: usize) -> Self {
-        if vertex_count <= usize::from(u16::MAX) + 1 {
-            Self::U16(indices.into_iter().map(|i| i as u16).collect())
-        } else {
-            Self::U32(indices)
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        match self {
-            Self::U16(v) => v.len(),
-            Self::U32(v) => v.len(),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    fn at(&self, index: u32) -> usize {
-        match self {
-            Self::U16(v) => usize::from(v[index as usize]),
-            Self::U32(v) => v[index as usize] as usize,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draw {
     pub material: Option<u8>,
     pub indices: Range<u32>,
@@ -80,7 +46,7 @@ pub struct Bounds {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelMesh {
     pub vertices: Vec<Vertex>,
-    pub indices: IndexData,
+    pub indices: Vec<u16>,
     pub draws: Vec<Draw>,
     pub materials: Vec<MaterialState>,
     pub bounds: Option<Bounds>,

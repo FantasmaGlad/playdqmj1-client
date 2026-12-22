@@ -3,8 +3,8 @@ use std::sync::Arc;
 use playdqmj1_core::formats::g3d::texture::Rgba8Image;
 use playdqmj1_engine::{Cameras, Light, LoadedModel, Scene, SceneParams};
 use playdqmj1_gfx::{
-    AddressMode, Camera, CullMode, Draw, IndexData, Mat4, MaterialState, MaterialTexture,
-    MaterialTextures, ModelMesh, SkeletonBuilder, TextureId, Vec3, Vertex,
+    AddressMode, Camera, CullMode, Draw, Mat4, MaterialState, MaterialTexture, MaterialTextures,
+    ModelMesh, SkeletonBuilder, TextureId, Vec3, Vertex,
 };
 
 pub const RED: [u8; 3] = [31, 0, 0];
@@ -99,11 +99,9 @@ pub fn model(quads: &[Quad]) -> Result<LoadedModel, String> {
         label: String::from("synthetic"),
         mesh: ModelMesh {
             vertices: quads.iter().flat_map(Quad::vertices).collect(),
-            indices: IndexData::U16(
-                (0..count)
-                    .flat_map(|quad| [0, 1, 2, 0, 2, 3].map(|corner| quad * 4 + corner))
-                    .collect(),
-            ),
+            indices: (0..count)
+                .flat_map(|quad| [0, 1, 2, 0, 2, 3].map(|corner| quad * 4 + corner))
+                .collect(),
             draws: (0..count)
                 .map(|quad| Draw {
                     material: u8::try_from(quad).ok(),

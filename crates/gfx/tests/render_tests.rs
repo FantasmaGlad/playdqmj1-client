@@ -3,8 +3,8 @@ use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    Camera, IndexData, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, Mat4, MaterialTextures,
-    TextureSource, build_model_mesh, decode_material_textures,
+    Camera, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, Mat4, MaterialTextures, TextureSource,
+    build_model_mesh, decode_material_textures,
 };
 
 #[test]
@@ -78,7 +78,6 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
         .collect();
     let mut models = 0usize;
     let mut textured = [0u32; 3];
-    let mut wide_indices = 0usize;
     let mut ignored = 0u32;
     let mut draws = [0usize; 2];
     let mut most = [0usize; 3];
@@ -107,10 +106,6 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
             for draw in &mesh.draws {
                 assert!(draw.indices.end as usize <= mesh.indices.len(), "{path}");
             }
-            match mesh.indices {
-                IndexData::U16(_) => assert!(mesh.vertices.len() <= 65_536),
-                IndexData::U32(_) => wide_indices += 1,
-            }
             ignored += mesh.ignored_commands;
             let own = bmd
                 .textures()
@@ -136,11 +131,10 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
             models += 1;
         }
     }
-    println!("models {models} wide {wide_indices} ignored {ignored} bound {textured:?}");
+    println!("models {models} ignored {ignored} bound {textured:?}");
     assert_eq!(models, 1_069);
     assert_eq!(most, [3_446, 6_906, 75]);
     assert!(most[0] < MAX_MODEL_VERTICES && most[2] < MAX_MODEL_MATRICES);
-    assert_eq!(wide_indices, 0);
     assert_eq!(draws, [9_542, 7_688]);
     assert_eq!(textured[0], textured[2]);
     Ok(())

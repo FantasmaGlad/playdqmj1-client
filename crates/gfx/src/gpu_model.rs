@@ -5,8 +5,7 @@ use wgpu::util::DeviceExt;
 use crate::context::GpuContext;
 use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey};
 use crate::model::{
-    AddressMode, CullMode, Draw, IndexData, MaterialState, MaterialTexture, ModelMesh,
-    OPAQUE_ALPHA, Skeleton,
+    AddressMode, CullMode, Draw, MaterialState, MaterialTexture, ModelMesh, OPAQUE_ALPHA, Skeleton,
 };
 use crate::pipeline::{
     COLOR_TEXEL_BYTES, DsPipeline, FilterMode, MATERIAL_STRIDE, MaterialUniforms, Phase,
@@ -65,7 +64,6 @@ impl GpuMaterial {
 pub struct GpuModel {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    index_format: wgpu::IndexFormat,
     uniforms: wgpu::Buffer,
     materials: Vec<GpuMaterial>,
     filter: Option<FilterMode>,
@@ -95,15 +93,18 @@ impl GpuModel {
         };
         let materials = gpu_materials(ctx, cache, rom, mesh, textures);
         let mut draws = SortedDraws::new(mesh, textures);
-        let (indices, index_format) = draws.pack_indices(&mesh.indices);
+        let indices = draws.pack(&mesh.indices);
         Some(Self {
             vertices: buffer(
                 "ds_vertices",
                 bytemuck::cast_slice(&mesh.vertices),
                 wgpu::BufferUsages::VERTEX,
             ),
-            indices: buffer("ds_indices", &padded(indices), wgpu::BufferUsages::INDEX),
-            index_format,
+            indices: buffer(
+                "ds_indices",
+                &padded(bytemuck::cast_slice(&indices).to_vec()),
+                wgpu::BufferUsages::INDEX,
+            ),
             uniforms: buffer(
                 "ds_materials",
                 &material_bytes(mesh),
@@ -216,7 +217,7 @@ impl GpuModel {
 
     pub fn bind_geometry(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), self.index_format);
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
     }
 
     pub fn material_group(&self, material: usize) -> Option<&wgpu::BindGroup> {
@@ -287,20 +288,7 @@ impl SortedDraws {
         draws
     }
 
-    fn pack_indices(&mut self, indices: &IndexData) -> (Vec<u8>, wgpu::IndexFormat) {
-        match indices {
-            IndexData::U16(indices) => (
-                bytemuck::cast_slice(&self.pack(indices)).to_vec(),
-                wgpu::IndexFormat::Uint16,
-            ),
-            IndexData::U32(indices) => (
-                bytemuck::cast_slice(&self.pack(indices)).to_vec(),
-                wgpu::IndexFormat::Uint32,
-            ),
-        }
-    }
-
-    fn pack<T: Copy>(&mut self, indices: &[T]) -> Vec<T> {
+    fn pack(&mut self, indices: &[u16]) -> Vec<u16> {
         let mut packed = Vec::with_capacity(indices.len());
         for list in [&mut self.opaque, &mut self.translucent] {
             let mut merged: Vec<GpuDraw> = Vec::with_capacity(list.len());
