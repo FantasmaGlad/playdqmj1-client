@@ -250,7 +250,6 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         if let Err(err) = self.open_main(event_loop) {
             self.failed = Some(err);
             event_loop.exit();
-            return;
         }
     }
 
