@@ -9,8 +9,8 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Cadence, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session,
-    SettingChange, Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Cadence, Display, DisplayConfig, Key, KeyPress, PlatformReport, SequenceJob,
+    Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -28,6 +28,7 @@ pub struct PlayDqmj1Session {
     frontend: Frontend,
     sounds: CommandMemory,
     replayed: VecDeque<AudioCommand>,
+    music: Option<SequenceJob>,
     display: Option<Display>,
     canvas: Option<WatchedCanvas>,
     width: u32,
@@ -70,6 +71,7 @@ impl PlayDqmj1Session {
             frontend: Frontend::in_page(session),
             sounds: CommandMemory::default(),
             replayed: VecDeque::new(),
+            music: None,
             display: None,
             canvas: None,
             width: 1280,
@@ -344,9 +346,19 @@ impl PlayDqmj1Session {
     }
 
     fn new_command(&mut self) -> Option<AudioCommand> {
-        let command = self.session().next_audio_command()?;
+        let command = self.session().next_audio_command().or_else(|| {
+            self.prepare_music();
+            self.session().next_audio_command()
+        })?;
         self.sounds.remember(&command);
         Some(command)
+    }
+
+    fn prepare_music(&mut self) {
+        match self.music.take() {
+            Some(job) => self.session().finish_sequence(job.run()),
+            None => self.music = self.session().progress_sequence(),
+        }
     }
 
     fn event_json(&self, event: UiEvent) -> String {

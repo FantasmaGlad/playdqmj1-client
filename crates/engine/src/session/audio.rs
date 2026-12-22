@@ -1,16 +1,10 @@
-use std::sync::Arc;
-
 use playdqmj1_audio::{
-    AudioCommand, AudioRates, ExtractError, MeasureGap, OutputReport, OutputState, PlayerReport,
-    PreparedSequence, extract_sequence,
+    AudioCommand, AudioRates, MeasureGap, OutputReport, OutputState, PlayerReport,
 };
-use playdqmj1_core::formats::audio::{SDAT_HEADER_LEN, SdatIndex};
 
 use super::Session;
 use crate::diagnostics::{Measure, cause, kilobits, measured_percent};
-use crate::rom_store::RomStore;
 
-const MIN_SEQUENCE_BYTES: usize = 64;
 const RATE_WINDOWS_PER_SECOND: u64 = 4;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,51 +36,17 @@ impl RateWindow {
 }
 
 impl Session {
-    pub fn sequences(&self) -> &[(usize, String)] {
-        &self.rom.sequences
-    }
-
-    pub fn select_sequence(&mut self, index: usize) -> bool {
-        if index >= self.rom.sequences.len() {
-            return false;
-        }
-        self.sequence_index = Some(index);
-        self.rom.play_pending = true;
-        true
-    }
-
-    pub const fn sequence_index(&self) -> Option<usize> {
-        self.sequence_index
-    }
-
     pub fn drain_audio_commands(&mut self) -> Vec<AudioCommand> {
-        core::iter::from_fn(|| self.next_audio_command()).collect()
+        while self.music.is_pending() {
+            if let Some(job) = self.progress_sequence() {
+                self.finish_sequence(job.run());
+            }
+        }
+        core::mem::take(&mut self.audio_outbox)
     }
 
     pub fn next_audio_command(&mut self) -> Option<AudioCommand> {
-        if self.audio_outbox.is_empty() {
-            return self.take_play();
-        }
-        Some(self.audio_outbox.remove(0))
-    }
-
-    fn take_play(&mut self) -> Option<AudioCommand> {
-        if !core::mem::take(&mut self.rom.play_pending) {
-            return None;
-        }
-        let &(id, _) = self.rom.sequences.get(self.sequence_index?)?;
-        let store = self.rom.store.as_ref()?;
-        match SoundArchive::open(store).and_then(|archive| archive.sequence(id)) {
-            Ok(sequence) => {
-                let play = AudioCommand::Play(Arc::new(sequence));
-                self.audio_outbox.push(play);
-                Some(AudioCommand::StopAll)
-            }
-            Err(err) => {
-                self.log.push(format!("sequence {id} rejected: {err}"));
-                None
-            }
-        }
+        (!self.audio_outbox.is_empty()).then(|| self.audio_outbox.remove(0))
     }
 
     pub fn report_audio(&mut self, report: PlayerReport, underruns: Option<u32>) {
@@ -141,60 +101,6 @@ impl Session {
             self.log.push(format!("audio output: {}", notice.id()));
         }
     }
-}
-
-struct SoundArchive<'s> {
-    store: &'s RomStore,
-    start: usize,
-    index: SdatIndex,
-}
-
-impl<'s> SoundArchive<'s> {
-    fn open(store: &'s RomStore) -> Result<Self, ExtractError> {
-        let path = store.index().profile().sdat_path;
-        let archive = store.file_range_by_path(path).unwrap_or_default();
-        let head = |len: usize| {
-            let end = archive.end.min(archive.start.saturating_add(len));
-            store.read(archive.start..end).unwrap_or_default()
-        };
-        let head_len = SdatIndex::head_len(&head(SDAT_HEADER_LEN)).map_err(ExtractError::Format)?;
-        let index =
-            SdatIndex::parse(&head(head_len), archive.len()).map_err(ExtractError::Format)?;
-        Ok(Self {
-            store,
-            start: archive.start,
-            index,
-        })
-    }
-
-    fn sequence(&self, id: usize) -> Result<PreparedSequence, ExtractError> {
-        extract_sequence(&self.index, id, |range| {
-            self.store
-                .read(self.start + range.start..self.start + range.end)
-        })
-    }
-}
-
-pub(super) fn playable_sequences(store: &RomStore) -> Result<Vec<(usize, String)>, ExtractError> {
-    let SoundArchive { index: sounds, .. } = SoundArchive::open(store)?;
-    let symbols = sounds.sequence_symbols();
-    let playable = sounds
-        .sequences()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| {
-            let info = entry.as_ref()?;
-            let file = sounds.file_range(info.file_id).ok()?;
-            (file.len() > MIN_SEQUENCE_BYTES).then(|| {
-                let label = symbols
-                    .get(index)
-                    .and_then(Option::clone)
-                    .unwrap_or_else(|| format!("SEQ_{index:03}"));
-                (index, label)
-            })
-        })
-        .collect();
-    Ok(playable)
 }
 
 #[cfg(test)]

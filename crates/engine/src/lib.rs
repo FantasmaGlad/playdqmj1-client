@@ -39,7 +39,8 @@ pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
 pub use rom_store::{RomSource, RomStore};
 pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
 pub use session::{
-    ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, Session, SessionError,
+    ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, SequenceJob, SequenceResult,
+    SequenceTicket, Session, SessionError,
 };
 pub use settings::{
     DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, ValueId, VsyncMode,

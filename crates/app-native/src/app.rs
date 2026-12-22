@@ -1,5 +1,6 @@
 mod files;
 mod keyboard;
+mod music;
 mod pacing;
 mod storage;
 
@@ -9,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, Stopwatch,
-    SurfaceSource, VsyncMode, Window as Screen,
+    Display, DisplayConfig, DisplayMode, PlatformReport, SequenceResult, Session, SettingChange,
+    Stopwatch, SurfaceSource, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend};
@@ -34,6 +35,7 @@ const CPU_SCOPE: &str = "tick_frame";
 pub enum AppEvent {
     Rom(Ticket, RomEvent),
     Chosen(Option<PathBuf>),
+    Music(SequenceResult),
 }
 
 #[derive(Debug)]
@@ -137,11 +139,12 @@ impl NativeApp {
     }
 
     fn pump_audio(&mut self) {
-        let commands = self.frontend.session.drain_audio_commands();
+        self.prepare_music();
         let Some(audio) = self.audio.as_ref() else {
+            while self.frontend.session.next_audio_command().is_some() {}
             return;
         };
-        for command in commands {
+        while let Some(command) = self.frontend.session.next_audio_command() {
             if !audio.send(command) {
                 self.frontend.session.log.push("audio thread stopped");
             }
@@ -257,6 +260,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         match event {
             AppEvent::Rom(ticket, event) => self.receive_rom(ticket, event),
             AppEvent::Chosen(path) => self.receive_choice(path),
+            AppEvent::Music(result) => self.frontend.session.finish_sequence(result),
         }
     }
 

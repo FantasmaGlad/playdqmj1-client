@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use playdqmj1_audio::AudioCommand;
 use playdqmj1_core::nds::NdsError;
 use playdqmj1_core::nds::region::Region;
 
-use super::audio::playable_sequences;
+use super::music::SoundArchive;
 use super::{Session, SessionError};
 use crate::diagnostics::{JsonObject, RomStats, cause, sha256_prefix, sha256_prefix_from_hex};
 use crate::model_catalog::{CatalogScan, ModelCatalog};
@@ -17,7 +19,7 @@ pub(super) struct RomState {
     pub(super) scan: Option<CatalogScan>,
     pub(super) region: Option<&'static str>,
     pub(super) sequences: Vec<(usize, String)>,
-    pub(super) play_pending: bool,
+    pub(super) sounds: Option<Arc<SoundArchive>>,
     generation: u32,
     title: String,
     sha256_prefix: Option<String>,
@@ -91,29 +93,26 @@ impl Session {
         let region = region_id(store.index().profile().region);
         let game_code = store.index().header().game_code_str().to_owned();
         let files = store.entries().len();
-        let sequences = match playable_sequences(&store) {
-            Ok(sequences) => {
-                if sequences.is_empty() {
-                    self.log.push(NO_SEQUENCE);
-                }
-                sequences
-            }
-            Err(err) => {
-                self.log.push(format!("sound archive rejected: {err}"));
-                Vec::new()
-            }
-        };
+        let sounds = SoundArchive::open(&store)
+            .map_err(|err| self.log.push(format!("sound archive rejected: {err}")))
+            .ok()
+            .map(Arc::new);
+        let sequences = sounds.as_ref().map(|sounds| sounds.playable_sequences());
+        if sequences.as_ref().is_some_and(Vec::is_empty) {
+            self.log.push(NO_SEQUENCE);
+        }
         self.rom = RomState {
             region: Some(region),
             title: format!("{region} {game_code}"),
             generation: self.rom.generation.wrapping_add(1),
             scan: Some(CatalogScan::default()),
-            sequences,
+            sequences: sequences.unwrap_or_default(),
+            sounds,
             store: Some(store),
             ..RomState::default()
         };
         self.audio_outbox.push(AudioCommand::StopAll);
-        self.sequence_index = None;
+        self.music.forget();
         self.select_sequence(0);
         self.model = None;
         self.model_summary = None;

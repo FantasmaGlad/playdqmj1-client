@@ -1,12 +1,15 @@
 mod audio;
+mod music;
 mod preferences;
 mod rom;
 mod snapshot;
 
+pub use music::{SequenceJob, SequenceResult, SequenceTicket};
 pub use preferences::{MAX_PREFERENCES_BYTES, preference_pairs};
 pub use rom::{RomProgress, RomStage, RomSummary};
 
 use audio::RateWindow;
+use music::Music;
 use rom::{RomState, fault};
 
 use core::fmt;
@@ -100,7 +103,7 @@ pub struct Session {
     model: Option<LoadedModel>,
     model_summary: Option<ModelSummary>,
     model_index: Option<usize>,
-    sequence_index: Option<usize>,
+    music: Music,
     settings: Settings,
     pub clock: DsClock,
     pub orbit: Orbit,
@@ -133,7 +136,7 @@ impl Session {
             model: None,
             model_summary: None,
             model_index: None,
-            sequence_index: None,
+            music: Music::default(),
             settings: Settings::default(),
             clock: DsClock::default(),
             orbit: Orbit::default(),
