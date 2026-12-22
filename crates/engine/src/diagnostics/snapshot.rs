@@ -55,6 +55,7 @@ pub struct DebugSnapshot {
     pub fps: Measure<FpsStats>,
     pub cpu_ms: Reading,
     pub acquire_wait_ms: Reading,
+    pub present_wait_ms: Reading,
     pub draw_calls: Measure<u32>,
     pub triangles: Measure<u32>,
     pub overlay_triangles: Measure<u32>,
@@ -228,6 +229,7 @@ impl DebugSnapshot {
         .fixed("cpu_ms", self.cpu_ms, 3)
         .string("cpu_scope", Ok(platform.cpu_scope))
         .fixed("acquire_wait_ms", self.acquire_wait_ms, 3)
+        .fixed("present_wait_ms", self.present_wait_ms, 3)
         .fixed("gpu_ms", platform.gpu_ms(), 3)
         .string(
             "gpu_timing",

@@ -1,4 +1,5 @@
 mod lifecycle;
+mod presentation;
 mod state;
 
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
@@ -7,7 +8,7 @@ use lifecycle::{configure, open_surface};
 
 use playdqmj1_gfx::{
     AdapterSummary, FilterMode, GpuContext, MaskImage, ModelId, OverlayQuad, SurfaceCounters,
-    TimingState, WindowSurface, present_mode_id,
+    SwapchainFrame, TimingState, present_mode_id,
 };
 
 use crate::device::{DeviceRecovery, open_device};
@@ -32,6 +33,8 @@ pub struct Display {
     missing: Vec<ModelId>,
     events: Vec<String>,
     acquire_wait_ms: Option<f32>,
+    drawn: Vec<SwapchainFrame>,
+    present_wait_ms: Option<f32>,
     measure_gpu: bool,
     output: Option<OutputMode>,
     supersampling: Supersampling,
@@ -62,6 +65,8 @@ impl Display {
             missing: Vec::new(),
             events,
             acquire_wait_ms: None,
+            drawn: Vec::new(),
+            present_wait_ms: None,
             measure_gpu: false,
             output: None,
             supersampling: Supersampling::default(),
@@ -200,40 +205,6 @@ impl Display {
         }
     }
 
-    pub fn acquire_timed(&mut self, elapsed_ms: f32, now_ms: impl Fn() -> f64) {
-        let start = now_ms();
-        self.acquire(elapsed_ms);
-        self.acquire_wait_ms = Some((now_ms() - start) as f32);
-    }
-
-    pub const fn acquire_wait_ms(&self) -> Option<f32> {
-        self.acquire_wait_ms
-    }
-
-    pub fn has_frame(&self) -> bool {
-        [&self.main, &self.secondary]
-            .into_iter()
-            .filter_map(WindowSlot::surface)
-            .any(WindowSurface::has_frame)
-    }
-
-    pub fn acquire(&mut self, elapsed_ms: f32) {
-        self.watch_device(elapsed_ms);
-        let Some(renderer) = self.renderer.as_ref() else {
-            return;
-        };
-        let unlocked = self.config.unlocked;
-        for (window, slot) in [
-            (Window::Main, &mut self.main),
-            (Window::Secondary, &mut self.secondary),
-        ] {
-            slot.repair(window, elapsed_ms, &mut self.events, |source, size| {
-                open_surface(renderer, source, size, unlocked)
-            });
-            slot.acquire(&renderer.ctx, window, elapsed_ms, &mut self.events);
-        }
-    }
-
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -271,7 +242,7 @@ impl Display {
             stats = stats.merged(drawn.unwrap_or_default());
         }
         if let Some(renderer) = self.renderer.as_mut() {
-            renderer.submit(encoded);
+            self.drawn = renderer.submit(encoded);
         }
         self.drawn_triangles = stats.scene.map(|scene| scene.triangles);
         stats

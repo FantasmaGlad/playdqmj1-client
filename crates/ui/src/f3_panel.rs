@@ -70,6 +70,10 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         )
         .item(
             TEXT,
+            format_args!("present {}", Quantity(&s.present_wait_ms, "ms")),
+        )
+        .item(
+            TEXT,
             format_args!("GPU {}", Quantity(&s.platform.gpu_ms(), "ms")),
         )
         .item(TEXT, format_args!("DS frames {}", s.ds_frames))
@@ -128,7 +132,7 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     let refresh = s.platform.refresh_hz();
     flow.item(
         TEXT,
-        format_args!("present {}", Shown(&s.platform.present_mode)),
+        format_args!("mode {}", Shown(&s.platform.present_mode)),
     )
     .item(TEXT, format_args!("refresh {}", Quantity(&refresh, "Hz")))
     .item(TEXT, format_args!("skipped {}", Shown(&skipped)))

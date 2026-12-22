@@ -214,17 +214,14 @@ impl Renderer {
         });
     }
 
-    pub fn submit(&mut self, mut encoded: EncodedFrame) {
-        if encoded.targets.is_empty() {
-            return;
+    pub fn submit(&mut self, mut encoded: EncodedFrame) -> Vec<SwapchainFrame> {
+        if !encoded.targets.is_empty() {
+            self.timer.resolve(&mut encoded.encoder);
+            self.ctx
+                .queue
+                .submit(core::iter::once(encoded.encoder.finish()));
         }
-        self.timer.resolve(&mut encoded.encoder);
-        self.ctx
-            .queue
-            .submit(core::iter::once(encoded.encoder.finish()));
-        for target in encoded.targets {
-            target.present(&self.ctx.queue);
-        }
+        encoded.targets
     }
 
     pub fn memory(&self) -> (u32, u64) {

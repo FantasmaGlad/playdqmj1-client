@@ -201,7 +201,11 @@ impl NativeApp {
             .frame(&mut windows.display, timing, |display| {
                 platform_report(display, &window)
             });
-        self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
+        self.cpu_ms = milliseconds(start.elapsed()) as f32;
+        let start = Instant::now();
+        windows
+            .display
+            .present_timed(|| milliseconds(start.elapsed()));
     }
 
     fn snapshot_json(&self) -> String {

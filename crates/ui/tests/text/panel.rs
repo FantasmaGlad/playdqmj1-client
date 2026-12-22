@@ -80,19 +80,21 @@ fn a_time_the_clock_did_not_see_is_never_shown_as_zero() {
 }
 
 #[test]
-fn the_panel_shows_the_acquisition_wait_and_the_present_mode() {
+fn the_panel_shows_what_a_frame_waited_for_and_the_present_mode() {
     let mut snapshot = Session::new(0).snapshot(report());
     let shown = panel(&snapshot);
     assert!(shown.contains("| acquire n/a (no frame) |"), "{shown}");
-    assert!(shown.contains("| present n/a (no surface) |"), "{shown}");
+    assert!(shown.contains("| present n/a (no frame) |"), "{shown}");
+    assert!(shown.contains("| mode n/a (no surface) |"), "{shown}");
     assert!(shown.contains("| refresh n/a (not exposed) |"), "{shown}");
     snapshot.acquire_wait_ms = Ok(14.5);
+    snapshot.present_wait_ms = Ok(0.25);
     snapshot.platform.present_mode = Ok("mailbox");
     snapshot.platform.refresh_mhz = Some(59_951);
     let shown = panel(&snapshot);
-    assert!(shown.contains("| acquire 14.50 ms |"), "{shown}");
+    assert!(shown.contains("| acquire 14.50 ms | present 0.25 ms |"));
     assert!(
-        shown.contains("| present mailbox | refresh 59.95 Hz |"),
+        shown.contains("| mode mailbox | refresh 59.95 Hz |"),
         "{shown}"
     );
 }

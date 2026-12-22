@@ -184,7 +184,8 @@ impl PlayDqmj1Session {
             self.frontend.session.advance(dt_ms, cpu_ms);
             return false;
         };
-        match web_sys::window().and_then(|window| window.performance()) {
+        let clock = web_sys::window().and_then(|window| window.performance());
+        match clock.as_ref() {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
             None => display.acquire(dt_ms),
         }
@@ -196,6 +197,10 @@ impl PlayDqmj1Session {
         let stats = self
             .frontend
             .frame(display, timing, |d| platform_report(d, surface));
+        match clock.as_ref() {
+            Some(clock) => display.present_timed(|| clock.now()),
+            None => display.present(),
+        }
         stats.scene.is_some()
     }
 

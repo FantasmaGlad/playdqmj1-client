@@ -87,6 +87,23 @@ fn a_suboptimal_surface_is_configured_again_once_per_second_at_most() -> Result<
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_presentation_is_measured_apart_from_the_drawing() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), (64, 48))?;
+    let session = Session::new(0);
+    display.acquire(16.0);
+    assert_eq!(draw(&mut display, &session).overlay_triangles, Some(0));
+    assert_eq!(display.present_wait_ms(), None);
+    let clock = Cell::new(100.0);
+    display.present_timed(|| clock.replace(clock.get() + 3.5));
+    assert_eq!(display.present_wait_ms(), Some(3.5));
+    display.acquire(16.0);
+    assert!(display.has_frame());
+    assert_eq!(display.present_wait_ms(), Some(3.5));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_frame_is_acquired_once_before_the_input_and_measured_apart() -> Result<(), String> {
     let screen = Rc::new(Screen::default());
     let mut display = display(&screen, (64, 48))?;

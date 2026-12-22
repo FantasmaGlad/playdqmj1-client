@@ -74,6 +74,7 @@
             "frame_samples",
             "cpu_ms",
             "acquire_wait_ms",
+            "present_wait_ms",
             "gpu_ms",
             "draw_calls",
             "triangles",
@@ -295,6 +296,13 @@
           ]
         },
         "acquire_wait_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "present_wait_ms": {
           "type": [
             "number",
             "null"
@@ -675,6 +683,7 @@
         "cpu_ms",
         "cpu_scope",
         "acquire_wait_ms",
+        "present_wait_ms",
         "gpu_ms",
         "gpu_timing",
         "draw_calls",

@@ -20,6 +20,7 @@ impl Session {
             fps: self.frame_times.fps_stats().ok_or(cause::NO_FRAME),
             cpu_ms: self.cpu_ms,
             acquire_wait_ms: self.last_frame.acquire_ms,
+            present_wait_ms: self.present_wait_ms,
             draw_calls: self.scene_count(|scene| scene.draw_calls),
             triangles: self.scene_count(|scene| scene.triangles),
             overlay_triangles: self.presented(),

@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading, cause};
+use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading, cause, measured_ms};
 use playdqmj1_engine::{
     Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
     SettingChange, ToolScene, Window,
@@ -157,6 +157,8 @@ impl Frontend {
         timing: FrameTiming,
         platform: impl FnOnce(&Display) -> PlatformReport,
     ) -> FrameStats {
+        let presented = display.present_wait_ms().ok_or(cause::NO_FRAME);
+        self.session.present_wait_ms = presented.and_then(measured_ms);
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         display.measure_gpu(self.flags.visible || self.menu.open);
