@@ -41,6 +41,10 @@ Aucune donnée du jeu n'est incluse. Apportez la ROM de votre propre exemplaire 
 
 Signaler une faille en privé : [page de signalement](https://security.dqmj1.wiki/fr/).
 
+## Contribuer
+
+Lisez d'abord le [guide de contribution](CONTRIBUTING.md) et le [code de conduite](CODE_OF_CONDUCT.md), en anglais.
+
 ## Autres dépôts
 
 | Dépôt | Contenu |
@@ -53,4 +57,4 @@ Signaler une faille en privé : [page de signalement](https://security.dqmj1.wik
 
 ## Licence
 
-MIT : [LICENSE](../LICENSE). La jaquette appartient à Square Enix, cette licence ne la couvre pas.
+MIT : [LICENSE](../LICENSE). Cette licence ne couvre ni la jaquette ni le jeu Dragon Quest Monsters: Joker, dont tous les droits sont réservés à SQUARE ENIX. PlayDQMJ1 est un projet de fans non officiel, sans lien avec SQUARE ENIX.
