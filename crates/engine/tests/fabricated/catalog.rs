@@ -8,8 +8,8 @@ use playdqmj1_engine::{
 };
 
 use crate::files::{
-    VERTEX_XY, cartridge, cartridge_of, dictionary, display_list, largest_textures, model, shapes,
-    words,
+    VERTEX_XY, cartridge, cartridge_of, dictionary, display_list, file, largest_textures, model,
+    model_with, shapes, textured_materials, words,
 };
 
 const FRAME_BYTES: usize = 4 << 20;
@@ -141,6 +141,30 @@ impl RomSource for CountingSource {
         self.1.set(self.1.get() + bytes.len());
         Some(Cow::Borrowed(bytes))
     }
+}
+
+#[test]
+fn a_model_reads_the_archive_of_its_textures_once_whatever_their_number() -> Result<(), String> {
+    const NAMES: [&str; 2] = ["a", "b"];
+    let materials = textured_materials(&NAMES);
+    let model = file(&model_with(
+        &shapes(1),
+        &display_list(VERTEX_XY, 4),
+        &materials,
+    ));
+    let textures = NAMES.map(|name| nitro(*b"BTX0", &largest_textures(&[name])));
+    let mut stored: Vec<&[u8]> = vec![&model];
+    stored.extend(textures.iter().map(Vec::as_slice));
+    let archive = archive(stored.len(), &stored);
+    let read = Rc::new(Cell::new(0));
+    let source = CountingSource(cartridge(&archive), Rc::clone(&read));
+    let store = RomStore::open(Box::new(source)).map_err(|err| err.to_string())?;
+    let catalog = ModelCatalog::scan(&store);
+    let scanned = read.get();
+    let loaded = catalog.load(&store, 0).map_err(|err| err.to_string())?;
+    assert_eq!((loaded.textures.missing, loaded.textures.failed), (0, 2));
+    assert_eq!(read.get() - scanned, 2 * archive.len());
+    Ok(())
 }
 
 #[test]

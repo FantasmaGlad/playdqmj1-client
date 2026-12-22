@@ -4,6 +4,8 @@ pub use scan::{CatalogRefusal, CatalogScan, MAX_CATALOG_ENTRIES};
 
 use core::fmt;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
@@ -133,6 +135,33 @@ pub fn blob(store: &RomStore, location: AssetLocation) -> Result<Cow<'_, [u8]>, 
     }
 }
 
+type Files<'s> = BTreeMap<u16, Cow<'s, [u8]>>;
+
+fn files_of<'s>(
+    store: &'s RomStore,
+    wanted: &[(u8, AssetLocation)],
+) -> Result<Files<'s>, SceneError> {
+    let mut files = Files::new();
+    for (_, location) in wanted {
+        if let Entry::Vacant(file) = files.entry(location.file_id) {
+            file.insert(store.file_by_id(location.file_id)?);
+        }
+    }
+    Ok(files)
+}
+
+fn part_of<'f>(files: &'f Files<'_>, location: AssetLocation) -> Result<&'f [u8], SceneError> {
+    let file = files.get(&location.file_id).ok_or(NdsError::InvalidRange {
+        section: "file",
+        offset: usize::from(location.file_id),
+        size: files.len(),
+    })?;
+    match location.entry {
+        Some(entry) => fpk_entry(file, entry),
+        None => Ok(file),
+    }
+}
+
 fn rank_of(model: &ModelEntry, source: &TextureSource) -> u8 {
     if source.location.file_id == model.location.file_id {
         0
@@ -179,14 +208,11 @@ impl ModelCatalog {
             .collect();
         external.sort_unstable();
         external.dedup_by_key(|(_, location)| *location);
-        let blobs: Vec<Cow<'_, [u8]>> = external
+        let files = files_of(store, &external)?;
+        let parsed: Vec<Nsbtx<'_>> = external
             .iter()
-            .map(|&(_, location)| blob(store, location))
-            .collect::<Result<_, _>>()?;
-        let parsed: Vec<Nsbtx<'_>> = blobs
-            .iter()
-            .map(|data| Nsbtx::parse(data).map_err(SceneError::from))
-            .collect::<Result<_, _>>()?;
+            .map(|(_, location)| Ok(Nsbtx::parse(part_of(&files, *location)?)?))
+            .collect::<Result<_, SceneError>>()?;
         let mut sources: Vec<GpuTextureSource<'_>> = own
             .into_iter()
             .map(|tex0| GpuTextureSource {
