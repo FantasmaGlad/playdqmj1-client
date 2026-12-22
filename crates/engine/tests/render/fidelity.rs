@@ -69,6 +69,20 @@ fn a_lit_vertex_sums_emission_ambient_and_diffuse_on_five_bits() -> Result<(), S
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_reflection_is_the_square_of_the_angle_to_the_half_vector() -> Result<(), String> {
+    let mut quad = Quad::plain([0, 0, 0], 31);
+    quad.lit = true;
+    quad.material.lights = 0b0001;
+    quad.material.specular = [31, 0, 10];
+    let lights = [SIDE, Light::OFF, Light::OFF, Light::OFF];
+    let level = |specular: f32| ((specular * 0.9 * 0.9).floor() * 255.0 / 31.0).round();
+    let color = center(&model(&[quad])?, lights)?.map(f32::from);
+    assert_eq!(color, [31.0, 0.0, 10.0].map(level));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn semi_transparent_texels_show_what_is_behind_whatever_the_order() -> Result<(), String> {
     let half = [255, 255, 255, 128];
     let front = Quad::plain(RED, 31).at_depth(0.2).textured(1, &[half; 4]);
