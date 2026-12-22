@@ -214,11 +214,14 @@ mod tests {
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::rc::Rc;
-    use std::sync::mpsc;
+    use std::sync::{Weak, mpsc};
 
-    use playdqmj1_audio::{AudioQuality, MasterVolume, MeasureGap, OutputNotice, PreparedSequence};
+    use playdqmj1_audio::prepared::{SequenceParts, StreamHead, Summary, WaveFormat};
+    use playdqmj1_audio::{
+        AudioQuality, MasterVolume, MeasureGap, OutputNotice, PreparedSequence, PreparedStream,
+    };
 
-    use super::super::renderer::Renderer;
+    use super::super::renderer::{RETIRED_SLOTS, Renderer};
     use super::*;
 
     const RATE: u32 = 48_000;
@@ -500,6 +503,67 @@ mod tests {
         assert_eq!(watch.strong_count(), 1);
         supervisor.step(|| ms(2));
         assert_eq!(watch.strong_count(), 0);
+        Ok(())
+    }
+
+    fn silence_on(player: u8) -> Option<Arc<PreparedSequence>> {
+        let parts = SequenceParts {
+            summary: Summary {
+                player,
+                ..Summary::default()
+            },
+            bytecode: &[0x80, 0xFF, 0x7F, 0xFF],
+            ..SequenceParts::default()
+        };
+        PreparedSequence::encode(&parts).map(Arc::new)
+    }
+
+    fn stream_on(player: u8) -> Option<Arc<PreparedStream>> {
+        let head = StreamHead {
+            stream_id: 0,
+            period: 736,
+            volume: 127,
+            priority: 64,
+            player,
+            format: WaveFormat::Pcm8,
+            voices: [Some(12 + player), None],
+            len: 8,
+            loop_start: Some(0),
+        };
+        PreparedStream::encode(&head, &[vec![0; 8]]).map(Arc::new)
+    }
+
+    #[test]
+    fn sounds_that_end_together_wait_for_the_supervisor_and_are_freed_by_it() -> Result<(), String>
+    {
+        let (mut supervisor, _receiver, shelf) = bench();
+        supervisor.step(|| ms(0));
+        let mut sequences: Vec<Weak<PreparedSequence>> = Vec::new();
+        for player in 0..16 {
+            let sequence = silence_on(player).ok_or("refused sequence")?;
+            sequences.push(Arc::downgrade(&sequence));
+            supervisor.command(AudioCommand::Play(sequence), ms(0));
+        }
+        let mut streams: Vec<Weak<PreparedStream>> = Vec::new();
+        for player in 0..4 {
+            let stream = stream_on(player).ok_or("refused stream")?;
+            streams.push(Arc::downgrade(&stream));
+            supervisor.command(AudioCommand::PlayStream(stream), ms(0));
+        }
+        assert!(sequences.len() + streams.len() > RETIRED_SLOTS);
+        supervisor.command(AudioCommand::StopAll, ms(0));
+        let held = || {
+            let sequences = sequences.iter().filter(|s| s.strong_count() > 0);
+            sequences.count() + streams.iter().filter(|s| s.strong_count() > 0).count()
+        };
+        for now in 1..=12 {
+            supervisor.step(|| ms(now));
+            let before = held();
+            fill(&shelf, 4_096);
+            assert_eq!(held(), before, "a callback freed a sound");
+        }
+        supervisor.step(|| ms(13));
+        assert_eq!(held(), 0);
         Ok(())
     }
 }

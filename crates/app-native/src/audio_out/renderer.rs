@@ -1,18 +1,18 @@
 use std::num::NonZeroU8;
 use std::sync::atomic::AtomicU32;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use playdqmj1_audio::{
     AudioCommand, AudioPlayer, LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport,
-    OutputState, PlayerReport, PreparedSequence, spread_stereo,
+    OutputState, PlayerReport, Retired, spread_stereo,
 };
 
 const STEREO: usize = 2;
 const CHUNK_FRAMES: usize = 256;
 pub const COMMAND_SLOTS: usize = 8;
-const RETIRED_SLOTS: usize = COMMAND_SLOTS * 2;
+pub const RETIRED_SLOTS: usize = COMMAND_SLOTS * 2;
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -50,9 +50,8 @@ pub struct Ports<C, R> {
     pub retired: R,
 }
 
-type RetiredSequence = Arc<PreparedSequence>;
-pub type ControlPorts = Ports<SyncSender<AudioCommand>, Receiver<RetiredSequence>>;
-pub type RenderPorts = Ports<Receiver<AudioCommand>, SyncSender<RetiredSequence>>;
+pub type ControlPorts = Ports<SyncSender<AudioCommand>, Receiver<Retired>>;
+pub type RenderPorts = Ports<Receiver<AudioCommand>, SyncSender<Retired>>;
 
 pub fn ports() -> (ControlPorts, RenderPorts) {
     let (commands, inbox) = mpsc::sync_channel(COMMAND_SLOTS);
@@ -67,6 +66,7 @@ pub fn ports() -> (ControlPorts, RenderPorts) {
 pub struct Renderer {
     player: AudioPlayer,
     ports: RenderPorts,
+    returning: Option<Retired>,
     shared: Arc<Shared>,
     load: LoadMeter,
     stereo: [f32; CHUNK_FRAMES * STEREO],
@@ -87,6 +87,7 @@ impl Renderer {
         Ok(Self {
             player,
             ports,
+            returning: None,
             shared,
             load: LoadMeter::new(sample_rate),
             stereo: [0.0; CHUNK_FRAMES * STEREO],
@@ -96,10 +97,10 @@ impl Renderer {
 
     pub fn fill(&mut self, data: &mut [f32], latency: Option<Duration>) {
         let start = Instant::now();
-        while let Ok(command) = self.ports.commands.try_recv() {
-            if let Some(retired) = self.player.apply(command) {
-                drop(self.ports.retired.try_send(retired));
-            }
+        while self.hand_back()
+            && let Ok(command) = self.ports.commands.try_recv()
+        {
+            self.returning = self.player.apply(command).map(Retired::Sequence);
         }
         let channels = usize::from(self.channels.get());
         for chunk in data.chunks_mut(CHUNK_FRAMES * channels) {
@@ -107,8 +108,21 @@ impl Renderer {
             self.player.render(stereo);
             spread_stereo(stereo, chunk, channels);
         }
+        self.hand_back();
         self.load.record(start.elapsed(), data.len() / channels);
         self.publish(latency);
+    }
+
+    fn hand_back(&mut self) -> bool {
+        while let Some(sound) = self.returning.take().or_else(|| self.player.take_retired()) {
+            if let Err(TrySendError::Full(sound) | TrySendError::Disconnected(sound)) =
+                self.ports.retired.try_send(sound)
+            {
+                self.returning = Some(sound);
+                return false;
+            }
+        }
+        true
     }
 
     fn publish(&self, latency: Option<Duration>) {
