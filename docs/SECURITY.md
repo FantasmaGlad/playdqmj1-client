@@ -1,6 +1,6 @@
 # Security policy
 
-This policy covers every PlayDQMJ1 repository and service. [Version française](https://security.dqmj1.wiki/fr/)
+This policy covers every PlayDQMJ1 repository and service. [French version](https://security.dqmj1.wiki/fr/)
 
 ## Report a vulnerability
 
@@ -9,7 +9,7 @@ Report it privately, never in a public issue, a pull request or a discussion: th
 Fetch the key and check its fingerprint before encrypting:
 
 ```sh
-gpg --locate-keys security@dqmj1.wiki
+curl --fail --location https://security.dqmj1.wiki/security.asc | gpg --import
 gpg --fingerprint security@dqmj1.wiki
 ```
 
@@ -27,7 +27,7 @@ The goals are an acknowledgment within 7 days, a first assessment within 30 days
 
 ## Supported versions
 
-Only the latest release of each repository receives fixes. The public service runs it.
+Only the latest release of each repository receives fixes. Until the first release, only the main branch does.
 
 ## Scope
 
@@ -45,4 +45,4 @@ Every release holds `SHA256SUMS` and its signature `SHA256SUMS.asc` by the relea
 
 `7AF3 AFFC F710 2D5D 244F  1D6F 73F4 573A 6E27 8260`
 
-The commands are at [security.dqmj1.wiki](https://security.dqmj1.wiki). A release without a valid signature is not ours.
+The commands are at [security.dqmj1.wiki](https://security.dqmj1.wiki). A release without a valid signature is not an official one.

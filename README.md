@@ -26,10 +26,10 @@ Play in the browser at [play.dqmj1.wiki](https://play.dqmj1.wiki), or build the 
 
 ```sh
 cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-client playdqmj1-native
-playdqmj1-native --rom game.nds
+playdqmj1 game.nds
 ```
 
-On Debian and Ubuntu, install `libasound2-dev` first.
+On Debian and Ubuntu, install `libasound2-dev` and `pkg-config` first.
 
 No game data is included. Bring a ROM of your own copy: it stays on your device.
 
