@@ -1,11 +1,15 @@
 mod app;
 mod audio_out;
 mod cli;
+mod config_dir;
 mod keys;
+mod preferences;
 mod probe;
 mod rom_file;
+mod saver;
 #[cfg(test)]
 mod scratch;
+mod window;
 
 use std::env;
 use std::io::{self, Write};

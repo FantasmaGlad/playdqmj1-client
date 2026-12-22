@@ -1,6 +1,7 @@
 mod files;
+mod storage;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,15 +17,15 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{Window, WindowId};
 
 use crate::audio_out::AudioOutput;
 use crate::keys::map_key;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
+use crate::window::{main_attributes, remember_geometry};
+use storage::Storage;
 
-const TITLE: &str = "PlayDQMJ1";
 const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
-const MAIN_SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
 const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
 const TARGET: &str = "native";
 const CPU_SCOPE: &str = "frame_with_present_wait";
@@ -49,6 +50,7 @@ pub struct NativeApp {
     windows: Option<Windows>,
     pending_rom: Option<PathBuf>,
     fullscreen: bool,
+    storage: Storage,
     events: EventLoopProxy<AppEvent>,
     reader: RomReader,
     choosing: bool,
@@ -61,6 +63,7 @@ pub struct NativeApp {
 impl NativeApp {
     pub fn new(rom: Option<PathBuf>, fullscreen: bool, events: EventLoopProxy<AppEvent>) -> Self {
         let mut frontend = Frontend::new(Session::new(0));
+        let storage = Storage::open(&mut frontend.session);
         let audio = match AudioOutput::open() {
             Ok(audio) => Some(audio),
             Err(err) => {
@@ -68,12 +71,14 @@ impl NativeApp {
                 None
             }
         };
+        let last_rom = storage.preferences.rom().map(Path::to_owned);
         Self {
             frontend,
             audio,
             windows: None,
-            pending_rom: rom,
-            fullscreen,
+            pending_rom: rom.or(last_rom),
+            fullscreen: fullscreen || storage.preferences.fullscreen,
+            storage,
             events,
             reader: RomReader::default(),
             choosing: false,
@@ -89,10 +94,7 @@ impl NativeApp {
     }
 
     fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        let attributes = Window::default_attributes()
-            .with_title(TITLE)
-            .with_inner_size(MAIN_SIZE)
-            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
+        let attributes = main_attributes(event_loop, &self.storage.preferences, self.fullscreen);
         let main = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -226,6 +228,12 @@ impl NativeApp {
         self.frontend.session.snapshot(report).to_json()
     }
 
+    fn geometry_changed(&mut self, screen: Screen) {
+        if let (Screen::Main, Some(windows)) = (screen, self.windows.as_ref()) {
+            remember_geometry(&windows.main, &mut self.storage.preferences);
+        }
+    }
+
     fn screen_of(&self, id: WindowId) -> Option<Screen> {
         let windows = self.windows.as_ref()?;
         if windows.main.id() == id {
@@ -274,7 +282,9 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 if let Some(windows) = self.windows.as_mut() {
                     windows.display.resize(screen, size.width, size.height);
                 }
+                self.geometry_changed(screen);
             }
+            WindowEvent::Moved(_) => self.geometry_changed(screen),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,
@@ -294,6 +304,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
+        self.save_changes();
         if let Some(windows) = self.windows.as_ref() {
             windows.main.request_redraw();
         }

@@ -1,7 +1,9 @@
 mod audio;
+mod preferences;
 mod rom;
 mod snapshot;
 
+pub use preferences::{MAX_PREFERENCES_BYTES, preference_pairs};
 pub use rom::{RomProgress, RomStage, RomSummary};
 pub use snapshot::PlatformReport;
 

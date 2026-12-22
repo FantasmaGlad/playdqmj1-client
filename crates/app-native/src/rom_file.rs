@@ -13,6 +13,7 @@ const SLICE_BYTES: usize = 4 << 20;
 
 #[derive(Debug)]
 pub struct RomFile {
+    pub path: PathBuf,
     pub bytes: Vec<u8>,
     pub sha256: [u8; 32],
 }
@@ -83,6 +84,7 @@ pub fn read_rom(
         hasher.update(&bytes[start..]);
     }
     Ok(RomFile {
+        path: path.to_owned(),
         bytes,
         sha256: hasher.finalize(),
     })

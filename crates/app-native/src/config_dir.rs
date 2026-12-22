@@ -1,0 +1,182 @@
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::{env, process};
+
+const APPLICATION_ID: &str = "wiki.dqmj1.PlayDQMJ1";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigDir(PathBuf);
+
+impl ConfigDir {
+    pub fn locate() -> Option<Self> {
+        Self::on(env::consts::OS, |name| env::var_os(name))
+    }
+
+    fn on(system: &str, variable: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
+        let folder = |name| {
+            variable(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
+        let path = match system {
+            "windows" => folder("APPDATA")?.join("PlayDQMJ1"),
+            "macos" => folder("HOME")?
+                .join("Library/Application Support")
+                .join(APPLICATION_ID),
+            _ => folder("XDG_CONFIG_HOME")
+                .or_else(|| folder("HOME").map(|home| home.join(".config")))?
+                .join("playdqmj1"),
+        };
+        Some(Self(path))
+    }
+
+    #[cfg(test)]
+    pub fn at(path: &Path) -> Self {
+        Self(path.to_owned())
+    }
+
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    pub fn read(&self, name: &str, max_bytes: usize) -> io::Result<Option<String>> {
+        let path = self.file(name);
+        let refuse = |reason: String| Err(io::Error::new(io::ErrorKind::InvalidData, reason));
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return refuse(String::from("not a regular file")),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        }
+        let mut bytes = Vec::new();
+        File::open(&path)?
+            .take(max_bytes as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > max_bytes {
+            return refuse(format!("larger than {max_bytes} bytes"));
+        }
+        String::from_utf8(bytes)
+            .map(Some)
+            .or_else(|err| refuse(err.to_string()))
+    }
+
+    pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
+        create_private_dir(&self.0)?;
+        let path = self.file(name);
+        let temporary = self.file(&format!(".{name}.{}.tmp", process::id()));
+        let replaced = write_synced(&temporary, text).and_then(|()| fs::rename(&temporary, &path));
+        if let Err(err) = replaced {
+            drop(fs::remove_file(&temporary));
+            return Err(err);
+        }
+        sync_dir(&self.0)?;
+        Ok(path)
+    }
+}
+
+fn write_synced(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)
+}
+
+#[cfg(unix)]
+fn sync_dir(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the unix call")]
+const fn sync_dir(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[cfg(unix)]
+    #[test]
+    fn each_system_has_its_own_folder_and_a_relative_one_is_refused() {
+        let on = |system: &str, set: &[(&str, &str)]| {
+            let found = ConfigDir::on(system, |name| {
+                let value = set.iter().find(|(key, _)| *key == name);
+                value.map(|(_, value)| OsString::from(value))
+            });
+            found.map(|dir| dir.0.display().to_string())
+        };
+        let home = ("HOME", "/home/p");
+        for (system, set, expected) in [
+            ("linux", &[home][..], Some("/home/p/.config/playdqmj1")),
+            (
+                "linux",
+                &[home, ("XDG_CONFIG_HOME", "/cfg")],
+                Some("/cfg/playdqmj1"),
+            ),
+            (
+                "linux",
+                &[home, ("XDG_CONFIG_HOME", "cfg")],
+                Some("/home/p/.config/playdqmj1"),
+            ),
+            (
+                "macos",
+                &[home],
+                Some("/home/p/Library/Application Support/wiki.dqmj1.PlayDQMJ1"),
+            ),
+            ("windows", &[("APPDATA", "/data")], Some("/data/PlayDQMJ1")),
+            ("windows", &[home], None),
+            ("linux", &[], None),
+        ] {
+            assert_eq!(on(system, set).as_deref(), expected, "{system} {set:?}");
+        }
+    }
+
+    #[test]
+    fn a_write_replaces_the_file_and_leaves_nothing_else() -> io::Result<()> {
+        let scratch = Scratch::new("config-write")?;
+        let dir = ConfigDir::at(&scratch.path().join("a/b"));
+        assert_eq!(dir.read("s.conf", 8)?, None);
+        for text in ["one\n", "two\n"] {
+            dir.write("s.conf", text)?;
+            assert_eq!(dir.read("s.conf", 8)?.as_deref(), Some(text));
+        }
+        assert_eq!(fs::read_dir(&dir.0)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_binary_or_misplaced_file_is_refused_with_its_reason() -> io::Result<()> {
+        let scratch = Scratch::new("config-read")?;
+        let dir = ConfigDir::at(scratch.path());
+        let reason = |name: &str| dir.read(name, 4).map_err(|err| err.to_string());
+        fs::write(dir.file("fits"), "1234")?;
+        assert_eq!(reason("fits"), Ok(Some(String::from("1234"))));
+        fs::write(dir.file("large"), "12345")?;
+        assert_eq!(reason("large"), Err(String::from("larger than 4 bytes")));
+        fs::write(dir.file("binary"), [0xFF, 0xFE])?;
+        assert!(reason("binary").is_err());
+        fs::create_dir(dir.file("folder"))?;
+        assert_eq!(reason("folder"), Err(String::from("not a regular file")));
+        assert!(dir.write("folder", "text").is_err());
+        assert_eq!(fs::read_dir(scratch.path())?.count(), 4);
+        Ok(())
+    }
+}

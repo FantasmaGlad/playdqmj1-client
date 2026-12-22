@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use rfd::AsyncFileDialog;
@@ -6,6 +6,7 @@ use rfd::AsyncFileDialog;
 use super::{AppEvent, NativeApp};
 use crate::rom_file::{RomEvent, RomFile, Ticket};
 
+const PATH_NOT_KEPT: &str = "this ROM will not reopen by itself: its path is not plain text";
 const NOTHING_CHOSEN: &str = "no file chosen; a .nds file can also be dropped on the window";
 
 impl NativeApp {
@@ -18,6 +19,9 @@ impl NativeApp {
             .add_filter("Nintendo DS ROM", &["nds", "NDS"]);
         if cfg!(not(target_os = "macos")) {
             dialog = dialog.add_filter("All files", &["*"]);
+        }
+        if let Some(folder) = self.storage.preferences.rom().and_then(Path::parent) {
+            dialog = dialog.set_directory(folder);
         }
         if let Some(windows) = self.windows.as_ref() {
             dialog = dialog.set_parent(&windows.main);
@@ -72,8 +76,12 @@ impl NativeApp {
 
     fn mount_rom(&mut self, rom: RomFile) {
         let session = &mut self.frontend.session;
-        if session.load_rom(Box::new(rom.bytes)).is_ok() {
-            session.set_rom_digest(&rom.sha256);
+        if session.load_rom(Box::new(rom.bytes)).is_err() {
+            return;
+        }
+        session.set_rom_digest(&rom.sha256);
+        if !self.storage.preferences.remember_rom(&rom.path) {
+            session.log.push(PATH_NOT_KEPT);
         }
     }
 }

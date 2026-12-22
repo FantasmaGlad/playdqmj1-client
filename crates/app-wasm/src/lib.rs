@@ -157,6 +157,14 @@ impl PlayDqmj1Session {
         contract::settings_json(self.frontend.session.settings())
     }
 
+    pub fn preferences(&self) -> String {
+        self.frontend.session.preferences()
+    }
+
+    pub fn restore_preferences(&mut self, text: &str) {
+        self.session().restore_preferences(text);
+    }
+
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) {
         self.width = width.max(1);
         self.height = height.max(1);
