@@ -112,14 +112,15 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 .map(|tex0| TextureSource { id: 0, tex0 })
                 .into_iter()
                 .collect::<Vec<_>>();
-            let local = decode_material_textures(&mesh.materials, &own);
+            let refused = |err| format!("{path}: {err}");
+            let local = decode_material_textures(&mesh.materials, &own).map_err(refused)?;
             let mut sources = own.clone();
             let others = (1..).zip(&external);
             sources.extend(others.map(|(id, btx)| TextureSource {
                 id,
                 tex0: &btx.tex0,
             }));
-            let all = decode_material_textures(&mesh.materials, &sources);
+            let all = decode_material_textures(&mesh.materials, &sources).map_err(refused)?;
             assert_eq!(local.failed + all.failed, 0, "{path}");
             textured[0] += mesh
                 .materials

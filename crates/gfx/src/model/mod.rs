@@ -20,6 +20,9 @@ pub use textures::{
 pub const MAX_MODEL_MATRICES: usize = 256;
 pub const MAX_MODEL_VERTICES: usize = 6_144;
 pub const MAX_MODEL_COMMANDS: usize = 560_190;
+const TEXTURE_MEMORY_BYTES: usize = 512 << 10;
+const DENSEST_TEXEL_BITS: usize = 2;
+pub const MAX_MODEL_TEXELS: usize = TEXTURE_MEMORY_BYTES * 8 / DENSEST_TEXEL_BITS;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -74,6 +77,7 @@ pub enum MeshError {
     Matrices(usize),
     Vertices(usize),
     Commands(usize),
+    Texels(usize),
 }
 
 impl fmt::Display for MeshError {
@@ -86,6 +90,7 @@ impl fmt::Display for MeshError {
             Self::Matrices(limit) => write!(f, "model needs more than {limit} matrices"),
             Self::Vertices(limit) => write!(f, "model needs more than {limit} vertices"),
             Self::Commands(limit) => write!(f, "model runs more than {limit} commands"),
+            Self::Texels(limit) => write!(f, "model needs more than {limit} texels"),
             Self::InverseBind(node) => write!(f, "missing inverse bind matrix for node {node}"),
         }
     }

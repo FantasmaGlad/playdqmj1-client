@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use playdqmj1_core::formats::g3d::nsbtx::Tex0;
 use playdqmj1_core::formats::g3d::texture::{Rgba8Image, decode_texture};
 
-use super::MaterialState;
+use super::{MAX_MODEL_TEXELS, MaterialState, MeshError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TextureId {
@@ -33,38 +33,72 @@ pub struct MaterialTextures {
     pub failed: u32,
 }
 
+type Bound<'s, 'a> = (
+    TextureId,
+    &'s TextureSource<'a>,
+    Option<(&'s TextureSource<'a>, usize)>,
+);
+
 pub fn decode_material_textures(
     materials: &[MaterialState],
     sources: &[TextureSource<'_>],
-) -> MaterialTextures {
+) -> Result<MaterialTextures, MeshError> {
     let mut out = MaterialTextures::default();
+    let bound: Vec<Option<Bound<'_, '_>>> = materials
+        .iter()
+        .map(|material| {
+            let texture = material.texture.as_deref()?;
+            let bound = bind(sources, texture, material.palette.as_deref());
+            out.missing += u32::from(bound.is_none());
+            bound
+        })
+        .collect();
+    check_texels(bound.iter().flatten())?;
     let mut decoded: HashMap<TextureId, Option<MaterialTexture>> = HashMap::new();
-    for material in materials {
-        let Some(name) = material.texture.as_deref() else {
-            out.images.push(None);
-            continue;
-        };
-        let Some((source, texture)) = find_texture(sources, name) else {
-            out.missing += 1;
-            out.images.push(None);
-            continue;
-        };
-        let palette = material
-            .palette
-            .as_deref()
-            .and_then(|palette| find_palette(sources, source, palette));
-        let id = TextureId {
-            source: source.id,
-            texture,
-            palette: palette.map(|(owner, index)| (owner.id, index)),
-        };
-        let image = decoded
-            .entry(id)
-            .or_insert_with(|| decode(id, source, palette));
-        out.failed += u32::from(image.is_none());
-        out.images.push(image.clone());
+    for bound in bound {
+        let image = bound.map(|(id, source, palette)| {
+            decoded
+                .entry(id)
+                .or_insert_with(|| decode(id, source, palette))
+                .clone()
+        });
+        out.failed += u32::from(matches!(image, Some(None)));
+        out.images.push(image.flatten());
     }
-    out
+    Ok(out)
+}
+
+fn bind<'s, 'a>(
+    sources: &'s [TextureSource<'a>],
+    texture: &str,
+    palette: Option<&str>,
+) -> Option<Bound<'s, 'a>> {
+    let (source, texture) = find_texture(sources, texture)?;
+    let palette = palette.and_then(|palette| find_palette(sources, source, palette));
+    let id = TextureId {
+        source: source.id,
+        texture,
+        palette: palette.map(|(owner, index)| (owner.id, index)),
+    };
+    Some((id, source, palette))
+}
+
+fn check_texels<'b, 's: 'b, 'a: 's>(
+    bound: impl Iterator<Item = &'b Bound<'s, 'a>>,
+) -> Result<(), MeshError> {
+    let mut counted = HashSet::new();
+    let mut texels = 0;
+    for (id, source, _) in bound {
+        if counted.insert(*id)
+            && let Some(texture) = source.tex0.textures().get(id.texture)
+        {
+            texels += usize::from(texture.width) * usize::from(texture.height);
+        }
+        if texels > MAX_MODEL_TEXELS {
+            return Err(MeshError::Texels(MAX_MODEL_TEXELS));
+        }
+    }
+    Ok(())
 }
 
 fn find_texture<'s, 'a>(

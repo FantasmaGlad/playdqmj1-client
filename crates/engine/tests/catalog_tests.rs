@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
 use playdqmj1_audio::AudioCommand;
 use playdqmj1_engine::{CatalogScan, ModelCatalog, RomSource, RomStore, Session};
+use playdqmj1_gfx::MAX_MODEL_TEXELS;
 
 fn rom() -> Result<Vec<u8>, String> {
     let path =
@@ -59,6 +61,7 @@ fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), Stri
     assert_eq!(catalog.models().len(), 1_069);
     let mut bound = 0usize;
     let mut decoded = 0usize;
+    let mut most_texels = 0usize;
     for index in 0..catalog.models().len() {
         let model = catalog.load(&store, index).map_err(|e| e.to_string())?;
         assert_eq!(model.textures.failed, 0, "{}", model.label);
@@ -70,9 +73,16 @@ fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), Stri
             .filter(|m| m.texture.is_some())
             .count();
         decoded += model.textures.images.iter().flatten().count();
+        let mut counted = HashSet::new();
+        let images = model.textures.images.iter().flatten();
+        let distinct = images.filter(|texture| counted.insert(texture.id));
+        let texels = distinct.map(|texture| texture.image.pixels.len() / 4).sum();
+        most_texels = most_texels.max(texels);
     }
     assert_eq!(bound, decoded);
     assert_eq!(bound, 8_659);
+    assert_eq!(most_texels, 196_608);
+    assert!(most_texels < MAX_MODEL_TEXELS);
     Ok(())
 }
 

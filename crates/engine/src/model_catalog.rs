@@ -316,7 +316,7 @@ impl ModelCatalog {
             id: location.source_id(),
             tex0: &btx.tex0,
         }));
-        let textures = decode_material_textures(&mesh.materials, &sources);
+        let textures = decode_material_textures(&mesh.materials, &sources)?;
         Ok(LoadedModel {
             label: entry.label.clone(),
             mesh,

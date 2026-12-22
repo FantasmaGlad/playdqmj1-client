@@ -37,9 +37,13 @@ fn display_list(opcode: u8, count: usize) -> Vec<u8> {
 }
 
 fn model(render_commands: &[u8], display_list: &[u8]) -> Vec<u8> {
-    let nodes = dictionary(&[]);
     let mut materials = vec![4, 0, 4, 0];
     materials.extend(dictionary(&[]));
+    model_with(render_commands, display_list, &materials)
+}
+
+fn model_with(render_commands: &[u8], display_list: &[u8], materials: &[u8]) -> Vec<u8> {
+    let nodes = dictionary(&[]);
     let header = dictionary(&[0]).len();
     let mut polygons = dictionary(&[header]);
     polygons.extend(words(&[0, 0, 16, display_list.len()]));
@@ -54,6 +58,7 @@ fn model(render_commands: &[u8], display_list: &[u8]) -> Vec<u8> {
     raw.resize(NODES, 0);
     [raw[0x17], raw[0x19]] = [1, 1];
     let commands = render_commands.to_vec();
+    let materials = materials.to_vec();
     [raw, nodes, commands, materials, polygons, inverse_bind].concat()
 }
 
@@ -66,6 +71,88 @@ fn file(model: &[u8]) -> Vec<u8> {
     bytes.extend(words(&[8 + block.len()]));
     bytes.extend(block);
     bytes
+}
+
+fn named(names: &[&str], entry_size: usize, entries: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![
+        0,
+        names.len() as u8,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        entry_size as u8,
+        0,
+        0,
+        0,
+    ];
+    bytes.extend(entries);
+    for name in names {
+        let mut name = name.as_bytes().to_vec();
+        name.resize(16, 0);
+        bytes.extend(name);
+    }
+    bytes
+}
+
+fn textured_materials(textures: &[&str]) -> Vec<u8> {
+    const RECORD: usize = 0x2C;
+    let count = textures.len();
+    let records_at = 4 + 12 + count * 20;
+    let bindings_at = records_at + count * RECORD;
+    let indices_at = bindings_at + 12 + count * 20;
+    let palettes_at = indices_at + count;
+    let offsets: Vec<usize> = (0..count)
+        .map(|index| records_at + index * RECORD)
+        .collect();
+    let mut section = [bindings_at as u16, palettes_at as u16]
+        .map(u16::to_le_bytes)
+        .concat();
+    section.extend(named(textures, 4, &words(&offsets)));
+    for _ in textures {
+        let mut record = vec![0, 0, RECORD as u8, 0];
+        record.resize(RECORD, 0);
+        section.extend(record);
+    }
+    let bound = (0..count).flat_map(|index| {
+        let [low, high] = ((indices_at + index) as u16).to_le_bytes();
+        [low, high, 1, 0]
+    });
+    section.extend(named(textures, 4, &bound.collect::<Vec<u8>>()));
+    section.extend((0..count).map(|index| index as u8));
+    section.extend(dictionary(&[]));
+    section
+}
+
+fn largest_textures(names: &[&str]) -> Vec<u8> {
+    const LARGEST_COLOR4: usize = 7 << 20 | 7 << 23 | 2 << 26;
+    let entries = names.iter().flat_map(|_| words(&[LARGEST_COLOR4, 0]));
+    let textures = named(names, 8, &entries.collect::<Vec<u8>>());
+    let palettes = dictionary(&[]);
+    let mut block = b"TEX0".to_vec();
+    block.extend(words(&[0x3C + textures.len() + palettes.len()]));
+    block.resize(0x3C, 0);
+    block[0x0E] = 0x3C;
+    let palettes_at = ((0x3C + textures.len()) as u16).to_le_bytes();
+    block[0x34..0x36].copy_from_slice(&palettes_at);
+    [block, textures, palettes].concat()
+}
+
+fn textured_file(names: &[&str]) -> Vec<u8> {
+    let list = display_list(VERTEX_XY, 4);
+    let mdl = file(&model_with(&shapes(1), &list, &textured_materials(names)));
+    let mdl = &mdl[20..];
+    let tex = largest_textures(names);
+    let mut bytes = b"BMD0\xFF\xFE\x02\0".to_vec();
+    bytes.extend(words(&[
+        24 + mdl.len() + tex.len(),
+        2 << 16 | 16,
+        24,
+        24 + mdl.len(),
+    ]));
+    [bytes, mdl.to_vec(), tex].concat()
 }
 
 fn counts(render_commands: &[u8], display_list: &[u8]) -> Result<[usize; 2], String> {
@@ -148,5 +235,30 @@ fn a_refused_model_is_logged_and_the_rom_stays_open() -> Result<(), String> {
         session.model().map(|model| model.mesh.vertices.len()),
         Some(192)
     );
+    Ok(())
+}
+
+#[test]
+fn a_model_with_more_texels_than_the_texture_memory_is_refused_and_logged() -> Result<(), String> {
+    let refusal = "model needs more than 2097152 texels";
+    for (names, expected) in [
+        (&["a", "b"][..], None),
+        (&["a", "b", "a"], None),
+        (&["a", "b", "c"], Some(refusal)),
+    ] {
+        let mut session = Session::new(0);
+        let rom = cartridge(&textured_file(names));
+        session
+            .load_rom(Box::new(rom))
+            .map_err(|err| err.to_string())?;
+        session.log.clear();
+        assert!(session.finish_loading());
+        assert_eq!(session.models().len(), 1);
+        assert_eq!(session.log.lines().next_back(), expected, "{names:?}");
+        assert_eq!(session.rom_stage(), RomStage::Ready);
+        let failed = session.model().map(|model| model.textures.failed);
+        let bound = names.len() as u32;
+        assert_eq!(failed, expected.is_none().then_some(bound), "{names:?}");
+    }
     Ok(())
 }
