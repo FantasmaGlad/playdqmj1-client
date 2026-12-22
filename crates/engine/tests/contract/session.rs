@@ -26,6 +26,7 @@ pub fn presented_report() -> PlatformReport {
             counters: SurfaceCounters::default(),
         }),
         present_mode: Ok("fifo"),
+        unlocked_mode: Ok("mailbox"),
         surface: Some(SurfaceStats {
             width: 1280,
             height: 720,

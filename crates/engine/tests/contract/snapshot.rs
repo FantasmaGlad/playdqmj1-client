@@ -32,6 +32,7 @@ fn measured_platform() -> PlatformReport {
             },
         }),
         present_mode: Ok("fifo"),
+        unlocked_mode: Ok("mailbox"),
         surface: Some(SurfaceStats {
             width: 1280,
             height: 720,

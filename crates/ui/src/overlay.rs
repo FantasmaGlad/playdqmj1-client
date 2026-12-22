@@ -63,6 +63,7 @@ pub struct Overlay {
     charts_head: u64,
     period: Option<FrameReference>,
     cpu_scope: &'static str,
+    unlocked_gap: Option<&'static str>,
     log_revision: u64,
     banner_ms: f32,
     home: bool,
@@ -81,6 +82,7 @@ impl Overlay {
             charts_head: 0,
             period: None,
             cpu_scope: "",
+            unlocked_gap: None,
             log_revision: 0,
             banner_ms: 0.0,
             home: false,
@@ -160,8 +162,23 @@ impl Overlay {
             );
         }
         if state.menu.open {
-            let view = menu_view(session, self.cpu_scope);
+            let view = self.menu_view(session);
             state.menu.draw(&mut self.painter, view, &layout.menu);
+        }
+    }
+
+    fn menu_view<'a>(&self, session: &'a Session) -> MenuView<'a> {
+        MenuView {
+            settings: *session.settings(),
+            costs: &session.costs,
+            cpu_scope: self.cpu_scope,
+            unlocked_gap: self.unlocked_gap,
+            rom: session.rom_title(),
+            model: session.model_summary().map(|m| m.label.as_str()),
+            music: session
+                .sequence_index()
+                .and_then(|index| session.sequences().get(index))
+                .map(|(_, name)| name.as_str()),
         }
     }
 
@@ -214,6 +231,7 @@ impl Overlay {
         report: PlatformReport,
     ) {
         self.cpu_scope = report.cpu_scope;
+        self.unlocked_gap = report.unlocked_mode.err();
         sample_memory(session, &report);
         if flags.visible {
             let snapshot = session.snapshot(report);
@@ -250,20 +268,6 @@ impl Overlay {
 impl Default for Overlay {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn menu_view<'a>(session: &'a Session, cpu_scope: &'static str) -> MenuView<'a> {
-    MenuView {
-        settings: *session.settings(),
-        costs: &session.costs,
-        cpu_scope,
-        rom: session.rom_title(),
-        model: session.model_summary().map(|m| m.label.as_str()),
-        music: session
-            .sequence_index()
-            .and_then(|index| session.sequences().get(index))
-            .map(|(_, name)| name.as_str()),
     }
 }
 

@@ -1,7 +1,7 @@
 use core::cell::Cell;
 use std::rc::Rc;
 
-use playdqmj1_engine::{FIFO_ONLY, Session, SettingChange, VsyncMode, Window};
+use playdqmj1_engine::{FIFO_ONLY, PlatformReport, Session, SettingChange, VsyncMode, Window};
 use playdqmj1_gfx::wgpu::{PresentMode, TextureFormat};
 use playdqmj1_gfx::{SurfaceFormat, select_format};
 
@@ -57,6 +57,9 @@ fn the_effective_present_mode_and_a_missing_unlocked_mode_are_reported() -> Resu
     draw(&mut only_fifo, &session);
     assert_eq!(only_fifo.present_mode(), Ok("fifo"));
     assert_eq!(only_fifo.unlocked_mode(), Err(FIFO_ONLY));
+    let report = PlatformReport::new("native", "tick_frame").with_display(&only_fifo);
+    assert_eq!(report.present_mode, Ok("fifo"));
+    assert_eq!(report.unlocked_mode, Err(FIFO_ONLY));
     let free = Rc::new(Screen::default());
     free.present_modes.borrow_mut().push(PresentMode::Mailbox);
     let mut unlocked = display(&free, (64, 48))?;

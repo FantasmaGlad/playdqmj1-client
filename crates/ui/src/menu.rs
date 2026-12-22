@@ -1,7 +1,7 @@
 use core::fmt;
 
 use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Reading, Words};
-use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings};
+use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings, VsyncMode};
 
 use crate::figures::Hundredths;
 use crate::menu_layout::{
@@ -9,7 +9,7 @@ use crate::menu_layout::{
     LABEL_COLUMNS, MARKER_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES,
     TITLE_LINE,
 };
-use crate::painter::{Painter, Rgba};
+use crate::painter::{Painter, Rgba, columns_of};
 use crate::palette::{MUTED, TEXT};
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
@@ -58,9 +58,23 @@ pub struct MenuView<'a> {
     pub settings: Settings,
     pub costs: &'a CostTable,
     pub cpu_scope: &'static str,
+    pub unlocked_gap: Option<&'static str>,
     pub rom: Option<&'a str>,
     pub model: Option<&'a str>,
     pub music: Option<&'a str>,
+}
+
+impl MenuView<'_> {
+    fn gap(&self, change: SettingChange) -> Option<Words<'static>> {
+        let unlocked = change == SettingChange::Vsync(VsyncMode::Unlocked);
+        self.unlocked_gap.filter(|_| unlocked).map(Words)
+    }
+
+    fn gap_of(&self, row: MenuRow) -> Option<Words<'static>> {
+        let vsync = row == MenuRow::Setting(SettingKind::Vsync);
+        self.gap(SettingChange::Vsync(self.settings.vsync))
+            .filter(|_| vsync)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,11 +165,23 @@ impl Page<'_> {
         );
         if row == MenuRow::Setting(SettingKind::Volume) {
             self.volume(line, color, view.settings.volume);
+        } else if let Some(cause) = view.gap_of(row) {
+            self.unavailable(line, color, value, cause);
         } else {
             let (gap, tail) = clipped_tail(value, width);
             self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
         }
         self.print(line, VALUE_COLUMN + width, color, format_args!(" {right}"));
+    }
+
+    fn unavailable(&mut self, line: usize, color: Rgba, value: &str, cause: Words<'_>) {
+        let columns = columns_of(format_args!("{value} n/a ({cause})"));
+        if columns <= self.layout.value_columns {
+            let text = format_args!("{value} n/a ({cause})");
+            self.print(line, VALUE_COLUMN, color, text);
+        } else {
+            self.print(line, VALUE_COLUMN, color, format_args!("{value} n/a"));
+        }
     }
 
     fn volume(&mut self, line: usize, color: Rgba, volume: MasterVolume) {
@@ -189,15 +215,19 @@ impl Page<'_> {
             let settings = view.settings.with(*change);
             let marker = if settings == view.settings { '*' } else { ' ' };
             self.print(line, 0, MUTED, format_args!("{marker} {label}"));
-            self.cost(line, view.costs.get(settings));
+            match view.gap(*change) {
+                Some(cause) => self.print(line, title, MUTED, format_args!("n/a ({cause})")),
+                None => self.cost(line, view.costs.get(settings)),
+            }
         }
         self.notes(kind, view);
     }
 
     fn notes(&mut self, kind: SettingKind, view: MenuView<'_>) {
         let measured = || {
-            let settings = kind.changes().iter().map(|c| view.settings.with(*c));
-            settings.filter_map(|settings| view.costs.get(settings))
+            let changes = kind.changes().iter().copied();
+            let offered = changes.filter(|change| view.gap(*change).is_none());
+            offered.filter_map(|change| view.costs.get(view.settings.with(change)))
         };
         let cause = measured().find_map(|cost| cost.cpu_ms.err());
         let cpu = Words(cause.unwrap_or(view.cpu_scope));

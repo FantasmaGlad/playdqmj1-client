@@ -1,7 +1,9 @@
 use playdqmj1_engine::diagnostics::{CostConditions, CostTable, FrameCost, GpuReading, Reading};
-use playdqmj1_engine::{DisplayMode, SettingChange, Settings};
+use playdqmj1_engine::{
+    DisplayMode, FIFO_ONLY, Key, PlatformReport, Session, SettingChange, Settings,
+};
 use playdqmj1_gfx::OverlayQuad;
-use playdqmj1_ui::{EscMenu, FontAtlas, MenuLayout, MenuView, Painter};
+use playdqmj1_ui::{EscMenu, FontAtlas, FrameTiming, Frontend, MenuLayout, MenuView, Painter};
 
 use crate::reader::{line, runs, text};
 
@@ -31,6 +33,7 @@ fn drawn(costs: &CostTable) -> Vec<OverlayQuad> {
         settings: Settings::default(),
         costs,
         cpu_scope: "tick_frame",
+        unlocked_gap: None,
         rom: None,
         model: None,
         music: None,
@@ -66,6 +69,43 @@ fn each_option_shows_its_own_times_under_their_titles() {
         for time in times {
             assert_eq!(right(time), right(title), "{time} under {title}");
         }
+    }
+}
+
+#[test]
+fn an_unlocked_mode_the_surface_refuses_is_shown_with_its_reason() {
+    let timing = FrameTiming {
+        dt_ms: 20.0,
+        cpu_ms: 1.0,
+        acquire_ms: None,
+    };
+    for (unlocked_mode, value, option) in [
+        (Ok("mailbox"), "Unlocked", "Unlocked  not measured yet"),
+        (
+            Err(FIFO_ONLY),
+            "Unlocked n/a (fifo only)",
+            "Unlocked  n/a (fifo only)",
+        ),
+    ] {
+        let report = || PlatformReport {
+            unlocked_mode,
+            ..PlatformReport::new("native", "tick_frame")
+        };
+        let mut ui = Frontend::new(Session::new(0));
+        ui.key_down(Key::Escape);
+        ui.key_down(Key::Down);
+        ui.key_down(Key::Down);
+        ui.begin_frame(timing, (1_280, 720), report);
+        assert_eq!(line(ui.overlay(), "> VSync"), "> VSync  < Auto  >");
+        assert!(line(ui.overlay(), "Unlocked").ends_with(option));
+        ui.key_down(Key::Right);
+        ui.begin_frame(timing, (1_280, 720), report);
+        let row = line(ui.overlay(), "> VSync");
+        assert_eq!(row, format!("> VSync  < {value}  >"));
+        assert_eq!(line(ui.overlay(), "* Unlocked"), format!("* {option}"));
+        ui.key_down(Key::Right);
+        ui.begin_frame(timing, (1_280, 720), report);
+        assert_eq!(line(ui.overlay(), "> VSync"), "> VSync  < Auto  >");
     }
 }
 

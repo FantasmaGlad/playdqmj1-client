@@ -44,6 +44,7 @@ pub struct PlatformReport {
     pub cpu_scope: &'static str,
     pub gpu: Option<GpuReport>,
     pub present_mode: Measure<&'static str>,
+    pub unlocked_mode: Measure<&'static str>,
     pub surface: Option<SurfaceStats>,
     pub refresh_mhz: Option<u32>,
     pub memory_bytes: Option<u64>,
@@ -56,6 +57,7 @@ impl PlatformReport {
             cpu_scope,
             gpu: None,
             present_mode: Err(cause::NO_SURFACE),
+            unlocked_mode: Err(cause::NO_SURFACE),
             surface: None,
             refresh_mhz: None,
             memory_bytes: None,
@@ -67,6 +69,7 @@ impl PlatformReport {
         Self {
             gpu: display.report(),
             present_mode: display.present_mode(),
+            unlocked_mode: display.unlocked_mode(),
             ..self
         }
     }
