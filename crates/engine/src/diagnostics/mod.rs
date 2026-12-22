@@ -4,6 +4,7 @@ pub mod history;
 pub mod log;
 pub mod measure;
 pub mod platform;
+pub mod refresh;
 pub mod report;
 pub mod snapshot;
 pub mod units;
@@ -15,8 +16,8 @@ pub use frame_times::{
     FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES, WINDOW_MS,
 };
 pub use history::{
-    BUCKETS_PER_SECOND, Bucket, HISTORY_BUCKETS, HISTORY_SECONDS, History, MEMORY_NOT_SAMPLED,
-    Metric, Readings,
+    BUCKETS_PER_SECOND, Bucket, HISTORY_BUCKETS, HISTORY_SECONDS, History, Metric, NOT_SAMPLED,
+    Readings,
 };
 pub use log::{EVENT_LOG_LEN, EventLog};
 pub use measure::{
@@ -24,6 +25,7 @@ pub use measure::{
     measured_percent,
 };
 pub use platform::{GpuMemoryStats, GpuReport, PlatformReport, SurfaceStats};
+pub use refresh::MissedRefreshes;
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
 pub use snapshot::{AudioStats, DebugSnapshot, ModelStats, RomStats};
 pub use units::{kilobits, mebibytes};

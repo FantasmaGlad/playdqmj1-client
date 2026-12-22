@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{MEMORY_NOT_SAMPLED, cause, mebibytes};
+use playdqmj1_engine::diagnostics::{NOT_SAMPLED, cause, mebibytes};
 use playdqmj1_engine::{PlatformReport, RomStage, Session};
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -111,7 +111,7 @@ impl Overlay {
         let banner = self.follow_log(session, state) && !state.flags.visible;
         let open = state.flags.visible || state.menu.open;
         if !open {
-            forget_memory(session);
+            forget_platform(session);
         }
         if !open && !banner && !home {
             self.painter.truncate(0);
@@ -230,7 +230,7 @@ impl Overlay {
     ) {
         self.cpu_scope = report.cpu_scope;
         self.unlocked_gap = report.unlocked_mode.err();
-        sample_memory(session, &report);
+        sample_platform(session, &report);
         if flags.visible {
             let snapshot = session.snapshot(report);
             self.period = FrameReference::of(&snapshot);
@@ -269,13 +269,15 @@ impl Default for Overlay {
     }
 }
 
-fn forget_memory(session: &mut Session) {
-    session.readings.module_memory_mib = MEMORY_NOT_SAMPLED;
-    session.readings.gpu_memory_mib = MEMORY_NOT_SAMPLED;
+const fn forget_platform(session: &mut Session) {
+    session.readings.module_memory_mib = NOT_SAMPLED;
+    session.readings.gpu_memory_mib = NOT_SAMPLED;
+    session.readings.refresh_hz = NOT_SAMPLED;
 }
 
-fn sample_memory(session: &mut Session, report: &PlatformReport) {
+fn sample_platform(session: &mut Session, report: &PlatformReport) {
     let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
     session.readings.module_memory_mib = report.module_memory().map(mebibytes);
     session.readings.gpu_memory_mib = gpu.map(mebibytes).ok_or(cause::NO_SURFACE);
+    session.readings.refresh_hz = report.refresh_hz();
 }

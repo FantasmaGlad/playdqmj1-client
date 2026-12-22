@@ -567,6 +567,7 @@ fn each_reading_fills_its_own_series() {
         audio_rate_kbit_s: Ok(192.0),
         module_memory_mib: Ok(33.0),
         gpu_memory_mib: Ok(12.0),
+        refresh_hz: Ok(50.0),
     };
     session.advance(20.0, 2.0);
     for (metric, expected) in [
@@ -578,6 +579,7 @@ fn each_reading_fills_its_own_series() {
         (Metric::ModuleMemory, 33.0),
         (Metric::GpuMemory, 12.0),
         (Metric::DroppedFrames, 0.0),
+        (Metric::MissedRefreshes, 0.0),
     ] {
         let mean = total(&session.history, metric).mean();
         assert_eq!(mean, Some(expected), "{metric:?}");

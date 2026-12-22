@@ -46,37 +46,54 @@ pub struct Chart {
 }
 
 impl Chart {
-    fn references(&self, period: Option<FrameReference>) -> References {
-        if self.series[0].metric != Metric::FramePeriod {
+    fn has_frame_times(&self) -> bool {
+        self.series[0].metric == Metric::FramePeriod
+    }
+
+    fn references<'a>(
+        &self,
+        period: Option<FrameReference>,
+        missed: &'a [Bucket],
+    ) -> References<'a> {
+        if !self.has_frame_times() {
             return References::default();
         }
         References {
             budget_ms: Some(CPU_BUDGET_MS),
             period,
+            missed,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct References {
+struct References<'a> {
     budget_ms: Option<f32>,
     period: Option<FrameReference>,
+    missed: &'a [Bucket],
 }
 
-impl References {
+impl References<'_> {
     fn named(self) -> impl Iterator<Item = (&'static str, f32)> {
         let budget = self.budget_ms.map(|ms| ("budget", ms));
         let period = self.period.map(|period| (period.name, period.ms));
         [budget, period].into_iter().flatten()
     }
 
-    fn limit_ms(self, metric: Metric) -> f32 {
-        match metric {
+    fn is_over(self, metric: Metric, column: usize, level: f32) -> bool {
+        let limit = match metric {
             Metric::Cpu | Metric::Gpu => self.budget_ms,
             Metric::FramePeriod => self.period.map(FrameReference::limit_ms),
             _ => None,
-        }
-        .unwrap_or(f32::INFINITY)
+        };
+        limit.is_some_and(|limit| level > limit)
+            || metric == Metric::FramePeriod && self.has_missed_refresh(column)
+    }
+
+    fn has_missed_refresh(self, column: usize) -> bool {
+        self.missed
+            .get(column)
+            .is_some_and(|column| column.sum > 0.0)
     }
 }
 
@@ -135,6 +152,7 @@ pub const CHARTS: [Chart; 5] = [
 pub struct Charts {
     scales: [AxisScale; CHARTS.len()],
     columns: Vec<Bucket>,
+    missed: Vec<Bucket>,
 }
 
 impl Charts {
@@ -155,6 +173,10 @@ impl Charts {
             for (series, total) in chart.series.iter().zip(&mut totals) {
                 *total = history.columns(series.metric, group, &mut self.columns);
             }
+            if chart.has_frame_times() {
+                self.missed.clear();
+                history.columns(Metric::MissedRefreshes, group, &mut self.missed);
+            }
             let count = self.columns.len() / chart.series.len();
             let highest = chart
                 .series
@@ -171,7 +193,7 @@ impl Charts {
                 area,
                 axis,
             };
-            let references = chart.references(period);
+            let references = chart.references(period, &self.missed);
             view.header(references);
             view.plot(&self.columns, count, references);
         }
@@ -204,7 +226,7 @@ struct ChartView<'a> {
 }
 
 impl ChartView<'_> {
-    fn header(&mut self, references: References) {
+    fn header(&mut self, references: References<'_>) {
         self.painter.rect(self.area.frame, PANEL);
         let (left, top) = self.area.text;
         let advance = self.painter.advance();
@@ -268,7 +290,7 @@ impl ChartView<'_> {
         }
     }
 
-    fn plot(&mut self, columns: &[Bucket], count: usize, references: References) {
+    fn plot(&mut self, columns: &[Bucket], count: usize, references: References<'_>) {
         let metric = self.chart.series[0].metric;
         let missing = self.is_unavailable().then(|| self.cause(metric));
         let area = self.area.plot;
@@ -295,8 +317,8 @@ impl ChartView<'_> {
             plot.reference(value);
         }
         for (series, columns) in drawn() {
-            let limit = references.limit_ms(series.metric);
-            plot.line(columns, |b| series.level.of(b), limit, series.color);
+            let over = |column, level| references.is_over(series.metric, column, level);
+            plot.line(columns, |b| series.level.of(b), over, series.color);
         }
     }
 }

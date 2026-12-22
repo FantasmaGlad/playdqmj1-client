@@ -17,8 +17,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, GpuReading, History, JsonObject, Metric, Reading, Readings,
-    WINDOW_MS, cause, measured_ms,
+    CostTable, EventLog, FrameTimes, GpuReading, History, JsonObject, Metric, MissedRefreshes,
+    Reading, Readings, WINDOW_MS, cause, measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -117,6 +117,7 @@ pub struct Session {
     pub history: History,
     pub readings: Readings,
     pub pauses: u32,
+    refreshes: MissedRefreshes,
     steps: FrameSteps,
     pub frame_index: u64,
     elapsed_ms: f32,
@@ -151,6 +152,7 @@ impl Session {
             history: History::default(),
             readings: Readings::default(),
             pauses: 0,
+            refreshes: MissedRefreshes::default(),
             steps: FrameSteps::default(),
             frame_index: 0,
             elapsed_ms: 0.0,
@@ -257,6 +259,7 @@ impl Session {
         if self.elapsed_ms >= PAUSE_MS {
             self.pauses = self.pauses.saturating_add(u32::from(!first));
             self.frame_times.pause(self.elapsed_ms);
+            self.refreshes = MissedRefreshes::default();
             self.steps = self.clock.advance(0);
             return self.steps;
         }
@@ -275,6 +278,10 @@ impl Session {
             Err(cause) => self.frame_times.miss(cause),
         }
         let readings = self.readings;
+        let missed = match (period, readings.refresh_hz) {
+            (Ok(ms), Ok(hz)) => self.refreshes.follow(ms, hz),
+            _ => 0,
+        };
         let history = &mut self.history;
         history.record(Metric::FramePeriod, period);
         history.record(Metric::Cpu, self.cpu_ms);
@@ -284,6 +291,7 @@ impl Session {
         history.record(Metric::ModuleMemory, readings.module_memory_mib);
         history.record(Metric::GpuMemory, readings.gpu_memory_mib);
         history.count(Metric::DroppedFrames, dropped);
+        history.count(Metric::MissedRefreshes, missed);
     }
 
     pub const fn elapsed_ms(&self) -> f32 {

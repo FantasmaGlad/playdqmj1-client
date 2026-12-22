@@ -15,9 +15,10 @@ pub enum Metric {
     ModuleMemory,
     GpuMemory,
     DroppedFrames,
+    MissedRefreshes,
 }
 
-const METRICS: usize = Metric::DroppedFrames as usize + 1;
+const METRICS: usize = Metric::MissedRefreshes as usize + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Readings {
@@ -26,10 +27,11 @@ pub struct Readings {
     pub audio_rate_kbit_s: Reading,
     pub module_memory_mib: Reading,
     pub gpu_memory_mib: Reading,
+    pub refresh_hz: Reading,
 }
 
 const NO_AUDIO: Reading = Err(cause::NO_AUDIO_REPORT);
-pub const MEMORY_NOT_SAMPLED: Reading = Err(cause::F3_CLOSED);
+pub const NOT_SAMPLED: Reading = Err(cause::F3_CLOSED);
 
 impl Default for Readings {
     fn default() -> Self {
@@ -37,8 +39,9 @@ impl Default for Readings {
             gpu_ms: Err(cause::NO_FRAME),
             audio_load_percent: NO_AUDIO,
             audio_rate_kbit_s: NO_AUDIO,
-            module_memory_mib: MEMORY_NOT_SAMPLED,
-            gpu_memory_mib: MEMORY_NOT_SAMPLED,
+            module_memory_mib: NOT_SAMPLED,
+            gpu_memory_mib: NOT_SAMPLED,
+            refresh_hz: NOT_SAMPLED,
         }
     }
 }

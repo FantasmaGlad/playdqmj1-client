@@ -69,6 +69,27 @@ fn every_frame_that_misses_a_refresh_is_marked_even_when_all_do() {
 }
 
 #[test]
+fn slow_frames_mark_each_refresh_they_miss_together() {
+    for (frame_ms, hz, marks) in [
+        (20.0, 60_000, 100),
+        (10.0, 75_000, 0),
+        (1_000.0 / 59.94, 60_000, 0),
+    ] {
+        let frames = (10_000.0 / frame_ms) as usize;
+        let ui = graphs(&report("fifo", Some(hz)), (0..frames).map(|_| frame_ms));
+        let thick = stroke_heights(&ui).into_iter().filter(|h| *h == THICK);
+        assert!(thick.count().abs_diff(marks) <= 2, "{frame_ms} ms at {hz}");
+    }
+    let unknown = graphs(&report("fifo", None), [20.0; 500]);
+    assert!(
+        title(&unknown).contains("  -- median 20  "),
+        "{}",
+        title(&unknown)
+    );
+    assert_eq!(stroke_heights(&unknown), [THIN]);
+}
+
+#[test]
 fn without_a_known_display_the_reference_is_the_median_and_says_so() {
     let unknown = report("fifo", None);
     let one_late = (0..400).map(|frame| if frame == 300 { LATE_MS } else { ON_TIME_MS });

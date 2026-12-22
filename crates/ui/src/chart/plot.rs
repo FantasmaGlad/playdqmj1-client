@@ -109,7 +109,7 @@ impl Plot<'_> {
         &mut self,
         columns: &[Bucket],
         value: impl Fn(&Bucket) -> f32,
-        limit: f32,
+        over: impl Fn(usize, f32) -> bool,
         color: Rgba,
     ) {
         let thin = self.painter.scale + 1;
@@ -119,8 +119,12 @@ impl Plot<'_> {
         for (index, bucket) in columns.iter().enumerate() {
             let level = (bucket.count > 0).then(|| value(bucket));
             let y = level.map(|level| runs.plot.y(level));
-            let over = level.is_some_and(|level| level > limit);
-            let thickness = if over { thin * OVER_LIMIT_WIDTH } else { thin };
+            let marked = level.is_some_and(|level| over(index, level));
+            let thickness = if marked {
+                thin * OVER_LIMIT_WIDTH
+            } else {
+                thin
+            };
             let stroke = y.map(|y| {
                 let from = previous.unwrap_or(y);
                 let below = (y + thickness).max(from + thin);
