@@ -35,6 +35,8 @@ cargo test --workspace --exclude playdqmj1-wasm --locked
 cargo deny check
 ```
 
+CI also builds the WebAssembly modules, checks their size and lints the workflows.
+
 Commits follow Conventional Commits, in lower case, with a scope: `fix(engine): keep the last picture of a lost surface`.
 
 Contributions are accepted under the [MIT license](../LICENSE). Conduct follows the [code of conduct](CODE_OF_CONDUCT.md). Security issues follow [SECURITY.md](SECURITY.md).
