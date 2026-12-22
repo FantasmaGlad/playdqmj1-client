@@ -86,6 +86,10 @@ impl Session {
             rejected_instruments: audio.rejected_instruments,
             missed_notes: audio.missed_notes,
             missing_waves: audio.missing_waves,
+            lost_notes: audio.lost_notes,
+            stolen_voices: audio.stolen_voices,
+            sequence_players: audio.sequence_players.count_ones(),
+            stream_players: audio.stream_players.count_ones(),
         })
     }
 

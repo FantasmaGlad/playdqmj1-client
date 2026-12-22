@@ -10,7 +10,8 @@ impl AudioQuality {
     pub const fn interpolation(self) -> &'static str {
         match self {
             Self::Classic => "none",
-            Self::High | Self::Ultra => "cubic4",
+            Self::High => "cubic4",
+            Self::Ultra => "windowed_sinc",
         }
     }
 

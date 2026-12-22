@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
-    AudioRates, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReading, GpuReport, History,
-    Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
+    AudioRates, AudioStats, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReading,
+    GpuReport, History, Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
 };
 use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Session};
 use playdqmj1_gfx::SurfaceCounters;
@@ -100,6 +100,40 @@ fn every_measure_is_printed_under_its_own_name() {
         "load 0.31%",
         "peak 1.25%",
         "latency 21.34 ms",
+    ] {
+        assert!(shown.contains(expected), "{expected} missing from {shown}");
+    }
+}
+
+#[test]
+fn the_players_and_the_losses_of_the_sound_driver_are_printed() {
+    let mut snapshot = Session::new(0).snapshot(report());
+    snapshot.audio = Ok(AudioStats {
+        sseq_id: Ok(53),
+        sbnk_id: Ok(20),
+        active_channels: 14,
+        sample_rate: 48_000,
+        output_underruns: Ok(0),
+        interpolation: "windowed_sinc",
+        pan_law: "linear",
+        modulation: true,
+        rejected_waves: 1,
+        rejected_instruments: 2,
+        missed_notes: 3,
+        missing_waves: 4,
+        lost_notes: 5,
+        stolen_voices: 6,
+        sequence_players: 7,
+        stream_players: 2,
+    });
+    let shown = panel(&snapshot).replace('\n', " ");
+    for expected in [
+        "Seq 53 | bank 20 | 14 ch",
+        "7 sequences",
+        "2 streams",
+        "missing waves 4",
+        "lost notes 5",
+        "stolen voices 6",
     ] {
         assert!(shown.contains(expected), "{expected} missing from {shown}");
     }

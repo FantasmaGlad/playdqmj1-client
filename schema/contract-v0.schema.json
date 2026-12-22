@@ -107,6 +107,10 @@
             "audio_rejected_instruments",
             "audio_missed_notes",
             "audio_missing_waves",
+            "audio_lost_notes",
+            "audio_stolen_voices",
+            "audio_sequence_players",
+            "audio_stream_players",
             "audio_volume_percent",
             "audio_load_percent",
             "audio_load_max_percent",
@@ -535,6 +539,7 @@
             "none",
             "linear",
             "cubic4",
+            "windowed_sinc",
             null
           ]
         },
@@ -584,6 +589,34 @@
           "minimum": 0
         },
         "audio_missing_waves": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_lost_notes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_stolen_voices": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_sequence_players": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_stream_players": {
           "type": [
             "integer",
             "null"
@@ -735,6 +768,10 @@
         "audio_rejected_instruments",
         "audio_missed_notes",
         "audio_missing_waves",
+        "audio_lost_notes",
+        "audio_stolen_voices",
+        "audio_sequence_players",
+        "audio_stream_players",
         "audio_output",
         "audio_volume_percent",
         "audio_load_percent",

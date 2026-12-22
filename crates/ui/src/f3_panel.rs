@@ -192,6 +192,8 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         .item(TEXT, format_args!("Seq {}", Shown(&audio.sseq_id)))
         .item(TEXT, format_args!("bank {}", Shown(&audio.sbnk_id)))
         .item(TEXT, format_args!("{} ch", audio.active_channels))
+        .item(TEXT, format_args!("{} sequences", audio.sequence_players))
+        .item(TEXT, format_args!("{} streams", audio.stream_players))
         .item(TEXT, format_args!("{} Hz", audio.sample_rate))
         .item(TEXT, format_args!("{}", audio.interpolation))
         .item(TEXT, format_args!("{}", Words(audio.pan_law)))
@@ -225,7 +227,9 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
                 format_args!("instruments {}", audio.rejected_instruments),
             )
             .item(TEXT, format_args!("missed notes {}", audio.missed_notes))
-            .item(TEXT, format_args!("missing waves {}", audio.missing_waves));
+            .item(TEXT, format_args!("missing waves {}", audio.missing_waves))
+            .item(TEXT, format_args!("lost notes {}", audio.lost_notes))
+            .item(TEXT, format_args!("stolen voices {}", audio.stolen_voices));
     }
 }
 

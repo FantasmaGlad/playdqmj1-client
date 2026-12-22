@@ -23,6 +23,10 @@ pub struct AudioStats {
     pub rejected_instruments: u32,
     pub missed_notes: u32,
     pub missing_waves: u32,
+    pub lost_notes: u32,
+    pub stolen_voices: u32,
+    pub sequence_players: u32,
+    pub stream_players: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +131,10 @@ impl Fields {
             )
             .number("audio_missed_notes", audio.map(|a| a.missed_notes))
             .number("audio_missing_waves", audio.map(|a| a.missing_waves))
+            .number("audio_lost_notes", audio.map(|a| a.lost_notes))
+            .number("audio_stolen_voices", audio.map(|a| a.stolen_voices))
+            .number("audio_sequence_players", audio.map(|a| a.sequence_players))
+            .number("audio_stream_players", audio.map(|a| a.stream_players))
             .string("audio_output", Ok(s.audio_output.state.id()))
             .number("audio_volume_percent", s.audio_volume_percent)
             .fixed("audio_load_percent", s.mean_load_percent(), 4)
