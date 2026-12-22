@@ -42,6 +42,15 @@ pub struct MaskImage {
 #[derive(Debug)]
 pub struct OverlayPipeline {
     pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    atlas: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    atlas_size: [f32; 2],
+    pub atlas_bytes: u64,
+}
+
+#[derive(Debug)]
+pub struct OverlayLayer {
     bind_group: wgpu::BindGroup,
     screen: wgpu::Buffer,
     quads: wgpu::Buffer,
@@ -50,7 +59,6 @@ pub struct OverlayPipeline {
     uploaded: Vec<OverlayQuad>,
     uploaded_size: Option<(u32, u32)>,
     atlas_size: [f32; 2],
-    pub atlas_bytes: u64,
 }
 
 const QUAD_ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
@@ -63,20 +71,29 @@ impl OverlayPipeline {
     pub fn new(ctx: &GpuContext, format: wgpu::TextureFormat, atlas: &MaskImage) -> Self {
         let device = &ctx.device;
         let layout = bind_group_layout(device);
+        Self {
+            pipeline: render_pipeline(device, &layout, format),
+            layout,
+            atlas: atlas_view(ctx, atlas),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("overlay_sampler"),
+                ..wgpu::SamplerDescriptor::default()
+            }),
+            atlas_size: [atlas.width as f32, atlas.height as f32],
+            atlas_bytes: u64::from(atlas.width) * u64::from(atlas.height),
+        }
+    }
+
+    pub fn layer(&self, device: &wgpu::Device) -> OverlayLayer {
         let screen = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("overlay_screen"),
             size: SCREEN_UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let view = atlas_view(ctx, atlas);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("overlay_sampler"),
-            ..wgpu::SamplerDescriptor::default()
-        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("overlay_bg"),
-            layout: &layout,
+            layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -84,17 +101,15 @@ impl OverlayPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&self.atlas),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
         });
-        let pipeline = render_pipeline(device, &layout, format);
-        Self {
-            pipeline,
+        OverlayLayer {
             bind_group,
             screen,
             quads: quad_buffer(device, MIN_QUAD_CAPACITY),
@@ -102,11 +117,12 @@ impl OverlayPipeline {
             count: 0,
             uploaded: Vec::new(),
             uploaded_size: None,
-            atlas_size: [atlas.width as f32, atlas.height as f32],
-            atlas_bytes: u64::from(atlas.width) * u64::from(atlas.height),
+            atlas_size: self.atlas_size,
         }
     }
+}
 
+impl OverlayLayer {
     pub fn prepare(&mut self, ctx: &GpuContext, quads: &[OverlayQuad], size: (u32, u32)) {
         self.count = u32::try_from(quads.len()).unwrap_or(0);
         if self.count == 0 {
@@ -148,11 +164,11 @@ impl OverlayPipeline {
         self.uploaded_size = Some(size);
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &OverlayPipeline) -> u32 {
         if self.count == 0 {
             return 0;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&pipeline.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.quads.slice(..));
         pass.draw(0..VERTICES_PER_QUAD, 0..self.count);

@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::model::{AddressMode, CullMode, MaterialState, Vertex};
+use crate::math::Mat4;
+use crate::model::{AddressMode, CullMode, MAX_MODEL_MATRICES, MaterialState, Vertex};
 
 pub const DS_SHADER_WGSL: &str = include_str!("shader.wgsl");
 pub const COLOR_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -112,6 +113,8 @@ pub struct PipelineKey {
 
 const CULL_MODES: [CullMode; 3] = [CullMode::None, CullMode::Back, CullMode::Front];
 pub const VIEW_SLOTS: usize = 4;
+pub const MATERIAL_STRIDE: usize = 256;
+pub const PALETTE_BYTES: u64 = (MAX_MODEL_MATRICES * size_of::<Mat4>()) as u64;
 
 #[derive(Debug)]
 pub struct ViewUniform {
@@ -124,20 +127,27 @@ pub struct DsPipeline {
     pipelines: Vec<(PipelineKey, wgpu::RenderPipeline)>,
     samplers: Vec<(SamplerKey, wgpu::Sampler)>,
     pub views: Vec<ViewUniform>,
-    pub texture_layout: wgpu::BindGroupLayout,
+    pub material_layout: wgpu::BindGroupLayout,
+    pub palette_layout: wgpu::BindGroupLayout,
     pub format: wgpu::TextureFormat,
 }
 
 impl DsPipeline {
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let (uniform_layout, texture_layout) = create_bind_group_layouts(device);
+        let view_layout = uniform_layout(device, "ds_view_layout", false);
+        let material_layout = material_layout(device);
+        let palette_layout = uniform_layout(device, "ds_palette_layout", true);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ds_shader"),
             source: wgpu::ShaderSource::Wgsl(DS_SHADER_WGSL.into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ds_pipeline_layout"),
-            bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
+            bind_group_layouts: &[
+                Some(&view_layout),
+                Some(&material_layout),
+                Some(&palette_layout),
+            ],
             immediate_size: 0,
         });
         let mut pipelines = Vec::new();
@@ -158,7 +168,7 @@ impl DsPipeline {
                 });
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("ds_view_bg"),
-                    layout: &uniform_layout,
+                    layout: &view_layout,
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: buffer.as_entire_binding(),
@@ -171,7 +181,8 @@ impl DsPipeline {
             pipelines,
             samplers: Vec::new(),
             views,
-            texture_layout,
+            material_layout,
+            palette_layout,
             format: target_format,
         }
     }
@@ -222,24 +233,29 @@ impl DsPipeline {
     }
 }
 
-fn create_bind_group_layouts(
-    device: &wgpu::Device,
-) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
-    let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("ds_uniform_layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("ds_texture_layout"),
+fn uniform_entry(binding: u32, has_dynamic_offset: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn uniform_layout(device: &wgpu::Device, label: &str, dynamic: bool) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[uniform_entry(0, dynamic)],
+    })
+}
+
+fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ds_material_layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -257,19 +273,9 @@ fn create_bind_group_layouts(
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            uniform_entry(2, false),
         ],
-    });
-    (uniform_layout, texture_layout)
+    })
 }
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![

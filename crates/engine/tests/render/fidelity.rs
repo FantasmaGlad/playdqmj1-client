@@ -1,0 +1,111 @@
+use std::rc::Rc;
+
+use playdqmj1_engine::{
+    Instance, Light, LoadedModel, Overlays, QualityPreset, SceneParams, SettingChange, Settings,
+};
+use playdqmj1_gfx::{Mat4, ModelId, Vec3};
+
+use crate::models::{Quad, RED, WHITE, camera, model, scene};
+use crate::support::{Screen, display, picture};
+
+const ID: ModelId = ModelId { rom: 1, index: 0 };
+const BLUE: [u8; 3] = [0, 0, 31];
+
+fn center(model: &LoadedModel, lights: [Light; 4]) -> Result<[u8; 3], String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (256, 192))?;
+    let mut scene = scene(Some(camera(1.5)), None);
+    scene.params = SceneParams {
+        lights,
+        ..scene.params
+    };
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    display.insert_model(ID, model);
+    display.acquire(16.0);
+    let settings = Settings::default().with(SettingChange::Quality(QualityPreset::Classic));
+    display.render(&scene, settings, Overlays::default());
+    assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok(picture(&display, &screen)?.at(110, 80))
+}
+
+const FRONT: Light = Light {
+    toward: Vec3::new(0.0, 0.0, 1.0),
+    color: [1.0; 3],
+};
+const SIDE: Light = Light {
+    toward: Vec3::new(3.0, 0.0, 4.0),
+    color: [1.0; 3],
+};
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn an_unlit_color_ignores_the_lights() -> Result<(), String> {
+    let quad = Quad::plain([31, 16, 0], 31);
+    let color = center(&model(&[quad])?, [FRONT; 4])?;
+    assert_eq!(color, [255, 132, 0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_lit_vertex_sums_emission_ambient_and_diffuse_on_five_bits() -> Result<(), String> {
+    let mut quad = Quad::plain([20, 0, 31], 31);
+    quad.lit = true;
+    quad.material.lights = 0b0001;
+    quad.material.ambient = [0, 4, 31];
+    quad.material.emission = [2, 3, 0];
+    let lights = [SIDE, FRONT, Light::OFF, Light::OFF];
+    let expected = [2.0 + 20.0 * 0.8, 3.0 + 4.0, 31.0].map(|v: f32| (v * 255.0 / 31.0).round());
+    let color = center(&model(&[quad.clone()])?, lights)?.map(f32::from);
+    assert_eq!(color, expected);
+    quad.material.lights = 0;
+    let emission = center(&model(&[quad])?, lights)?.map(f32::from);
+    assert_eq!(
+        emission,
+        [2.0, 3.0, 0.0].map(|v: f32| (v * 255.0 / 31.0).round())
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn semi_transparent_texels_show_what_is_behind_whatever_the_order() -> Result<(), String> {
+    let half = [255, 255, 255, 128];
+    let front = Quad::plain(RED, 31).at_depth(0.2).textured(1, &[half; 4]);
+    let back = Quad::plain(BLUE, 31);
+    for quads in [[front.clone(), back.clone()], [back.clone(), front]] {
+        let [r, g, b] = center(&model(&quads)?, [Light::OFF; 4])?;
+        assert!((127..=129).contains(&r) && g == 0, "{r} {g} {b}");
+        assert!((126..=128).contains(&b), "{r} {g} {b}");
+    }
+    let solid = Quad::plain(RED, 31).at_depth(0.2);
+    let far = Quad::plain(WHITE, 31).textured(2, &[half; 4]);
+    let color = center(&model(&[solid, far, back])?, [Light::OFF; 4])?;
+    assert_eq!(color, [255, 0, 0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn opaque_texels_of_a_blended_texture_hide_what_is_behind() -> Result<(), String> {
+    let mixed = [
+        [255, 255, 255, 255],
+        [255, 255, 255, 128],
+        [255, 255, 255, 255],
+        [255, 255, 255, 255],
+    ];
+    let front = Quad::plain(RED, 31).at_depth(0.2).textured(1, &mixed);
+    let hidden = Quad::plain(WHITE, 15).at_depth(0.1);
+    let color = center(&model(&[front, hidden])?, [Light::OFF; 4])?;
+    assert_eq!(color, [255, 0, 0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_polygon_without_alpha_is_hidden_and_not_counted() -> Result<(), String> {
+    let hidden = Quad::plain(WHITE, 0).at_depth(0.2);
+    let color = center(&model(&[hidden, Quad::plain(RED, 31)])?, [Light::OFF; 4])?;
+    assert_eq!(color, [255, 0, 0]);
+    Ok(())
+}

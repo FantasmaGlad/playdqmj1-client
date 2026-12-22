@@ -1,5 +1,7 @@
 use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
-use playdqmj1_engine::{Display, FrameStats, Key, PlatformReport, Session, SettingChange, Window};
+use playdqmj1_engine::{
+    Display, FrameStats, Key, Overlays, PlatformReport, Session, SettingChange, ToolScene, Window,
+};
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
 
@@ -26,6 +28,7 @@ pub struct Frontend {
     pub menu: EscMenu,
     chord: F3Chord,
     overlay: Overlay,
+    tool: ToolScene,
 }
 
 impl Frontend {
@@ -36,6 +39,7 @@ impl Frontend {
             menu: EscMenu::default(),
             chord: F3Chord::default(),
             overlay: Overlay::new(),
+            tool: ToolScene::default(),
         }
     }
 
@@ -115,7 +119,11 @@ impl Frontend {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         display.measure_gpu(self.flags.visible || self.menu.open);
-        let stats = display.render(&self.session, self.overlay.quads());
+        let overlays = Overlays {
+            main: self.overlay.quads(),
+            secondary: &[],
+        };
+        let stats = self.tool.render(display, &self.session, overlays);
         for event in display.take_events() {
             self.session.log.push(event);
         }

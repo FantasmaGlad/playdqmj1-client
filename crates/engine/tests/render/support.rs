@@ -5,7 +5,9 @@ use core::task::{Context, Poll, Waker};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use playdqmj1_engine::{Display, DisplayConfig, SurfaceSource};
+use playdqmj1_engine::{
+    Display, DisplayConfig, FrameStats, Overlays, Session, SurfaceSource, ToolScene,
+};
 use playdqmj1_gfx::{Acquired, AdapterChoice, MaskImage, Swapchain, SwapchainFrame, wgpu};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -129,4 +131,62 @@ pub fn display(screen: &Rc<Screen>, size: (u32, u32)) -> Result<Display, String>
         unlocked: false,
     };
     finish(Display::create(source(screen), size, config, &atlas())).map_err(|err| err.to_string())
+}
+
+pub fn draw(display: &mut Display, session: &Session) -> FrameStats {
+    ToolScene::default().render(display, session, Overlays::default())
+}
+
+#[derive(Debug)]
+pub struct Picture {
+    pub width: u32,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+impl Picture {
+    pub fn at(&self, x: u32, y: u32) -> [u8; 3] {
+        let [red, green, blue, _] = self.pixels[(y * self.width + x) as usize];
+        [red, green, blue]
+    }
+}
+
+pub fn picture(display: &Display, screen: &Screen) -> Result<Picture, String> {
+    let ctx = display.context().ok_or("no gpu device")?;
+    let texture = screen.texture.borrow();
+    let texture = texture.as_ref().ok_or("no picture")?;
+    let (width, height) = (texture.width(), texture.height());
+    let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("picture"),
+        size: u64::from(row) * u64::from(height),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    ctx.queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |_| {});
+    ctx.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|err| err.to_string())?;
+    let bytes = buffer.get_mapped_range(..).map_err(|err| err.to_string())?;
+    let pixels = bytes
+        .chunks_exact(row as usize)
+        .flat_map(|line| line[..(width * 4) as usize].as_chunks::<4>().0)
+        .copied()
+        .collect();
+    Ok(Picture { width, pixels })
 }

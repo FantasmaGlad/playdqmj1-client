@@ -2,6 +2,7 @@ mod execute;
 mod material;
 mod primitive;
 mod skeleton;
+mod textures;
 
 use core::fmt;
 use core::ops::Range;
@@ -9,12 +10,14 @@ use core::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
-use playdqmj1_core::formats::g3d::nsbtx::Tex0;
-use playdqmj1_core::formats::g3d::texture::{Rgba8Image, decode_texture};
 
 pub use material::{AddressMode, CullMode, MaterialState, OPAQUE_ALPHA};
+pub use skeleton::{Skeleton, SkeletonBuilder};
+pub use textures::{
+    MaterialTexture, MaterialTextures, TextureId, TextureSource, decode_material_textures,
+};
 
-pub const MATRIX_STACK_SLOTS: usize = 32;
+pub const MAX_MODEL_MATRICES: usize = 256;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -86,6 +89,7 @@ pub struct ModelMesh {
     pub draws: Vec<Draw>,
     pub materials: Vec<MaterialState>,
     pub bounds: Option<Bounds>,
+    pub skeleton: Skeleton,
     pub ignored_commands: u32,
 }
 
@@ -106,6 +110,7 @@ pub enum MeshError {
     Polygon(u8),
     Material(u8),
     InverseBind(u8),
+    Matrices(usize),
 }
 
 impl fmt::Display for MeshError {
@@ -115,6 +120,7 @@ impl fmt::Display for MeshError {
             Self::Node(node) => write!(f, "node {node} out of range"),
             Self::Polygon(polygon) => write!(f, "polygon {polygon} out of range"),
             Self::Material(material) => write!(f, "material {material} out of range"),
+            Self::Matrices(limit) => write!(f, "model needs more than {limit} matrices"),
             Self::InverseBind(node) => write!(f, "missing inverse bind matrix for node {node}"),
         }
     }
@@ -130,40 +136,4 @@ impl From<FormatError> for MeshError {
 
 pub fn build_model_mesh(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
     execute::run(info)
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MaterialTextures {
-    pub images: Vec<Option<Rgba8Image>>,
-    pub missing: u32,
-    pub failed: u32,
-}
-
-pub fn decode_material_textures(
-    materials: &[MaterialState],
-    sources: &[&Tex0<'_>],
-) -> MaterialTextures {
-    let mut out = MaterialTextures::default();
-    for material in materials {
-        let Some(name) = material.texture.as_deref() else {
-            out.images.push(None);
-            continue;
-        };
-        let found = sources
-            .iter()
-            .find_map(|tex0| tex0.texture(name).map(|info| (*tex0, info)));
-        let Some((tex0, info)) = found else {
-            out.missing += 1;
-            out.images.push(None);
-            continue;
-        };
-        let palette = material.palette.as_deref().and_then(|palette| {
-            tex0.palette(palette)
-                .or_else(|| sources.iter().find_map(|other| other.palette(palette)))
-        });
-        let image = decode_texture(tex0, info, palette).ok();
-        out.failed += u32::from(image.is_none());
-        out.images.push(image);
-    }
-    out
 }

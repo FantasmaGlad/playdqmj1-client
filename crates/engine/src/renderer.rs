@@ -1,62 +1,14 @@
 use playdqmj1_gfx::{
-    DrawStats, DsPipeline, FilterMode, GpuContext, GpuModel, GpuTimer, MaskImage, Mat4,
-    OverlayPipeline, OverlayVertex, PassEnds, SceneUniforms, SwapchainFrame, TimingState, Vec3,
-    WindowSurface, wgpu,
+    Camera, DrawStats, DsPipeline, FilterMode, GpuContext, GpuDraw, GpuModel, GpuTimer, MaskImage,
+    Mat4, ModelCache, ModelId, OverlayLayer, OverlayPipeline, OverlayQuad, PaletteBuffer, PassEnds,
+    SceneUniforms, SwapchainFrame, TimingState, WindowSurface, wgpu,
 };
 
-use crate::layout::ViewportRect;
+use crate::layout::{ScreenLayout, ViewportRect, Window};
 use crate::model_catalog::LoadedModel;
+use crate::scene::{Scene, SceneParams};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SceneParams {
-    pub clear: [f64; 4],
-    pub fog_color: [f32; 4],
-    pub fog_params: [f32; 4],
-    pub lights: [Light; 4],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Light {
-    pub toward: Vec3,
-    pub color: [f32; 3],
-}
-
-impl Light {
-    pub const OFF: Self = Self {
-        toward: Vec3::ZERO,
-        color: [0.0; 3],
-    };
-}
-
-pub const TOOL_SCENE: SceneParams = SceneParams {
-    clear: [0.0, 0.0, 0.0, 1.0],
-    fog_color: [0.0, 0.0, 0.0, 1.0],
-    fog_params: [0.0, 1.0, 0.0, 0.0],
-    lights: [
-        Light {
-            toward: Vec3::new(0.45, 0.85, 0.55),
-            color: [1.0; 3],
-        },
-        Light::OFF,
-        Light::OFF,
-        Light::OFF,
-    ],
-};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScreenView {
-    pub viewport: ViewportRect,
-    pub view_projection: Mat4,
-    pub toward_viewer: Vec3,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct WindowFrame<'a> {
-    pub views: &'a [ScreenView],
-    pub params: &'a SceneParams,
-    pub first_slot: usize,
-    pub overlay: &'a [OverlayVertex],
-}
+const VIEWS_PER_WINDOW: usize = 2;
 
 pub const fn timing_id(state: TimingState) -> &'static str {
     match state {
@@ -64,12 +16,6 @@ pub const fn timing_id(state: TimingState) -> &'static str {
         TimingState::Idle | TimingState::Pending => "pending",
         TimingState::Failed | TimingState::Unsupported => "unsupported",
     }
-}
-
-#[derive(Debug)]
-pub struct EncodedFrame {
-    encoder: wgpu::CommandEncoder,
-    targets: Vec<SwapchainFrame>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -102,26 +48,44 @@ impl FrameStats {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct WindowFrame<'a> {
+    pub window: Window,
+    pub scene: &'a Scene,
+    pub layout: ScreenLayout,
+    pub overlay: &'a [OverlayQuad],
+}
+
+#[derive(Debug)]
+pub struct EncodedFrame {
+    encoder: wgpu::CommandEncoder,
+    targets: Vec<SwapchainFrame>,
+}
+
 #[derive(Debug)]
 pub struct Renderer {
     pub ctx: GpuContext,
     pipeline: DsPipeline,
     overlay: OverlayPipeline,
-    model: Option<GpuModel>,
+    layers: [OverlayLayer; 2],
+    models: ModelCache,
+    palettes: PaletteBuffer,
+    matrices: Vec<Mat4>,
     timer: GpuTimer,
 }
 
 impl Renderer {
     pub fn new(ctx: GpuContext, format: wgpu::TextureFormat, atlas: &MaskImage) -> Self {
-        let pipeline = DsPipeline::new(&ctx.device, format);
         let overlay = OverlayPipeline::new(&ctx, format, atlas);
-        let timer = GpuTimer::new(&ctx.device, &ctx.queue);
         Self {
-            ctx,
-            pipeline,
+            pipeline: DsPipeline::new(&ctx.device, format),
+            layers: [overlay.layer(&ctx.device), overlay.layer(&ctx.device)],
             overlay,
-            model: None,
-            timer,
+            models: ModelCache::new(&ctx),
+            palettes: PaletteBuffer::default(),
+            matrices: Vec::new(),
+            timer: GpuTimer::new(&ctx.device, &ctx.queue),
+            ctx,
         }
     }
 
@@ -129,28 +93,50 @@ impl Renderer {
         self.pipeline.format
     }
 
-    pub fn set_model(&mut self, model: Option<&LoadedModel>, filter: FilterMode) {
-        self.model = model.and_then(|loaded| {
-            GpuModel::upload(
-                &self.ctx,
-                &mut self.pipeline,
-                &loaded.mesh,
-                &loaded.textures.images,
-                filter,
-            )
-        });
+    pub const fn timer(&self) -> &GpuTimer {
+        &self.timer
     }
 
-    pub fn begin(&mut self, timed: bool) -> EncodedFrame {
+    pub const fn models(&self) -> &ModelCache {
+        &self.models
+    }
+
+    pub fn insert_model(&mut self, id: ModelId, model: &LoadedModel) {
+        self.models
+            .insert(&self.ctx, id, &model.mesh, &model.textures.images);
+    }
+
+    pub fn begin(
+        &mut self,
+        scene: &Scene,
+        filter: FilterMode,
+        timed: bool,
+        missing: &mut Vec<ModelId>,
+    ) -> EncodedFrame {
         self.timer.begin_frame(timed);
-        let encoder = self
-            .ctx
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ds_frame"),
-            });
+        self.models.begin_frame();
+        self.palettes
+            .reserve(&self.ctx, &self.pipeline, scene.instances.len());
+        for (index, instance) in scene.instances.iter().enumerate() {
+            let id = instance.model;
+            if !self.models.touch(&self.ctx, &mut self.pipeline, id, filter) {
+                missing.push(id);
+                continue;
+            }
+            if let Some(model) = self.models.get(id) {
+                self.matrices.clear();
+                let pose = instance.pose.as_deref().unwrap_or_default();
+                model
+                    .skeleton
+                    .palette(pose, instance.transform, &mut self.matrices);
+                self.palettes.write(&self.ctx.queue, index, &self.matrices);
+            }
+        }
+        let descriptor = wgpu::CommandEncoderDescriptor {
+            label: Some("ds_frame"),
+        };
         EncodedFrame {
-            encoder,
+            encoder: self.ctx.device.create_command_encoder(&descriptor),
             targets: Vec::new(),
         }
     }
@@ -162,8 +148,7 @@ impl Renderer {
         frame: &WindowFrame<'_>,
     ) -> Option<FrameStats> {
         let swapchain_frame = surface.take_frame()?;
-        self.overlay
-            .prepare(&self.ctx, frame.overlay, surface.size());
+        self.layers[frame.window.index()].prepare(&self.ctx, frame.overlay, surface.size());
         let target = swapchain_frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor {
@@ -194,10 +179,10 @@ impl Renderer {
         encoder: &'e mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         surface: &WindowSurface,
-        clear: [f64; 4],
+        clear: [f64; 3],
         span: Option<usize>,
     ) -> wgpu::RenderPass<'e> {
-        let [r, g, b, a] = clear;
+        let [r, g, b] = clear;
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ds_screens"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -205,7 +190,7 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -231,86 +216,146 @@ impl Renderer {
         frame: &WindowFrame<'_>,
         span: Option<usize>,
     ) -> FrameStats {
-        let mut pass = self.begin_pass(encoder, target, surface, frame.params.clear, span);
-        let scene = self
-            .model
-            .as_ref()
-            .map(|model| self.draw_views(&mut pass, model, frame));
+        let mut pass = self.begin_pass(encoder, target, surface, frame.scene.params.clear, span);
+        let scene = self.draw_screens(&mut pass, frame);
         let (width, height) = surface.size();
-        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
-        pass.set_scissor_rect(0, 0, width, height);
-        let overlay = self.overlay.draw(&mut pass);
+        set_viewport(
+            &mut pass,
+            ViewportRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+        );
+        let overlay = self.layers[frame.window.index()].draw(&mut pass, &self.overlay);
         FrameStats {
             scene,
             overlay_triangles: Some(overlay),
         }
     }
 
-    fn draw_views(
+    fn draw_screens(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        model: &GpuModel,
         frame: &WindowFrame<'_>,
-    ) -> DrawStats {
-        let mut stats = DrawStats::default();
-        for (slot, view) in frame.views.iter().enumerate() {
-            let uniforms = view_uniforms(view, frame.params);
-            let Some(bind_group) =
-                self.pipeline
-                    .write_view(&self.ctx.queue, frame.first_slot + slot, &uniforms)
-            else {
+    ) -> Option<DrawStats> {
+        let (scene, layout) = (frame.scene, frame.layout);
+        let first_slot = frame.window.index() * VIEWS_PER_WINDOW;
+        let mut stats = None;
+        for (screen, (rect, camera)) in [
+            (layout.top, scene.cameras.top),
+            (layout.bottom, scene.cameras.bottom),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (Some(rect), Some(camera)) = (rect, camera) else {
                 continue;
             };
-            let rect = view.viewport;
-            pass.set_viewport(
-                rect.x as f32,
-                rect.y as f32,
-                rect.width as f32,
-                rect.height as f32,
-                0.0,
-                1.0,
-            );
-            pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
-            let drawn = model.draw(pass, &self.pipeline, bind_group);
-            stats.draw_calls += drawn.draw_calls;
-            stats.triangles += drawn.triangles;
+            let uniforms = view_uniforms(&camera, rect, &scene.params);
+            let slot = first_slot + screen;
+            let Some(view) = self.pipeline.write_view(&self.ctx.queue, slot, &uniforms) else {
+                continue;
+            };
+            set_viewport(pass, rect);
+            pass.set_bind_group(0, view, &[]);
+            self.draw_instances(pass, scene, &mut stats);
         }
         stats
     }
 
-    pub const fn timer(&self) -> &GpuTimer {
-        &self.timer
+    fn draw_instances(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scene: &Scene,
+        stats: &mut Option<DrawStats>,
+    ) {
+        let models = || {
+            let instances = scene.instances.iter().enumerate();
+            instances
+                .filter_map(|(index, instance)| Some((index, self.models.get(instance.model)?)))
+        };
+        for (index, model) in models() {
+            let stats = stats.get_or_insert_default();
+            self.draw_model(pass, index, model, &model.opaque, stats);
+        }
+        for (index, model) in models() {
+            let stats = stats.get_or_insert_default();
+            self.draw_model(pass, index, model, &model.translucent, stats);
+        }
+    }
+
+    fn draw_model(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        instance: usize,
+        model: &GpuModel,
+        draws: &[GpuDraw],
+        stats: &mut DrawStats,
+    ) {
+        if draws.is_empty() {
+            return;
+        }
+        model.bind_geometry(pass);
+        self.palettes.bind(pass, 2, instance);
+        for draw in draws {
+            let (Some(pipeline), Some(material)) = (
+                self.pipeline.pipeline(draw.key),
+                model.material_group(draw.material),
+            ) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(1, material, &[]);
+            pass.draw_indexed(draw.indices.clone(), 0, 0..1);
+            stats.draw_calls += 1;
+            stats.triangles += (draw.indices.end - draw.indices.start) / 3;
+        }
     }
 
     pub fn memory(&self, surfaces: &[&WindowSurface]) -> (u32, u64) {
-        let model_buffers = self.model.as_ref().map_or(0, GpuModel::buffer_bytes);
-        let model_textures = self.model.as_ref().map_or(0, |m| m.texture_bytes);
-        let timer = self.timer.allocated_bytes();
         let depth: u64 = surfaces.iter().map(|s| s.depth().bytes).sum();
-        let textures = self.model.as_ref().map_or(0, |m| m.texture_count) + surfaces.len() as u32;
-        let overlay = self.overlay.buffer_bytes() + self.overlay.atlas_bytes;
+        let layers: u64 = self.layers.iter().map(OverlayLayer::buffer_bytes).sum();
+        let textures = self.models.texture_count() + surfaces.len() + 1;
         (
-            textures + 1,
-            model_buffers
-                + model_textures
-                + timer
+            u32::try_from(textures).unwrap_or(u32::MAX),
+            self.models.bytes()
+                + self.palettes.bytes()
+                + self.timer.allocated_bytes()
                 + depth
-                + overlay
+                + layers
+                + self.overlay.atlas_bytes
                 + self.pipeline.uniform_bytes(),
         )
     }
 }
 
-fn view_uniforms(view: &ScreenView, params: &SceneParams) -> SceneUniforms {
+fn set_viewport(pass: &mut wgpu::RenderPass<'_>, rect: ViewportRect) {
+    pass.set_viewport(
+        rect.x as f32,
+        rect.y as f32,
+        rect.width as f32,
+        rect.height as f32,
+        0.0,
+        1.0,
+    );
+    pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+}
+
+fn view_uniforms(camera: &Camera, rect: ViewportRect, params: &SceneParams) -> SceneUniforms {
+    let view_projection = camera.view_projection(rect.width, rect.height);
+    let toward_viewer = (camera.eye - camera.target).normalize();
     let directions = params.lights.map(|light| light.toward.normalize());
     let extend = |[x, y, z]: [f32; 3]| [x, y, z, 0.0];
     SceneUniforms {
-        view_projection: view.view_projection.to_cols_array_2d(),
-        fog_color: params.fog_color,
-        fog_params: params.fog_params,
+        view_projection: view_projection.to_cols_array_2d(),
+        fog_color: params.fog.map_or([0.0; 4], |fog| extend(fog.color)),
+        fog_params: params
+            .fog
+            .map_or([0.0; 4], |fog| [fog.start, fog.end, 1.0, 0.0]),
         light_direction: directions.map(|toward| extend(toward.to_array())),
-        light_half: directions
-            .map(|toward| extend((toward + view.toward_viewer).scale(0.5).to_array())),
+        light_half: directions.map(|toward| extend((toward + toward_viewer).scale(0.5).to_array())),
         light_color: params.lights.map(|light| extend(light.color)),
     }
 }

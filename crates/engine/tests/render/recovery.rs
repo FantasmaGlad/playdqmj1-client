@@ -6,7 +6,7 @@ use playdqmj1_engine::{
 
 use playdqmj1_gfx::wgpu;
 
-use crate::support::{Fault, Screen, display, source};
+use crate::support::{Fault, Screen, display, draw, source};
 
 const FRAME_MS: f32 = 16.0;
 
@@ -24,7 +24,7 @@ fn dual_window() -> Result<(Display, Session, [Rc<Screen>; 2]), String> {
 fn frame(display: &mut Display, session: &Session) -> [WindowState; 2] {
     display.acquire(FRAME_MS);
     let states = Window::ALL.map(|window| display.window_state(window));
-    display.render(session, &[]);
+    draw(display, session);
     states
 }
 
@@ -110,7 +110,7 @@ fn an_unusable_window_is_abandoned_until_it_is_resized() -> Result<(), String> {
     screens[0].refused_openings.set(u32::MAX);
     while display.window_state(Window::Main) != WindowState::Abandoned {
         display.acquire(5_000.0);
-        display.render(&session, &[]);
+        draw(&mut display, &session);
         assert!(screens[0].openings.get() < 100);
     }
     let openings = screens[0].openings.get();
@@ -142,11 +142,11 @@ fn a_window_without_area_is_not_drawn() -> Result<(), String> {
     display.resize(Window::Main, 0, 0);
     display.resize(Window::Secondary, 0, 24);
     display.acquire(FRAME_MS);
-    let stats = display.render(&session, &[]);
+    let stats = draw(&mut display, &session);
     assert_eq!(stats.overlay_triangles, None);
     display.resize(Window::Main, 1, 1);
     display.acquire(FRAME_MS);
-    let stats = display.render(&session, &[]);
+    let stats = draw(&mut display, &session);
     assert_eq!(stats.overlay_triangles, Some(0));
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
@@ -162,7 +162,7 @@ fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), Str
     display.acquire(FRAME_MS);
     assert_eq!(display.state(), DisplayState::DeviceRecovering);
     assert_eq!(display.report(), None);
-    assert_eq!(display.render(&session, &[]).overlay_triangles, None);
+    assert_eq!(draw(&mut display, &session).overlay_triangles, None);
     let mut frames = 0;
     while display.state() != DisplayState::Ready {
         frame(&mut display, &session);

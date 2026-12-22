@@ -9,6 +9,7 @@ pub mod model_catalog;
 pub mod recovery;
 pub mod renderer;
 pub mod rom_store;
+pub mod scene;
 pub mod session;
 pub mod settings;
 pub mod tool_scene;
@@ -22,13 +23,12 @@ pub use model_catalog::{
     AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
 };
 pub use recovery::Recovery;
-pub use renderer::{
-    FrameStats, Light, Renderer, SceneParams, ScreenView, TOOL_SCENE, WindowFrame, timing_id,
-};
+pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
 pub use rom_store::{RomSource, RomStore};
+pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
 pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
-pub use tool_scene::Orbit;
+pub use tool_scene::{Orbit, ToolScene};
 pub use windows::{SurfaceSource, WindowState};
 
 pub use playdqmj1_audio::MasterVolume;

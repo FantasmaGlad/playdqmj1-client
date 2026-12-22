@@ -1,0 +1,92 @@
+use playdqmj1_gfx::{GpuContext, Swapchain, WindowSurface};
+
+use super::{Display, DisplayError};
+use crate::device::{OpenedDevice, open_device};
+use crate::renderer::Renderer;
+use crate::windows::SurfaceSource;
+
+impl Display {
+    pub(super) fn watch_device(&mut self, elapsed_ms: f32) {
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|renderer| renderer.ctx.poll_lost())
+        {
+            self.drop_device();
+        }
+        if self.renderer.is_some() {
+            return;
+        }
+        let (main, adapter) = (&self.main, self.config.adapter);
+        let opened = self.device.progress(elapsed_ms, || {
+            let source = main.source()?.clone();
+            Some(Box::pin(open_device(source, adapter)))
+        });
+        match opened.map(|result| result.and_then(|opened| self.install(opened))) {
+            None => {}
+            Some(Ok(())) => self.events.push(String::from("gpu device restored")),
+            Some(Err(err)) => self.fail_device(&err.to_string()),
+        }
+    }
+
+    fn drop_device(&mut self) {
+        self.main.suspend();
+        self.secondary.suspend();
+        if let Some(renderer) = self.renderer.take() {
+            renderer.ctx.errors.drain(&mut self.events);
+        }
+        self.fail_device("lost");
+    }
+
+    fn fail_device(&mut self, cause: &str) {
+        self.device.fail();
+        let next = if self.device.is_exhausted() {
+            "abandoned until a window is resized"
+        } else {
+            "retrying"
+        };
+        self.events.push(format!("gpu device: {cause}, {next}"));
+    }
+
+    fn install(&mut self, opened: OpenedDevice) -> Result<(), DisplayError> {
+        let size = self.main.size().unwrap_or_default();
+        let surface = configure(&opened.ctx, opened.swapchain, size, self.config.unlocked)?;
+        self.renderer = Some(Renderer::new(opened.ctx, surface.format(), &self.atlas));
+        self.events.extend(surface.format_note());
+        self.main.restore(surface);
+        Ok(())
+    }
+}
+
+pub(super) fn configure(
+    ctx: &GpuContext,
+    swapchain: Box<dyn Swapchain>,
+    size: (u32, u32),
+    unlocked: bool,
+) -> Result<WindowSurface, DisplayError> {
+    WindowSurface::new(ctx, swapchain, size.0, size.1, unlocked).map_err(DisplayError::Surface)
+}
+
+pub(super) fn open_surface(
+    renderer: &Renderer,
+    source: &SurfaceSource,
+    size: (u32, u32),
+    unlocked: bool,
+) -> Result<WindowSurface, DisplayError> {
+    let ctx = &renderer.ctx;
+    let swapchain = source.open(&ctx.instance)?;
+    if let Some(surface) = swapchain.window_surface()
+        && !ctx.adapter.is_surface_supported(surface)
+    {
+        return Err(DisplayError::Unsupported(
+            "the active adapter cannot present to this window",
+        ));
+    }
+    let surface = configure(ctx, swapchain, size, unlocked)?;
+    if surface.format() != renderer.format() {
+        return Err(DisplayError::Unsupported(
+            "window surface format differs from the main surface",
+        ));
+    }
+    Ok(surface)
+}

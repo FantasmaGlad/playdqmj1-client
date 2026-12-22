@@ -3,7 +3,7 @@ use std::rc::Rc;
 use playdqmj1_engine::{Display, DisplayMode, Session, SettingChange, Window, timing_id};
 use playdqmj1_gfx::{TimingState, timestamps_total_ms};
 
-use crate::support::{Screen, display, source};
+use crate::support::{Screen, display, draw, source};
 
 fn ticks(values: &[u64]) -> Vec<u8> {
     values
@@ -34,7 +34,7 @@ fn a_failed_measure_has_another_identifier_than_a_pending_one() {
 fn frames(display: &mut Display, session: &Session, count: u32) {
     for _ in 0..count {
         display.acquire(16.0);
-        display.render(session, &[]);
+        draw(display, session);
         std::thread::sleep(core::time::Duration::from_millis(2));
     }
 }

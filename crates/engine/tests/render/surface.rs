@@ -5,7 +5,7 @@ use playdqmj1_engine::{FIFO_ONLY, Session, SettingChange, VsyncMode, Window};
 use playdqmj1_gfx::wgpu::{PresentMode, TextureFormat};
 use playdqmj1_gfx::{SurfaceFormat, select_format};
 
-use crate::support::{Screen, display};
+use crate::support::{Screen, display, draw};
 
 #[test]
 fn a_surface_format_is_never_encoded_without_a_plain_view() {
@@ -49,14 +49,14 @@ fn the_effective_present_mode_and_a_missing_unlocked_mode_are_reported() -> Resu
     session.apply(SettingChange::Vsync(VsyncMode::Unlocked));
     let locked = Rc::new(Screen::default());
     let mut only_fifo = display(&locked, (64, 48))?;
-    only_fifo.render(&session, &[]);
+    draw(&mut only_fifo, &session);
     assert_eq!(only_fifo.present_mode(), Ok("fifo"));
     assert_eq!(only_fifo.unlocked_mode(), Err(FIFO_ONLY));
     let free = Rc::new(Screen::default());
     free.present_modes.borrow_mut().push(PresentMode::Mailbox);
     let mut unlocked = display(&free, (64, 48))?;
     assert_eq!(unlocked.present_mode(), Ok("fifo"));
-    unlocked.render(&session, &[]);
+    draw(&mut unlocked, &session);
     assert_eq!(unlocked.present_mode(), Ok("mailbox"));
     assert_eq!(unlocked.unlocked_mode(), Ok("mailbox"));
     Ok(())
@@ -71,7 +71,7 @@ fn a_suboptimal_surface_is_configured_again_once_per_second_at_most() -> Result<
     let session = Session::new(0);
     for _ in 0..500 {
         display.acquire(10.0);
-        display.render(&session, &[]);
+        draw(&mut display, &session);
     }
     let configurations = screen.configurations.get();
     assert!((5..=6).contains(&configurations), "{configurations}");
@@ -97,7 +97,7 @@ fn a_frame_is_acquired_once_before_the_input_and_measured_apart() -> Result<(), 
     assert!(!display.has_frame());
     display.acquire(16.0);
     assert_eq!(screen.acquisitions.get(), 2);
-    assert_eq!(display.render(&session, &[]).overlay_triangles, Some(0));
+    assert_eq!(draw(&mut display, &session).overlay_triangles, Some(0));
     assert!(!display.has_frame());
     Ok(())
 }

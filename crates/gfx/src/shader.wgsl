@@ -16,6 +16,10 @@ struct Material {
     fog: vec4<f32>,
 }
 
+struct Palette {
+    matrices: array<mat4x4<f32>, 256>,
+}
+
 @group(0) @binding(0)
 var<uniform> view: View;
 
@@ -27,6 +31,9 @@ var material_sampler: sampler;
 
 @group(1) @binding(2)
 var<uniform> material: Material;
+
+@group(2) @binding(0)
+var<uniform> palette: Palette;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -59,11 +66,13 @@ fn ds_lighting(normal: vec3<f32>) -> vec3<f32> {
 @vertex
 fn vs_main(input: VertexIn) -> VertexOut {
     var out: VertexOut;
-    out.clip_position = view.view_projection * vec4<f32>(input.position, 1.0);
+    let matrix = palette.matrices[input.flags.y];
+    out.clip_position = view.view_projection * (matrix * vec4<f32>(input.position, 1.0));
     out.uv = input.uv;
     out.color = input.color;
     if input.flags.x != 0u {
-        let normal = input.normal / max(length(input.normal), 0.0001);
+        let direction = (matrix * vec4<f32>(input.normal, 0.0)).xyz;
+        let normal = direction / max(length(direction), 0.0001);
         out.color = vec4<f32>(ds_lighting(normal), input.color.a);
     }
     out.view_depth = out.clip_position.w;

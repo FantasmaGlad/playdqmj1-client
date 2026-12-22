@@ -5,7 +5,8 @@ use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    Camera, IndexData, Mat4, MaterialTextures, build_model_mesh, decode_material_textures,
+    Camera, IndexData, Mat4, MaterialTextures, TextureSource, build_model_mesh,
+    decode_material_textures,
 };
 
 #[test]
@@ -106,10 +107,18 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 IndexData::U32(_) => wide_indices += 1,
             }
             ignored += mesh.ignored_commands;
-            let own = bmd.textures().into_iter().collect::<Vec<_>>();
+            let own = bmd
+                .textures()
+                .map(|tex0| TextureSource { id: 0, tex0 })
+                .into_iter()
+                .collect::<Vec<_>>();
             let local = decode_material_textures(&mesh.materials, &own);
             let mut sources = own.clone();
-            sources.extend(external.iter().map(|btx| &btx.tex0));
+            let others = (1..).zip(&external);
+            sources.extend(others.map(|(id, btx)| TextureSource {
+                id,
+                tex0: &btx.tex0,
+            }));
             let all = decode_material_textures(&mesh.materials, &sources);
             assert_eq!(local.failed + all.failed, 0, "{path}");
             textured[0] += mesh

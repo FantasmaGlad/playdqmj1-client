@@ -1,63 +1,23 @@
-use core::fmt;
+mod lifecycle;
+mod state;
+
+pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
+
+use lifecycle::{configure, open_surface};
 
 use playdqmj1_gfx::{
-    AdapterChoice, AdapterSummary, GpuContext, MaskImage, OverlayVertex, SurfaceCounters,
-    Swapchain, TimingState, WindowSurface, present_mode_id,
+    AdapterSummary, FilterMode, GpuContext, MaskImage, ModelId, OverlayQuad, SurfaceCounters,
+    TimingState, WindowSurface, present_mode_id,
 };
 
-use crate::device::{DeviceRecovery, OpenedDevice, open_device};
+use crate::device::{DeviceRecovery, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::layout::{Window, screen_layout};
-use crate::renderer::{
-    EncodedFrame, FrameStats, Renderer, ScreenView, TOOL_SCENE, WindowFrame, timing_id,
-};
-use crate::session::Session;
-use crate::settings::{DisplayMode, VsyncMode};
+use crate::model_catalog::LoadedModel;
+use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
+use crate::scene::{Overlays, Scene};
+use crate::settings::{DisplayMode, Settings, VsyncMode};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
-
-pub const FIFO_ONLY: &str = "fifo_only";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DisplayError {
-    Surface(String),
-    Context(String),
-    Unsupported(&'static str),
-}
-
-impl fmt::Display for DisplayError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Surface(err) => write!(f, "surface creation failed: {err}"),
-            Self::Context(err) => write!(f, "{err}"),
-            Self::Unsupported(what) => f.write_str(what),
-        }
-    }
-}
-
-impl core::error::Error for DisplayError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DisplayConfig {
-    pub adapter: AdapterChoice,
-    pub unlocked: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DisplayState {
-    Ready,
-    DeviceRecovering,
-    DeviceAbandoned,
-}
-
-impl DisplayState {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Ready => "ready",
-            Self::DeviceRecovering => "device_recovering",
-            Self::DeviceAbandoned => "device_abandoned",
-        }
-    }
-}
 
 #[derive(Debug)]
 pub struct Display {
@@ -67,8 +27,7 @@ pub struct Display {
     config: DisplayConfig,
     main: WindowSlot,
     secondary: WindowSlot,
-    views: Vec<ScreenView>,
-    scene_revision: Option<u32>,
+    missing: Vec<ModelId>,
     events: Vec<String>,
     acquire_wait_ms: Option<f32>,
     measure_gpu: bool,
@@ -94,8 +53,7 @@ impl Display {
             config,
             main,
             secondary: WindowSlot::default(),
-            views: Vec::with_capacity(2),
-            scene_revision: None,
+            missing: Vec::new(),
             events,
             acquire_wait_ms: None,
             measure_gpu: false,
@@ -206,8 +164,7 @@ impl Display {
         }
     }
 
-    pub fn sync(&mut self, session: &Session) {
-        let settings = session.settings();
+    fn sync(&mut self, settings: Settings) {
         let unlocked = settings.vsync == VsyncMode::Unlocked;
         if unlocked != self.config.unlocked {
             self.set_unlocked(unlocked);
@@ -215,12 +172,17 @@ impl Display {
         if settings.display != DisplayMode::DualWindow {
             self.secondary.detach();
         }
-        let revision = session.scene_revision();
-        if self.scene_revision != Some(revision)
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            renderer.set_model(session.model(), session.filter());
-            self.scene_revision = Some(revision);
+    }
+
+    pub fn has_model(&self, id: ModelId) -> bool {
+        self.renderer
+            .as_ref()
+            .is_some_and(|renderer| renderer.models().contains(id))
+    }
+
+    pub fn insert_model(&mut self, id: ModelId, model: &LoadedModel) {
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.insert_model(id, model);
         }
     }
 
@@ -258,97 +220,67 @@ impl Display {
         }
     }
 
-    fn watch_device(&mut self, elapsed_ms: f32) {
-        if self
-            .renderer
-            .as_ref()
-            .is_some_and(|renderer| renderer.ctx.poll_lost())
-        {
-            self.drop_device();
-        }
-        if self.renderer.is_some() {
-            return;
-        }
-        let (main, adapter) = (&self.main, self.config.adapter);
-        let opened = self.device.progress(elapsed_ms, || {
-            let source = main.source()?.clone();
-            Some(Box::pin(open_device(source, adapter)))
-        });
-        match opened.map(|result| result.and_then(|opened| self.install(opened))) {
-            None => {}
-            Some(Ok(())) => self.events.push(String::from("gpu device restored")),
-            Some(Err(err)) => self.fail_device(&err.to_string()),
-        }
-    }
-
-    fn drop_device(&mut self) {
-        self.main.suspend();
-        self.secondary.suspend();
-        if let Some(renderer) = self.renderer.take() {
-            renderer.ctx.errors.drain(&mut self.events);
-        }
-        self.scene_revision = None;
-        self.fail_device("lost");
-    }
-
-    fn fail_device(&mut self, cause: &str) {
-        self.device.fail();
-        let next = if self.device.is_exhausted() {
-            "abandoned until a window is resized"
-        } else {
-            "retrying"
-        };
-        self.events.push(format!("gpu device: {cause}, {next}"));
-    }
-
-    fn install(&mut self, opened: OpenedDevice) -> Result<(), DisplayError> {
-        let size = self.main.size().unwrap_or_default();
-        let surface = configure(&opened.ctx, opened.swapchain, size, self.config.unlocked)?;
-        self.renderer = Some(Renderer::new(opened.ctx, surface.format(), &self.atlas));
-        self.events.extend(surface.format_note());
-        self.main.restore(surface);
-        Ok(())
-    }
-
-    pub fn render(&mut self, session: &Session, overlay: &[OverlayVertex]) -> FrameStats {
-        self.sync(session);
+    pub fn render(
+        &mut self,
+        scene: &Scene,
+        settings: Settings,
+        overlays: Overlays<'_>,
+    ) -> FrameStats {
+        self.sync(settings);
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();
         };
-        let mut encoded = renderer.begin(self.measure_gpu);
-        let main = self.draw_window(&mut encoded, session, Window::Main, overlay);
-        let secondary = self.draw_window(&mut encoded, session, Window::Secondary, &[]);
+        let filter = if settings.ds_native() {
+            FilterMode::NearestDs
+        } else {
+            FilterMode::LinearSmooth
+        };
+        let mut missing = Vec::new();
+        let mut encoded = renderer.begin(scene, filter, self.measure_gpu, &mut missing);
+        self.report_missing(missing);
+        let mut stats = FrameStats::default();
+        for (window, overlay) in [
+            (Window::Main, overlays.main),
+            (Window::Secondary, overlays.secondary),
+        ] {
+            let drawn = self.draw_window(&mut encoded, scene, settings, window, overlay);
+            stats = stats.merged(drawn.unwrap_or_default());
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.submit(encoded);
         }
-        main.unwrap_or_default()
-            .merged(secondary.unwrap_or_default())
+        stats
+    }
+
+    fn report_missing(&mut self, missing: Vec<ModelId>) {
+        if missing != self.missing {
+            self.events.extend(
+                missing
+                    .iter()
+                    .map(|id| format!("model {} of rom {} is not loaded", id.index, id.rom)),
+            );
+            self.missing = missing;
+        }
     }
 
     fn draw_window(
         &mut self,
         encoded: &mut EncodedFrame,
-        session: &Session,
+        scene: &Scene,
+        settings: Settings,
         window: Window,
-        overlay: &[OverlayVertex],
+        overlay: &[OverlayQuad],
     ) -> Option<FrameStats> {
-        let (slot, first_slot) = match window {
-            Window::Main => (&mut self.main, 0),
-            Window::Secondary => (&mut self.secondary, 2),
+        let slot = match window {
+            Window::Main => &mut self.main,
+            Window::Secondary => &mut self.secondary,
         };
         let surface = slot.surface_mut()?;
         let (width, height) = surface.size();
-        let layout = screen_layout(session.settings().display, window, width, height);
-        session
-            .orbit
-            .views(layout, session.alpha(), &mut self.views);
-        if self.views.is_empty() && overlay.is_empty() {
-            return None;
-        }
         let frame = WindowFrame {
-            views: &self.views,
-            params: &TOOL_SCENE,
-            first_slot,
+            window,
+            scene,
+            layout: screen_layout(settings.display, window, width, height),
             overlay,
         };
         let stats = self.renderer.as_mut()?.draw(encoded, surface, &frame)?;
@@ -404,37 +336,4 @@ impl Display {
             Window::Secondary => &mut self.secondary,
         }
     }
-}
-
-fn configure(
-    ctx: &GpuContext,
-    swapchain: Box<dyn Swapchain>,
-    size: (u32, u32),
-    unlocked: bool,
-) -> Result<WindowSurface, DisplayError> {
-    WindowSurface::new(ctx, swapchain, size.0, size.1, unlocked).map_err(DisplayError::Surface)
-}
-
-fn open_surface(
-    renderer: &Renderer,
-    source: &SurfaceSource,
-    size: (u32, u32),
-    unlocked: bool,
-) -> Result<WindowSurface, DisplayError> {
-    let ctx = &renderer.ctx;
-    let swapchain = source.open(&ctx.instance)?;
-    if let Some(surface) = swapchain.window_surface()
-        && !ctx.adapter.is_surface_supported(surface)
-    {
-        return Err(DisplayError::Unsupported(
-            "the active adapter cannot present to this window",
-        ));
-    }
-    let surface = configure(ctx, swapchain, size, unlocked)?;
-    if surface.format() != renderer.format() {
-        return Err(DisplayError::Unsupported(
-            "window surface format differs from the main surface",
-        ));
-    }
-    Ok(surface)
 }
