@@ -15,6 +15,7 @@ use playdqmj1_gfx::{
 
 use crate::device::{DeviceRecovery, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
+use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
 use crate::output::{OutputMode, effective_quality, filter_of, output_mode};
@@ -242,7 +243,7 @@ impl Display {
             (Window::Secondary, overlays.secondary),
         ]
         .map(|(window, overlay)| {
-            let drawing = (settings.display, mode, filter);
+            let drawing = ((settings.display, settings.format), mode, filter);
             let stats = self.draw_window(&mut encoded, scene, drawing, window, overlay);
             (window, stats)
         });
@@ -318,7 +319,7 @@ impl Display {
         &mut self,
         encoded: &mut EncodedFrame,
         scene: &Scene,
-        (display, mode, filter): (DisplayMode, OutputMode, FilterMode),
+        (screens, mode, filter): ((DisplayMode, PictureFormat), OutputMode, FilterMode),
         window: Window,
         overlay: &[OverlayQuad],
     ) -> Option<FrameStats> {
@@ -332,7 +333,7 @@ impl Display {
             window,
             size: (width, height),
             scene,
-            layout: screen_layout(display, window, width, height),
+            layout: screen_layout(screens, window, (width, height)),
             mode,
             filter,
             overlay,

@@ -233,7 +233,7 @@ impl Session {
                 self.audio_outbox
                     .push(AudioCommand::SetMasterVolume(volume));
             }
-            SettingChange::Display(_) | SettingChange::Vsync(_) => {}
+            SettingChange::Display(_) | SettingChange::Format(_) | SettingChange::Vsync(_) => {}
         }
     }
 

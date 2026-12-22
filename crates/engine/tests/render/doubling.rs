@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::renderer::Renderer;
-use playdqmj1_engine::{DisplayMode, Instance, OutputMode, Window, WindowFrame, screen_layout};
+use playdqmj1_engine::{
+    DisplayMode, Instance, OutputMode, PictureFormat, Window, WindowFrame, screen_layout,
+};
 use playdqmj1_gfx::{
     AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface,
 };
@@ -44,7 +46,11 @@ fn drawn(scale: u32) -> Result<Picture, String> {
         window: Window::Main,
         size: SIZE,
         scene: &scene,
-        layout: screen_layout(DisplayMode::Adaptive, Window::Main, SIZE.0, SIZE.1),
+        layout: screen_layout(
+            (DisplayMode::Adaptive, PictureFormat::Auto),
+            Window::Main,
+            SIZE,
+        ),
         mode: OutputMode::Window { samples: 1, scale },
         filter: FilterMode::LinearSmooth,
         overlay: &overlay,

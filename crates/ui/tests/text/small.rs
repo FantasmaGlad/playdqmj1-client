@@ -1,5 +1,7 @@
 use playdqmj1_engine::diagnostics::FramePeriods;
-use playdqmj1_engine::{DisplayMode, FIFO_ONLY, Key, RomStage, SettingChange, Settings, VsyncMode};
+use playdqmj1_engine::{
+    DisplayMode, FIFO_ONLY, Key, PictureFormat, RomStage, SettingChange, Settings, VsyncMode,
+};
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::{EscMenu, FontAtlas, HomeView, MenuLayout, MenuView, Painter, Rect, home};
 
@@ -97,11 +99,16 @@ fn the_menu_reads_whole_at_240_by_160() {
         assert_eq!(line(&quads, start), expected, "{}", text(&quads));
     }
     let classic = settings.with(SettingChange::Display(DisplayMode::ClassicDs));
-    let (quads, _) = menu(4, classic, SMALLEST);
+    let (quads, _) = menu(5, classic, SMALLEST);
     assert_eq!(line(&quads, "Display"), "Display < Classic DS  >");
     assert_eq!(line(&quads, "Up/Down"), "Up/Down row  Enter open a ROM");
     let unlocked = settings.with(SettingChange::Vsync(VsyncMode::Unlocked));
-    let (quads, panel) = menu(2, unlocked, SMALLEST);
+    let shaped = settings.with(SettingChange::Format(PictureFormat::Window));
+    let (quads, panel) = menu(1, shaped, SMALLEST);
+    assert_readable(&quads, panel);
+    assert_eq!(line(&quads, "> Format"), "> Format  < Window  >");
+    assert_eq!(line(&quads, "Shift"), "Shift+arrows set any x:y");
+    let (quads, panel) = menu(3, unlocked, SMALLEST);
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> VSync"), "> VSync  < Unlocked n/a  >");
     assert_eq!(line(&quads, "* Unlocked"), "* Unlocked  n/a (fifo only)");

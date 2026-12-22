@@ -2,7 +2,8 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods, OptionCost, Reading, Words};
 use playdqmj1_engine::{
-    DrawnPicture, Key, MasterVolume, SettingChange, SettingKind, Settings, VsyncMode,
+    DrawnPicture, Key, KeyPress, MasterVolume, SettingChange, SettingKind, Settings, ValueId,
+    VsyncMode,
 };
 
 use crate::figures::Hundredths;
@@ -23,6 +24,8 @@ const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
 const NONE: &str = "n/a (no rom)";
 const NOT_MEASURED: &str = "not measured";
 const CPU_SCOPE: &str = "CPU: scene encoding";
+const FORMAT_NOTE: &str = "Shift+arrows set any x:y";
+const FORMAT_SCOPE: &str = "More of the scene is drawn";
 const PERIOD_NOTE: &str = "VSync changes the period only";
 const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
@@ -36,8 +39,9 @@ pub enum MenuRow {
     Music,
 }
 
-const ROWS: [MenuRow; 7] = [
+const ROWS: [MenuRow; 8] = [
     MenuRow::Setting(SettingKind::Display),
+    MenuRow::Setting(SettingKind::Format),
     MenuRow::Setting(SettingKind::Quality),
     MenuRow::Setting(SettingKind::Vsync),
     MenuRow::Setting(SettingKind::Volume),
@@ -51,6 +55,8 @@ const _: () = assert!(SELECT_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(ROM_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(CLOSE_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(CPU_SCOPE.len() <= MIN_COLUMNS);
+const _: () = assert!(FORMAT_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(FORMAT_SCOPE.len() <= MIN_COLUMNS);
 const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(NOT_MEASURED.len() < COST_COLUMNS);
 const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
@@ -108,7 +114,11 @@ impl EscMenu {
         }
     }
 
-    pub fn handle(&mut self, key: Key, settings: Settings) -> Option<MenuAction> {
+    pub fn handle(&mut self, press: impl Into<KeyPress>, settings: Settings) -> Option<MenuAction> {
+        let KeyPress { key, shift, .. } = press.into();
+        if shift && self.selected() == MenuRow::Setting(SettingKind::Format) {
+            return reshape(key, settings).map(MenuAction::Setting);
+        }
         let forward = match key {
             Key::Up => {
                 self.selected = (self.selected + ROWS.len() - 1) % ROWS.len();
@@ -144,6 +154,7 @@ impl EscMenu {
             MenuRow::Setting(kind @ (SettingKind::Display | SettingKind::Quality)) => {
                 page.costs(kind, view);
             }
+            MenuRow::Setting(SettingKind::Format) => page.format(view),
             MenuRow::Setting(SettingKind::Vsync) => page.periods(view),
             _ => {}
         }
@@ -170,7 +181,7 @@ impl Page<'_> {
     }
 
     fn setting(&mut self, line: usize, row: MenuRow, view: MenuView<'_>, selected: bool) {
-        let (label, value) = row_text(row, view);
+        let (label, value) = row_text(row, view, self.layout.value_columns);
         let marker = if selected { '>' } else { ' ' };
         let color = if selected { SELECTED } else { TEXT };
         let width = self.layout.value_columns;
@@ -189,17 +200,13 @@ impl Page<'_> {
             self.volume(line, color, view.settings.volume);
         } else if let Some(cause) = view.gap_of(row) {
             self.unavailable(line, color, value, cause);
-        } else if let MenuRow::Setting(_) = row {
-            let value = first_line(value, width);
-            self.print(line, VALUE_COLUMN, color, format_args!("{value}"));
         } else {
-            let (gap, tail) = clipped_tail(value, width);
-            self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
+            self.print(line, VALUE_COLUMN, color, format_args!("{value}"));
         }
         self.print(line, VALUE_COLUMN + width, color, format_args!(" {right}"));
     }
 
-    fn unavailable(&mut self, line: usize, color: Rgba, value: &str, cause: Words<'_>) {
+    fn unavailable(&mut self, line: usize, color: Rgba, value: RowValue<'_>, cause: Words<'_>) {
         let columns = columns_of(format_args!("{value} n/a ({cause})"));
         if columns <= self.layout.value_columns {
             let text = format_args!("{value} n/a ({cause})");
@@ -224,7 +231,7 @@ impl Page<'_> {
 
     fn option(&mut self, index: usize, change: SettingChange, view: MenuView<'_>) -> usize {
         let line = COST_LINE + 1 + index;
-        let label = first_line(change.value_label(), self.layout.cost_label_columns);
+        let label = clipped(change.value_label(), self.layout.cost_label_columns);
         let selected = view.settings.with(change) == view.settings;
         let marker = if selected { '*' } else { ' ' };
         self.print(line, 0, MUTED, format_args!("{marker} {label}"));
@@ -255,6 +262,12 @@ impl Page<'_> {
             }
         }
         self.notes(kind, view);
+    }
+
+    fn format(&mut self, view: MenuView<'_>) {
+        self.print(COST_LINE, 0, MUTED, format_args!("{FORMAT_NOTE}"));
+        self.print(NOTE_LINE, 0, MUTED, format_args!("{FORMAT_SCOPE}"));
+        self.picture(view);
     }
 
     fn periods(&mut self, view: MenuView<'_>) {
@@ -342,25 +355,61 @@ impl fmt::Display for Scaled {
     }
 }
 
-fn row_text(row: MenuRow, view: MenuView<'_>) -> (&'static str, &str) {
-    match row {
-        MenuRow::Setting(kind) => (kind.label(), view.settings.value_label(kind)),
-        MenuRow::Rom => ("ROM", view.rom.unwrap_or(NONE)),
-        MenuRow::Model => ("Model", view.model.unwrap_or(NONE)),
-        MenuRow::Music => ("Music", view.music.unwrap_or(NONE)),
+#[derive(Debug, Clone, Copy)]
+enum RowValue<'a> {
+    Setting(ValueId),
+    Tail(&'static str, &'a str),
+}
+
+impl fmt::Display for RowValue<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Setting(value) => value.fmt(f),
+            Self::Tail(gap, tail) => write!(f, "{gap}{tail}"),
+        }
     }
 }
 
-fn clipped_tail(text: &str, columns: usize) -> (&'static str, &str) {
+fn row_text(row: MenuRow, view: MenuView<'_>, columns: usize) -> (&'static str, RowValue<'_>) {
+    match row {
+        MenuRow::Setting(kind) => {
+            let value = clipped(view.settings.value_label(kind), columns);
+            (kind.label(), RowValue::Setting(value))
+        }
+        MenuRow::Rom => ("ROM", clipped_tail(view.rom.unwrap_or(NONE), columns)),
+        MenuRow::Model => ("Model", clipped_tail(view.model.unwrap_or(NONE), columns)),
+        MenuRow::Music => ("Music", clipped_tail(view.music.unwrap_or(NONE), columns)),
+    }
+}
+
+fn clipped(value: ValueId, columns: usize) -> ValueId {
+    match value {
+        ValueId::Name(name) => ValueId::Name(first_line(name, columns)),
+        ValueId::Ratio(_) => value,
+    }
+}
+
+fn reshape(key: Key, settings: Settings) -> Option<SettingChange> {
+    let (width, height) = match key {
+        Key::Left => (-1, 0),
+        Key::Right => (1, 0),
+        Key::Up => (0, 1),
+        Key::Down => (0, -1),
+        _ => return None,
+    };
+    settings.reshaped(width, height)
+}
+
+fn clipped_tail(text: &str, columns: usize) -> RowValue<'_> {
     const GAP: &str = "..";
     let count = text.chars().count();
     if count <= columns {
-        return ("", text);
+        return RowValue::Tail("", text);
     }
     let skipped = count - columns.saturating_sub(GAP.len());
     let start = text
         .char_indices()
         .nth(skipped)
         .map_or(text.len(), |(index, _)| index);
-    (GAP, &text[start..])
+    RowValue::Tail(GAP, &text[start..])
 }

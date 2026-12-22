@@ -1,3 +1,4 @@
+use crate::format::PictureFormat;
 use crate::settings::DisplayMode;
 
 pub const DS_SCREEN_WIDTH: u32 = 256;
@@ -72,42 +73,89 @@ impl Window {
 pub struct ScreenLayout {
     pub top: Option<ViewportRect>,
     pub bottom: Option<ViewportRect>,
+    pub format: PictureFormat,
 }
 
-pub fn screen_layout(mode: DisplayMode, window: Window, width: u32, height: u32) -> ScreenLayout {
+pub fn screen_layout(
+    (mode, format): (DisplayMode, PictureFormat),
+    window: Window,
+    (width, height): (u32, u32),
+) -> ScreenLayout {
     match (mode, window) {
         (DisplayMode::Adaptive | DisplayMode::DualWindow, Window::Main) => ScreenLayout {
             top: ViewportRect::at(0, 0, width, height),
             bottom: None,
+            format,
         },
         (DisplayMode::DualWindow, Window::Secondary) => ScreenLayout {
             top: None,
             bottom: ViewportRect::at(0, 0, width, height),
+            format,
         },
-        (DisplayMode::ClassicDs, Window::Main) => stacked(width, height),
+        (DisplayMode::ClassicDs, Window::Main) => stacked(format, width, height),
         (DisplayMode::SplitScreen, Window::Main) => {
             let half = width / 2;
             ScreenLayout {
                 top: ViewportRect::at(0, 0, half, height),
                 bottom: ViewportRect::at(half, 0, width - half, height),
+                format,
             }
         }
         (_, Window::Secondary) => ScreenLayout::default(),
     }
 }
 
-fn stacked(width: u32, height: u32) -> ScreenLayout {
-    let (screen_width, screen_height) = ds_fit(width, height / 2);
-    let x = (width - screen_width) / 2;
-    let y = (height - screen_height * 2) / 2;
-    ScreenLayout {
-        top: ViewportRect::at(x, y, screen_width, screen_height),
-        bottom: ViewportRect::at(x, y + screen_height, screen_width, screen_height),
+#[derive(Debug, Clone, Copy)]
+struct Scale {
+    times: u32,
+    over: u32,
+}
+
+impl Scale {
+    fn fitting((wide, tall): (u32, u32), (width, height): (u32, u32)) -> Self {
+        let whole = (width / wide).min(height / tall);
+        if whole > 0 {
+            Self {
+                times: whole,
+                over: 1,
+            }
+        } else if width * tall <= height * wide {
+            Self {
+                times: width,
+                over: wide,
+            }
+        } else {
+            Self {
+                times: height,
+                over: tall,
+            }
+        }
+    }
+
+    fn of(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let scaled = |length: u32| (length * self.times / self.over).max(1);
+        (scaled(width), scaled(height))
     }
 }
 
-pub fn ds_rect(area: ViewportRect) -> ViewportRect {
-    let (width, height) = ds_fit(area.width, area.height);
+fn stacked(format: PictureFormat, width: u32, height: u32) -> ScreenLayout {
+    if width == 0 || height < 2 {
+        return ScreenLayout::default();
+    }
+    let canvas = format.ds_canvas((width, height / 2));
+    let both = (canvas.0.max(DS_SCREEN_WIDTH), canvas.1 + DS_SCREEN_HEIGHT);
+    let scale = Scale::fitting(both, (width, height));
+    let top = scale.of(canvas);
+    let bottom = scale.of((DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT));
+    let y = (height - top.1 - bottom.1) / 2;
+    ScreenLayout {
+        top: ViewportRect::at((width - top.0) / 2, y, top.0, top.1),
+        bottom: ViewportRect::at((width - bottom.0) / 2, y + top.1, bottom.0, bottom.1),
+        format,
+    }
+}
+
+pub fn centered(area: ViewportRect, (width, height): (u32, u32)) -> ViewportRect {
     ViewportRect {
         x: area.x + (area.width - width) / 2,
         y: area.y + (area.height - height) / 2,
@@ -116,18 +164,7 @@ pub fn ds_rect(area: ViewportRect) -> ViewportRect {
     }
 }
 
-fn ds_fit(width: u32, height: u32) -> (u32, u32) {
-    let scale = (width / DS_SCREEN_WIDTH).min(height / DS_SCREEN_HEIGHT);
-    if scale > 0 {
-        return (DS_SCREEN_WIDTH * scale, DS_SCREEN_HEIGHT * scale);
-    }
-    if width == 0 || height == 0 {
-        return (0, 0);
-    }
-    let fitted_height = (width * DS_SCREEN_HEIGHT / DS_SCREEN_WIDTH).max(1);
-    if fitted_height <= height {
-        (width, fitted_height)
-    } else {
-        ((height * DS_SCREEN_WIDTH / DS_SCREEN_HEIGHT).max(1), height)
-    }
+pub fn canvas_rect(area: ViewportRect, canvas: (u32, u32)) -> ViewportRect {
+    let size = (area.width, area.height);
+    centered(area, Scale::fitting(canvas, size).of(canvas))
 }

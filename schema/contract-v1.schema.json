@@ -12,6 +12,10 @@
         "dual_window"
       ]
     },
+    "picture_format": {
+      "type": "string",
+      "pattern": "^(auto|window|[1-9][0-9]?:[1-9][0-9]?)$"
+    },
     "quality_preset": {
       "type": "string",
       "enum": [
@@ -521,6 +525,9 @@
         "display_mode": {
           "$ref": "#/$defs/display_mode"
         },
+        "picture_format": {
+          "$ref": "#/$defs/picture_format"
+        },
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
         },
@@ -796,6 +803,7 @@
         "height",
         "dpi_scale",
         "display_mode",
+        "picture_format",
         "quality_preset",
         "vsync_mode",
         "texture_filter",
@@ -913,6 +921,9 @@
         "display_mode": {
           "$ref": "#/$defs/display_mode"
         },
+        "picture_format": {
+          "$ref": "#/$defs/picture_format"
+        },
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
         },
@@ -925,6 +936,7 @@
       },
       "required": [
         "display_mode",
+        "picture_format",
         "quality_preset",
         "vsync_mode",
         "master_volume"
@@ -965,6 +977,32 @@
             },
             "value": {
               "$ref": "#/$defs/display_mode"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "picture_format"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/picture_format"
             }
           },
           "required": [

@@ -123,11 +123,13 @@ fn ctrl_o_asks_for_a_rom_everywhere_and_a_held_key_asks_once() {
         key: Key::Letter(letter),
         repeat,
         command: true,
+        shift: false,
     };
     let held = |key| KeyPress {
         key,
         repeat: true,
         command: false,
+        shift: false,
     };
     let mut ui = Frontend::new(Session::new(0));
     assert_eq!(ui.key_down(held(Key::Enter)), None);

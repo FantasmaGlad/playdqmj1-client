@@ -2,7 +2,8 @@ use core::fmt;
 
 use playdqmj1_gfx::{Camera, FilterMode, MSAA_SAMPLES, Scaling, TargetSpec};
 
-use crate::layout::{DS_SCREEN_HEIGHT, DS_SCREEN_WIDTH, ScreenLayout, ViewportRect, ds_rect};
+use crate::format::PictureFormat;
+use crate::layout::{ScreenLayout, ViewportRect, canvas_rect, centered};
 use crate::scene::Cameras;
 use crate::settings::{QualityPreset, Settings};
 
@@ -90,13 +91,21 @@ pub struct DrawnPicture {
 impl DrawnPicture {
     pub fn of(passes: &[Option<ScenePass>; 2]) -> Option<Self> {
         let pass = passes.iter().flatten().next()?;
-        let drawn = (pass.spec.width, pass.spec.height);
+        let drawn = match pass.views {
+            [Some(view), None] | [None, Some(view)] => (view.rect.width, view.rect.height),
+            _ => (pass.spec.width, pass.spec.height),
+        };
+        let shown = |target: ViewportRect| {
+            let times = |length, target, spec| length * target / spec;
+            (
+                times(drawn.0, target.width, pass.spec.width),
+                times(drawn.1, target.height, pass.spec.height),
+            )
+        };
         Some(Self {
             drawn,
             samples: pass.spec.samples,
-            shown: pass
-                .place
-                .map_or(drawn, |(rect, _)| (rect.width, rect.height)),
+            shown: pass.place.map_or(drawn, |(target, _)| shown(target)),
         })
     }
 
@@ -141,23 +150,26 @@ pub fn scene_passes(
     layout: ScreenLayout,
     cameras: Cameras,
 ) -> [Option<ScenePass>; 2] {
-    let screens = [(layout.top, cameras.top), (layout.bottom, cameras.bottom)];
+    let screens = [
+        (layout.top, cameras.top, layout.format),
+        (layout.bottom, cameras.bottom, PictureFormat::Auto),
+    ];
     match mode {
         OutputMode::Classic => {
             let mut passes = [None; 2];
-            for (index, (rect, camera)) in screens.into_iter().enumerate() {
+            for (index, (rect, camera, format)) in screens.into_iter().enumerate() {
                 passes[index] = rect
                     .zip(camera)
-                    .map(|(rect, camera)| classic(index, rect, camera));
+                    .map(|(rect, camera)| classic(index, rect, camera, format));
             }
             passes
         }
         OutputMode::Window { samples, scale } => {
             let mut views = [None; 2];
-            for (index, (rect, camera)) in screens.into_iter().enumerate() {
+            for (index, (rect, camera, format)) in screens.into_iter().enumerate() {
                 views[index] = rect.zip(camera).map(|(rect, camera)| ScreenView {
                     index,
-                    rect: rect.scaled(scale),
+                    rect: centered(rect, format.fit((rect.width, rect.height))).scaled(scale),
                     camera,
                 });
             }
@@ -178,12 +190,13 @@ pub fn scene_passes(
     }
 }
 
-fn classic(index: usize, rect: ViewportRect, camera: Camera) -> ScenePass {
-    let screen = ViewportRect::full(DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
+fn classic(index: usize, rect: ViewportRect, camera: Camera, format: PictureFormat) -> ScenePass {
+    let (width, height) = format.ds_canvas((rect.width, rect.height));
+    let screen = ViewportRect::full(width, height);
     ScenePass {
         spec: TargetSpec {
-            width: DS_SCREEN_WIDTH,
-            height: DS_SCREEN_HEIGHT,
+            width,
+            height,
             samples: 1,
             offscreen: true,
         },
@@ -195,6 +208,6 @@ fn classic(index: usize, rect: ViewportRect, camera: Camera) -> ScenePass {
             }),
             None,
         ],
-        place: Some((ds_rect(rect), Scaling::Nearest)),
+        place: Some((canvas_rect(rect, (width, height)), Scaling::Nearest)),
     }
 }

@@ -9,8 +9,8 @@ pub const PICTURE_COLUMNS: usize = "  3840x2160x4 to 1920x1080".len();
 pub const MIN_COLUMNS: usize = COST_FIXED_COLUMNS + SHORT_LABEL_COLUMNS;
 
 pub const TITLE_LINE: usize = 0;
-pub const SETTINGS_LINE: usize = 2;
-pub const SETTINGS_LINES: usize = 7;
+pub const SETTINGS_LINE: usize = 1;
+pub const SETTINGS_LINES: usize = 8;
 pub const COST_LINE: usize = SETTINGS_LINE + SETTINGS_LINES + 1;
 pub const COST_LINES: usize = 4;
 pub const NOTE_LINE: usize = COST_LINE + 1 + COST_LINES;

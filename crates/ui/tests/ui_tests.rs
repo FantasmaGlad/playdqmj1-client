@@ -2,8 +2,8 @@ use playdqmj1_engine::diagnostics::{
     Costs, EventLog, FramePeriods, LineCosts, Metric, ModelStats, OptionCost,
 };
 use playdqmj1_engine::{
-    DisplayMode, DrawnPicture, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame,
-    Session, SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, DrawnPicture, Key, KeyPress, MasterVolume, PictureFormat, PlatformReport,
+    QualityPreset, Ratio, RenderedFrame, Session, SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -277,12 +277,12 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert_eq!(logged_glyphs(&ui), 0);
 }
 
-fn volume_id(event: UiEvent) -> &'static str {
+fn volume_id(event: UiEvent) -> String {
     match event {
         UiEvent::SettingChanged(change) if change.kind() == SettingKind::Volume => {
-            change.value_id()
+            change.value_id().to_string()
         }
-        _ => "another event",
+        _ => String::from("another event"),
     }
 }
 
@@ -300,6 +300,14 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     );
     assert_eq!(ui.session.settings().display, DisplayMode::ClassicDs);
     assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.menu.selected(), MenuRow::Setting(SettingKind::Format));
+    assert_eq!(
+        ui.key_down(Key::Right),
+        Some(UiEvent::SettingChanged(SettingChange::Format(
+            PictureFormat::Window
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(
         ui.key_down(Key::Left),
         Some(UiEvent::SettingChanged(SettingChange::Quality(
@@ -314,8 +322,11 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
-    assert_eq!(ui.key_down(Key::Left).map(volume_id), Some("95"));
-    assert_eq!(ui.key_down(Key::Right).map(volume_id), Some("100"));
+    assert_eq!(ui.key_down(Key::Left).map(volume_id).as_deref(), Some("95"));
+    assert_eq!(
+        ui.key_down(Key::Right).map(volume_id).as_deref(),
+        Some("100")
+    );
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.menu.selected(), MenuRow::Rom);
     assert_eq!(ui.key_down(Key::Right), None);
@@ -331,6 +342,35 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     assert_ne!(ui.overlay().len(), 0);
     assert_eq!(ui.key_down(Key::Escape), None);
     assert!(!ui.menu.open);
+}
+
+#[test]
+fn shift_and_an_arrow_set_any_format_without_leaving_the_row() {
+    let settings = Settings::default();
+    let mut menu = EscMenu::default();
+    let press = |key, shift| KeyPress {
+        shift,
+        ..KeyPress::from(key)
+    };
+    assert_eq!(menu.handle(press(Key::Down, true), settings), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Format));
+    let mut shaped = settings;
+    for (key, expected) in [
+        (Key::Right, "5:3"),
+        (Key::Up, "5:4"),
+        (Key::Left, "4:4"),
+        (Key::Down, "4:3"),
+    ] {
+        let action = menu.handle(press(key, true), shaped);
+        let Some(MenuAction::Setting(change)) = action else {
+            panic!("{key:?} {action:?}");
+        };
+        shaped.apply(change);
+        assert_eq!(shaped.format.id().to_string(), expected);
+        assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Format));
+    }
+    assert_eq!(menu.handle(press(Key::Down, false), shaped), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Quality));
 }
 
 #[test]
@@ -444,16 +484,20 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
     let partial = measured_costs(0.01, None);
     let periods = FramePeriods::default();
     let long = "data/monster/".repeat(20);
+    let widest = Ratio::new(99, 98).map_or(PictureFormat::Window, PictureFormat::Fixed);
+    let formats = [PictureFormat::Auto, PictureFormat::Window, widest];
     for size in SURFACES {
         for costs in [&Costs::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..7 {
+                for _ in 0..8 {
                     for display in DisplayMode::ALL {
-                        for (quality, volume) in QualityPreset::ALL.into_iter().zip(VOLUMES) {
+                        let looks = QualityPreset::ALL.into_iter().zip(formats);
+                        for ((quality, format), volume) in looks.zip(VOLUMES) {
                             let view = MenuView {
                                 settings: Settings {
                                     display,
+                                    format,
                                     quality,
                                     vsync: VsyncMode::Unlocked,
                                     volume,

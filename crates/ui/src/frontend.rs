@@ -62,11 +62,13 @@ impl Frontend {
     }
 
     pub fn key_down(&mut self, press: impl Into<KeyPress>) -> Option<UiEvent> {
+        let press = press.into();
         let KeyPress {
             key,
             repeat,
             command,
-        } = press.into();
+            ..
+        } = press;
         if repeat && !key.repeats() {
             return None;
         }
@@ -74,11 +76,12 @@ impl Frontend {
         if command {
             return (key == Key::Letter(b'O')).then_some(UiEvent::OpenRom);
         }
-        let event = self.route(key)?;
+        let event = self.route(press)?;
         (event != UiEvent::OpenRom || !repeat).then_some(event)
     }
 
-    fn route(&mut self, key: Key) -> Option<UiEvent> {
+    fn route(&mut self, press: KeyPress) -> Option<UiEvent> {
+        let key = press.key;
         if key == Key::F3 {
             self.chord.press();
             return None;
@@ -95,7 +98,7 @@ impl Frontend {
         if !self.menu.open {
             return (key == Key::Enter).then(|| self.pointer_down()).flatten();
         }
-        match self.menu.handle(key, *self.session.settings())? {
+        match self.menu.handle(press, *self.session.settings())? {
             MenuAction::Setting(change) => {
                 self.session.apply(change);
                 Some(UiEvent::SettingChanged(change))
@@ -228,6 +231,7 @@ impl Frontend {
             model: session.model_index(),
             surface: size,
             display: settings.display,
+            format: settings.format,
             quality: settings.quality,
             debug_text: self.flags.visible,
             debug_graphs: self.flags.show_graphs,

@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use playdqmj1_engine::{
     Display, DisplayMode, DrawnPicture, Instance, Load, OutputLimits, OutputMode, Overlays,
-    QualityPreset, Scene, SettingChange, Settings, Supersampling, effective_quality, output_mode,
+    PictureFormat, QualityPreset, Scene, SettingChange, Settings, Supersampling, effective_quality,
+    output_mode,
 };
 use playdqmj1_gfx::{Mat4, ModelId};
 
@@ -151,15 +152,14 @@ fn a_trial_ends_when_as_many_readings_fail_as_it_needs() {
     assert_eq!(run(|n| (n % 4 != 0).then_some(1.0)), (109, true, false));
 }
 
-fn frames(display: &mut Display, scene: &Scene, quality: QualityPreset, count: u32) {
-    let settings = Settings::default().with(SettingChange::Quality(quality));
+fn frames(display: &mut Display, scene: &Scene, settings: Settings, count: u32) {
     for _ in 0..count {
         display.acquire(16.0);
         display.render(scene, settings, Overlays::default());
     }
 }
 
-fn slanted(quality: QualityPreset, size: (u32, u32)) -> Result<(Display, Picture), String> {
+fn seen(settings: Settings, size: (u32, u32)) -> Result<(Display, Picture), String> {
     let screen = Rc::new(Screen::default());
     let mut display = display(&screen, size)?;
     display.insert_model(ID, &model(&[Quad::plain(RED, 31)])?);
@@ -172,9 +172,19 @@ fn slanted(quality: QualityPreset, size: (u32, u32)) -> Result<(Display, Picture
         [0.0, 0.0, 0.0, 1.0],
     ]);
     scene.instances.push(Instance::new(ID, turned));
-    frames(&mut display, &scene, quality, 1);
+    frames(&mut display, &scene, settings, 1);
     let picture = picture(&display, &screen)?;
     Ok((display, picture))
+}
+
+fn framed(quality: QualityPreset, format: PictureFormat) -> Settings {
+    Settings::default()
+        .with(SettingChange::Quality(quality))
+        .with(SettingChange::Format(format))
+}
+
+fn slanted(quality: QualityPreset, size: (u32, u32)) -> Result<(Display, Picture), String> {
+    seen(framed(quality, PictureFormat::Auto), size)
 }
 
 fn shades(picture: &Picture) -> usize {
@@ -197,6 +207,78 @@ fn classic_draws_256_by_192_pixels_and_repeats_them() -> Result<(), String> {
         }
     }
     assert_eq!(large.at(43, 200), [0, 0, 0]);
+    Ok(())
+}
+
+fn fixed(id: &str) -> Result<PictureFormat, String> {
+    PictureFormat::from_id(id).ok_or_else(|| format!("{id} is refused"))
+}
+
+fn wide_scene(settings: Settings, size: (u32, u32)) -> Result<Picture, String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, size)?;
+    display.insert_model(ID, &model(&[Quad::plain(RED, 31)])?);
+    let mut scene = scene(Some(camera(6.0)), None);
+    let (sin, cos) = 0.4f32.sin_cos();
+    for step in -9i8..=9 {
+        let (x, y) = (f32::from(step) * 2.3, f32::from(step % 4) * 1.4);
+        let placed = Mat4([
+            [cos, sin, 0.0, 0.0],
+            [-sin, cos, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [x, y, 0.0, 1.0],
+        ]);
+        scene.instances.push(Instance::new(ID, placed));
+    }
+    frames(&mut display, &scene, settings, 1);
+    picture(&display, &screen)
+}
+
+fn lit(picture: &Picture, columns: core::ops::Range<u32>, rows: core::ops::Range<u32>) -> usize {
+    let cells = rows.flat_map(|y| columns.clone().map(move |x| (x, y)));
+    cells.filter(|(x, y)| picture.at(*x, *y) != [0; 3]).count()
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_classic_format_adds_scene_around_the_exact_picture_of_the_console() -> Result<(), String> {
+    let console = wide_scene(
+        framed(QualityPreset::Classic, PictureFormat::Auto),
+        (256, 192),
+    )?;
+    for (id, (width, height)) in [
+        ("16:9", (342, 192)),
+        ("21:9", (448, 192)),
+        ("32:9", (682, 192)),
+        ("1:1", (256, 256)),
+        ("9:16", (256, 456)),
+    ] {
+        let settings = framed(QualityPreset::Classic, fixed(id)?);
+        let picture = wide_scene(settings, (width, height))?;
+        let (left, top) = ((width - 256) / 2, (height - 192) / 2);
+        for y in 0..192 {
+            for x in 0..256 {
+                let (here, there) = (picture.at(left + x, top + y), console.at(x, y));
+                assert_eq!(here, there, "{id} {x} {y}");
+            }
+        }
+        let whole = lit(&picture, 0..width, 0..height);
+        assert!(whole > lit(&console, 0..256, 0..192), "{id} adds nothing");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_fixed_format_leaves_the_rest_of_the_window_dark_at_every_quality() -> Result<(), String> {
+    for quality in QualityPreset::ALL {
+        let settings = framed(quality, fixed("4:3")?);
+        let picture = wide_scene(settings, (1_024, 384))?;
+        assert_eq!(lit(&picture, 0..256, 0..384), 0, "{quality:?}");
+        assert_eq!(lit(&picture, 768..1_024, 0..384), 0, "{quality:?}");
+        assert!(lit(&picture, 256..300, 0..384) > 0, "{quality:?}");
+        assert!(lit(&picture, 724..768, 0..384) > 0, "{quality:?}");
+    }
     Ok(())
 }
 
@@ -227,7 +309,12 @@ fn a_quality_change_keeps_the_model_loaded() -> Result<(), String> {
     let mut scene = scene(Some(camera(1.0)), None);
     scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
     for quality in QualityPreset::ALL {
-        frames(&mut display, &scene, quality, 2);
+        frames(
+            &mut display,
+            &scene,
+            framed(quality, PictureFormat::Auto),
+            2,
+        );
         assert!(display.has_model(ID));
         assert_eq!(picture(&display, &screen)?.at(128, 96), [255; 3]);
     }

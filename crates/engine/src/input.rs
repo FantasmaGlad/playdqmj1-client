@@ -15,6 +15,7 @@ pub struct KeyPress {
     pub key: Key,
     pub repeat: bool,
     pub command: bool,
+    pub shift: bool,
 }
 
 impl From<Key> for KeyPress {
@@ -23,6 +24,7 @@ impl From<Key> for KeyPress {
             key,
             repeat: false,
             command: false,
+            shift: false,
         }
     }
 }

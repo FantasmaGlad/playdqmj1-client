@@ -29,6 +29,7 @@ impl NativeApp {
             key,
             repeat: event.repeat,
             command: self.modifiers.control_key() || self.modifiers.super_key(),
+            shift: self.modifiers.shift_key(),
         });
         self.act(event);
     }

@@ -273,6 +273,10 @@ impl DebugSnapshot {
         .number("height", surface.map(|v| v.height))
         .fixed("dpi_scale", surface.map(|v| v.dpi_scale), 2)
         .string("display_mode", Ok(settings.display.id()))
+        .string(
+            "picture_format",
+            Ok(settings.format.id().to_string().as_str()),
+        )
         .string("quality_preset", Ok(settings.quality.id()))
         .string("vsync_mode", Ok(settings.vsync.id()))
         .string("texture_filter", Ok(self.texture_filter))

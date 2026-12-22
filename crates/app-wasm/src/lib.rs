@@ -217,11 +217,18 @@ impl PlayDqmj1Session {
         stats.scene.is_some()
     }
 
-    pub fn key_down(&mut self, code: &str, repeat: bool, command: bool) -> Option<String> {
+    pub fn key_down(
+        &mut self,
+        code: &str,
+        repeat: bool,
+        command: bool,
+        shift: bool,
+    ) -> Option<String> {
         let event = self.frontend.key_down(KeyPress {
             key: Key::from_code(code)?,
             repeat,
             command,
+            shift,
         })?;
         Some(self.event_json(event))
     }

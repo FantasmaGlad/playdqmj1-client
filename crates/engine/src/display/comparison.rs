@@ -5,13 +5,14 @@ use crate::comparison::Comparison;
 use crate::diagnostics::{
     Costs, LineCosts, MAX_COMPARED_VALUES, Measure, OptionCost, Reading, cause,
 };
+use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::output::{
     DrawnPicture, OutputMode, effective_quality, filter_of, output_mode, scene_passes,
 };
 use crate::renderer::{Renderer, WindowFrame};
 use crate::scene::Scene;
-use crate::settings::{DisplayMode, QualityPreset, SettingKind, Settings};
+use crate::settings::{DisplayMode, QualityPreset, SettingKind, Settings, ValueId};
 use crate::stopwatch::Stopwatch;
 use crate::supersampling::Load;
 
@@ -19,7 +20,7 @@ const TRIAL: u64 = u64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate {
-    display: DisplayMode,
+    screens: (DisplayMode, PictureFormat),
     mode: OutputMode,
     filter: FilterMode,
 }
@@ -28,13 +29,15 @@ struct Candidate {
 struct Conditions {
     models: Vec<ModelId>,
     sizes: [Option<(u32, u32)>; 2],
-    other: &'static str,
+    other: ValueId,
+    format: PictureFormat,
     supersampling: bool,
 }
 
 impl Conditions {
     fn draw_the_same(&self, other: &Self) -> bool {
-        (&self.models, self.sizes, self.other) == (&other.models, other.sizes, other.other)
+        let drawn = |c: &Self| (c.sizes, c.other, c.format);
+        self.models == other.models && drawn(self) == drawn(other)
     }
 }
 
@@ -164,6 +167,7 @@ impl Display {
             models: scene.instances.iter().map(|i| i.model).collect(),
             sizes: self.sizes(),
             other: settings.value_id(other),
+            format: settings.format,
             supersampling: self.supersampling.is_on(),
         }
     }
@@ -232,7 +236,7 @@ impl Display {
             return;
         };
         let candidate = Candidate {
-            display: settings.display,
+            screens: (settings.display, settings.format),
             mode: output_mode(QualityPreset::Ultra, limits, self.supersampling.is_on()),
             filter: filter_of(QualityPreset::Ultra),
         };
@@ -256,7 +260,7 @@ impl Display {
             }
             let quality = effective_quality(settings);
             let candidate = Candidate {
-                display: settings.display,
+                screens: (settings.display, settings.format),
                 mode: output_mode(quality, limits, self.supersampling.is_on()),
                 filter: filter_of(quality),
             };
@@ -302,7 +306,7 @@ impl Display {
         candidate: Candidate,
         window: Window,
     ) -> Option<WindowFrame<'a>> {
-        if window == Window::Secondary && candidate.display != DisplayMode::DualWindow {
+        if window == Window::Secondary && candidate.screens.0 != DisplayMode::DualWindow {
             return None;
         }
         let (width, height) = self.slot(window).surface()?.size();
@@ -310,7 +314,7 @@ impl Display {
             window,
             size: (width, height),
             scene,
-            layout: screen_layout(candidate.display, window, width, height),
+            layout: screen_layout(candidate.screens, window, (width, height)),
             mode: candidate.mode,
             filter: candidate.filter,
             overlay: &[],

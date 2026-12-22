@@ -1,8 +1,8 @@
 use playdqmj1_engine::contract::{open_rom_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
-    DisplayMode, MasterVolume, ModelSummary, QualityPreset, RomSummary, SettingChange, SettingKind,
-    Settings, VsyncMode,
+    DisplayMode, MasterVolume, ModelSummary, PictureFormat, QualityPreset, RomSummary,
+    SettingChange, SettingKind, Settings, VsyncMode,
 };
 
 use crate::schema::{assert_valid, enum_ids, schema};
@@ -10,8 +10,13 @@ use crate::schema::{assert_valid, enum_ids, schema};
 #[test]
 fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
     let root = schema()?;
-    for kind in SettingKind::ALL {
-        let engine: Vec<&str> = kind.changes().iter().map(|c| c.value_id()).collect();
+    let listed = SettingKind::ALL.into_iter();
+    for kind in listed.filter(|kind| *kind != SettingKind::Format) {
+        let engine: Vec<String> = kind
+            .changes()
+            .iter()
+            .map(|c| c.value_id().to_string())
+            .collect();
         assert_eq!(enum_ids(&root, kind.id())?, engine, "{}", kind.id());
     }
     Ok(())
@@ -24,6 +29,7 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
             for vsync in VsyncMode::ALL {
                 let settings = Settings {
                     display,
+                    format: PictureFormat::Window,
                     quality,
                     vsync,
                     volume: MasterVolume::MUTE,
@@ -32,6 +38,11 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
             }
         }
     }
+    let widest = PictureFormat::from_id("99:25").ok_or("99:25")?;
+    assert_valid(
+        "ui_event",
+        &setting_changed_json(SettingChange::Format(widest)),
+    )?;
     for change in SettingKind::ALL.iter().flat_map(|kind| kind.changes()) {
         assert_valid("ui_event", &setting_changed_json(*change))?;
         let settings = Settings::default().with(*change);

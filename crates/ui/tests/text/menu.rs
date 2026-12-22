@@ -94,7 +94,7 @@ fn each_option_shows_its_own_times_and_its_picture_under_their_titles() {
 #[test]
 fn ultra_tells_why_it_is_not_supersampled() {
     let mut costs = costs(Ok(1.11), Ok(2.22));
-    let shown = |costs: &Costs| text(&drawn_with(costs, &FramePeriods::default(), 1));
+    let shown = |costs: &Costs| text(&drawn_with(costs, &FramePeriods::default(), 2));
     assert!(!shown(&costs).contains("Ultra 2x"));
     for (cause, note) in [
         ("over_gpu_budget", "Ultra 2x: over gpu budget"),
@@ -114,7 +114,7 @@ fn vsync_shows_the_period_of_a_frame_and_no_cost() {
         let conditions = PeriodConditions::default();
         periods.record(Settings::default(), conditions, frame_index, Ok(16.67));
     }
-    let quads = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 2);
+    let quads = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 3);
     assert_eq!(line(&quads, "* Auto"), "* Auto  16.67");
     assert_eq!(line(&quads, "Unlocked"), "Unlocked  not measured");
     let shown = text(&quads);
@@ -147,8 +147,9 @@ fn the_period_is_measured_only_while_the_menu_shows_it() {
     run(&mut ui, 100);
     assert_eq!(ui.menu.selected_setting(), Some(SettingKind::Display));
     assert_eq!(period(&ui), None);
-    ui.key_down(Key::Down);
-    ui.key_down(Key::Down);
+    for _ in 0..3 {
+        ui.key_down(Key::Down);
+    }
     run(&mut ui, 30);
     assert_eq!(period(&ui), None);
     run(&mut ui, 1);
@@ -178,8 +179,9 @@ fn an_unlocked_mode_the_surface_refuses_is_shown_with_its_reason() {
         };
         let mut ui = Frontend::new(Session::new(0));
         ui.key_down(Key::Escape);
-        ui.key_down(Key::Down);
-        ui.key_down(Key::Down);
+        for _ in 0..3 {
+            ui.key_down(Key::Down);
+        }
         ui.begin_frame(timing, (1_280, 720), report);
         assert_eq!(line(ui.overlay(), "> VSync"), "> VSync  < Auto  >");
         assert!(line(ui.overlay(), "Unlocked").ends_with(option));

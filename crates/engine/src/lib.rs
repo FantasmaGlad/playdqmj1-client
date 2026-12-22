@@ -4,6 +4,7 @@ pub mod contract;
 pub mod device;
 pub mod diagnostics;
 pub mod display;
+pub mod format;
 pub mod input;
 pub mod layout;
 pub mod model_catalog;
@@ -23,6 +24,7 @@ pub use clock::{DsClock, FrameSteps};
 pub use comparison::{Comparison, SAMPLES_PER_VALUE};
 pub use diagnostics::PlatformReport;
 pub use display::{Display, DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
+pub use format::{PictureFormat, Ratio};
 pub use input::{Key, KeyPress};
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
@@ -37,7 +39,9 @@ pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
 pub use session::{
     ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, Session, SessionError,
 };
-pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
+pub use settings::{
+    DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, ValueId, VsyncMode,
+};
 pub use stopwatch::Stopwatch;
 pub use supersampling::{Load, Supersampling};
 pub use tool_scene::{Orbit, ToolScene};

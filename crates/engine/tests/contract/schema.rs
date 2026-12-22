@@ -66,19 +66,31 @@ fn check_scalar(node: &Value, value: &Value, path: &str) -> Result<(), String> {
     }
     if let (Some(pattern), Some(text)) =
         (node.get("pattern").and_then(Value::as_str), value.as_str())
-        && !hex_prefix_pattern_matches(pattern, text)
+        && !known_pattern_matches(pattern, text)
     {
         return Err(format!("{path}: {text} does not match {pattern}"));
     }
     Ok(())
 }
 
-fn hex_prefix_pattern_matches(pattern: &str, text: &str) -> bool {
-    assert_eq!(pattern, "^[0-9a-f]{8}$", "unsupported pattern");
-    text.len() == 8
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+fn known_pattern_matches(pattern: &str, text: &str) -> bool {
+    match pattern {
+        "^[0-9a-f]{8}$" => {
+            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            text.len() == 8 && text.bytes().all(hex)
+        }
+        "^(auto|window|[1-9][0-9]?:[1-9][0-9]?)$" => {
+            let term = |t: &str| {
+                t.parse::<u8>()
+                    .is_ok_and(|n| (1..=99).contains(&n) && n.to_string() == t)
+            };
+            matches!(text, "auto" | "window")
+                || text
+                    .split_once(':')
+                    .is_some_and(|(wide, tall)| term(wide) && term(tall))
+        }
+        _ => panic!("unsupported pattern {pattern}"),
+    }
 }
 
 fn check_object(
