@@ -62,6 +62,12 @@ impl ConfigDir {
             .or_else(|err| refuse(err.to_string()))
     }
 
+    pub fn set_aside(&self, name: &str) -> io::Result<PathBuf> {
+        let kept = self.file(&format!("{name}.refused"));
+        fs::rename(self.file(name), &kept)?;
+        Ok(kept)
+    }
+
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
         create_private_dir(&self.0)?;
         let path = self.file(name);

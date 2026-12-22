@@ -15,11 +15,15 @@ pub fn print(text: &str) -> Result<(), String> {
 pub fn fail(text: &str, windowed: bool) {
     let stream = has_stream(&io::stderr());
     if stream {
-        drop(writeln!(io::stderr(), "error: {text}"));
+        report(text);
     }
     if !stream || (windowed && !io::stderr().is_terminal()) {
         show(MessageLevel::Error, text);
     }
+}
+
+pub fn report(text: &str) {
+    drop(writeln!(io::stderr(), "error: {text}"));
 }
 
 fn show(level: MessageLevel, text: &str) {

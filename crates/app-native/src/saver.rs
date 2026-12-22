@@ -4,31 +4,40 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::config_dir::ConfigDir;
+use crate::message::report;
 
-pub const QUIET: Duration = Duration::from_secs(1);
+pub const PACE: Pace = Pace {
+    quiet: Duration::from_secs(1),
+    retry: Duration::from_secs(5),
+};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    quiet: Duration,
+    retry: Duration,
+}
 
 #[derive(Debug)]
 pub struct Saver {
     inbox: Option<Sender<String>>,
     failures: Receiver<String>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Option<String>>>,
 }
 
 impl Saver {
-    pub fn start(dir: ConfigDir, name: &'static str, quiet: Duration) -> io::Result<Self> {
+    pub fn start(dir: ConfigDir, name: &'static str, pace: Pace) -> io::Result<Self> {
         let (inbox, texts) = mpsc::channel();
         let (report, failures) = mpsc::channel();
-        let work = move || {
-            while let Some(text) = settled(&texts, quiet) {
-                if let Err(err) = dir.write(name, &text) {
-                    let path = dir.file(name);
-                    drop(report.send(format!("{} not saved: {err}", path.display())));
-                }
-            }
+        let writer = Writer {
+            dir,
+            name,
+            pace,
+            texts,
+            report,
         };
         let thread = thread::Builder::new()
             .name(String::from("settings writer"))
-            .spawn(work)?;
+            .spawn(move || writer.run())?;
         Ok(Self {
             inbox: Some(inbox),
             failures,
@@ -45,23 +54,72 @@ impl Saver {
     pub fn failure(&self) -> Option<String> {
         self.failures.try_recv().ok()
     }
+
+    fn close(&mut self) -> Option<String> {
+        drop(self.inbox.take());
+        self.thread.take()?.join().ok()?
+    }
 }
 
 impl Drop for Saver {
     fn drop(&mut self) {
-        drop(self.inbox.take());
-        if let Some(thread) = self.thread.take() {
-            drop(thread.join());
+        if let Some(failure) = self.close() {
+            report(&failure);
         }
     }
 }
 
-fn settled(texts: &Receiver<String>, quiet: Duration) -> Option<String> {
-    let mut last = texts.recv().ok()?;
+struct Writer {
+    dir: ConfigDir,
+    name: &'static str,
+    pace: Pace,
+    texts: Receiver<String>,
+    report: Sender<String>,
+}
+
+impl Writer {
+    fn run(self) -> Option<String> {
+        let mut unsaved = None;
+        let mut failure = None;
+        loop {
+            let (text, open) = next(&self.texts, self.pace, unsaved.take());
+            if let Some(text) = text {
+                let failed = self.write(&text);
+                if let Some(line) = failed.as_ref() {
+                    if failed != failure {
+                        drop(self.report.send(line.clone()));
+                    }
+                    unsaved = Some(text);
+                }
+                failure = failed;
+            }
+            if !open {
+                return failure;
+            }
+        }
+    }
+
+    fn write(&self, text: &str) -> Option<String> {
+        let err = self.dir.write(self.name, text).err()?;
+        let path = self.dir.file(self.name);
+        Some(format!("{} not saved: {err}", path.display()))
+    }
+}
+
+fn next(texts: &Receiver<String>, pace: Pace, unsaved: Option<String>) -> (Option<String>, bool) {
+    let first = if unsaved.is_some() {
+        texts.recv_timeout(pace.retry)
+    } else {
+        texts.recv().map_err(|_| RecvTimeoutError::Disconnected)
+    };
+    let mut last = match first {
+        Ok(text) => text,
+        Err(err) => return (unsaved, err == RecvTimeoutError::Timeout),
+    };
     loop {
-        match texts.recv_timeout(quiet) {
+        match texts.recv_timeout(pace.quiet) {
             Ok(text) => last = text,
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Some(last),
+            Err(err) => return (Some(last), err == RecvTimeoutError::Timeout),
         }
     }
 }
@@ -73,6 +131,13 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
+    const HOUR: Duration = Duration::from_secs(3_600);
+    const ONLY_ON_EXIT: Pace = Pace {
+        quiet: HOUR,
+        retry: HOUR,
+    };
+    const PATIENCE: Duration = Duration::from_secs(30);
+
     #[test]
     fn close_changes_are_grouped_and_the_last_one_is_written_on_exit() -> io::Result<()> {
         let (sender, texts) = mpsc::channel();
@@ -80,13 +145,13 @@ mod tests {
             drop(sender.send(String::from(text)));
         }
         drop(sender);
-        let hour = Duration::from_secs(3_600);
-        assert_eq!(settled(&texts, hour).as_deref(), Some("three"));
-        assert_eq!(settled(&texts, hour), None);
+        let last = Some(String::from("three"));
+        assert_eq!(next(&texts, ONLY_ON_EXIT, None), (last, false));
+        assert_eq!(next(&texts, ONLY_ON_EXIT, None), (None, false));
 
         let scratch = Scratch::new("saver-exit")?;
         let dir = ConfigDir::at(scratch.path());
-        let saver = Saver::start(dir.clone(), "s.conf", hour)?;
+        let saver = Saver::start(dir.clone(), "s.conf", ONLY_ON_EXIT)?;
         saver.save(String::from("volume=1\n"));
         saver.save(String::from("volume=2\n"));
         drop(saver);
@@ -95,14 +160,51 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_write_is_reported() -> io::Result<()> {
-        let scratch = Scratch::new("saver-failure")?;
-        let blocked = scratch.path().join("file");
+    fn a_failed_write_is_reported_once_and_tried_again_until_it_succeeds() -> io::Result<()> {
+        let scratch = Scratch::new("saver-retry")?;
+        let blocked = scratch.path().join("folder");
         fs::write(&blocked, "")?;
-        let saver = Saver::start(ConfigDir::at(&blocked), "s.conf", Duration::ZERO)?;
+        let dir = ConfigDir::at(&blocked);
+        let pace = Pace {
+            quiet: Duration::ZERO,
+            retry: Duration::from_millis(1),
+        };
+        let mut saver = Saver::start(dir.clone(), "s.conf", pace)?;
         saver.save(String::from("volume=1\n"));
-        let failure = saver.failures.recv_timeout(Duration::from_secs(10));
+        let failure = saver.failures.recv_timeout(PATIENCE);
         assert!(failure.is_ok_and(|text| text.contains("not saved")));
+        fs::remove_file(&blocked)?;
+        while dir.read("s.conf", 64).ok().flatten().is_none() {
+            thread::yield_now();
+        }
+        assert_eq!(saver.close(), None);
+        assert_eq!(dir.read("s.conf", 64)?.as_deref(), Some("volume=1\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_still_unsaved_on_exit_is_tried_a_last_time() -> io::Result<()> {
+        let scratch = Scratch::new("saver-last")?;
+        let blocked = scratch.path().join("folder");
+        let dir = ConfigDir::at(&blocked);
+        let pace = Pace {
+            quiet: Duration::ZERO,
+            retry: HOUR,
+        };
+        for repaired in [true, false] {
+            fs::write(&blocked, "")?;
+            let mut saver = Saver::start(dir.clone(), "s.conf", pace)?;
+            saver.save(String::from("volume=1\n"));
+            assert!(saver.failures.recv_timeout(PATIENCE).is_ok());
+            if repaired {
+                fs::remove_file(&blocked)?;
+            }
+            assert_eq!(saver.close().is_none(), repaired);
+            if repaired {
+                assert_eq!(dir.read("s.conf", 64)?.as_deref(), Some("volume=1\n"));
+                fs::remove_dir_all(&blocked)?;
+            }
+        }
         Ok(())
     }
 }

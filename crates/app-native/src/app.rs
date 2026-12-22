@@ -306,7 +306,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
-        self.save_changes();
+        self.storage.save_changes(&mut self.frontend.session);
         self.schedule_frame(event_loop);
     }
 }
