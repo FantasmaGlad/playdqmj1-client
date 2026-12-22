@@ -1,0 +1,220 @@
+use crate::cadence::FrameLimit;
+use crate::diagnostics::Reading;
+use crate::resolution::Scale;
+use crate::settings::{Settings, VsyncMode};
+
+const WINDOW_MS: f32 = 500.0;
+const WINDOW_FRAMES: u32 = 16;
+const LEAST_READINGS: usize = 8;
+const MOST_READINGS: usize = 256;
+const SETTLE_FRAMES: u32 = 8;
+const MISSED: f32 = 1.02;
+const GPU_BOUND: f32 = 0.9;
+const COMFORT: f32 = 0.75;
+const FIRST_DELAY_MS: f32 = 2_000.0;
+const LONGEST_DELAY_MS: f32 = FIRST_DELAY_MS * 256.0;
+
+pub fn target_ms(settings: Settings, follows_screen: bool, refresh_hz: Reading) -> Reading {
+    let screen = refresh_hz.map(|hz| 1_000.0 / hz);
+    match (settings.vsync, settings.limit) {
+        (_, FrameLimit::Unlimited) => screen,
+        (VsyncMode::Unlocked, limit) if !follows_screen => limit_ms(limit).map_or(screen, Ok),
+        (_, limit) => screen.map(|ms| limit_ms(limit).map_or(ms, |limit| limit.max(ms))),
+    }
+}
+
+fn limit_ms(limit: FrameLimit) -> Option<f32> {
+    limit.period().map(|period| period.as_secs_f32() * 1_000.0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameLoad {
+    pub period_ms: f32,
+    pub cpu_ms: Option<f32>,
+    pub gpu_ms: Option<f32>,
+}
+
+#[derive(Debug)]
+struct Window {
+    frames: u32,
+    elapsed_ms: f32,
+    cpu_frames: u32,
+    cpu_total_ms: f32,
+    gpu_seen: usize,
+    gpu_ms: Vec<f32>,
+}
+
+impl Window {
+    fn new() -> Self {
+        Self {
+            frames: 0,
+            elapsed_ms: 0.0,
+            cpu_frames: 0,
+            cpu_total_ms: 0.0,
+            gpu_seen: 0,
+            gpu_ms: Vec::with_capacity(MOST_READINGS),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.frames = 0;
+        self.elapsed_ms = 0.0;
+        self.cpu_frames = 0;
+        self.cpu_total_ms = 0.0;
+        self.gpu_seen = 0;
+        self.gpu_ms.clear();
+    }
+
+    fn add(&mut self, frame: FrameLoad) {
+        self.frames += 1;
+        self.elapsed_ms += frame.period_ms;
+        if let Some(ms) = frame.cpu_ms {
+            self.cpu_frames += 1;
+            self.cpu_total_ms += ms;
+        }
+        if let Some(ms) = frame.gpu_ms {
+            if self.gpu_ms.len() < MOST_READINGS {
+                self.gpu_ms.push(ms);
+            } else {
+                self.gpu_ms[self.gpu_seen % MOST_READINGS] = ms;
+            }
+            self.gpu_seen += 1;
+        }
+    }
+
+    fn is_full(&self) -> bool {
+        self.elapsed_ms >= WINDOW_MS && self.frames >= WINDOW_FRAMES
+    }
+
+    fn period_ms(&self) -> f32 {
+        self.elapsed_ms / self.frames as f32
+    }
+
+    fn cpu_ms(&self) -> Option<f32> {
+        (self.cpu_frames * 2 > self.frames).then(|| self.cpu_total_ms / self.cpu_frames as f32)
+    }
+
+    fn gpu_ms(&mut self) -> Option<f32> {
+        if self.gpu_ms.len() < LEAST_READINGS {
+            return None;
+        }
+        self.gpu_ms.sort_by(f32::total_cmp);
+        Some(self.gpu_ms[self.gpu_ms.len() / 2])
+    }
+}
+
+#[derive(Debug)]
+pub struct AutoResolution {
+    scale: Scale,
+    window: Window,
+    settling: u32,
+    missing: bool,
+    suspected: bool,
+    raised: bool,
+    rested_ms: f32,
+    delay_ms: f32,
+}
+
+impl Default for AutoResolution {
+    fn default() -> Self {
+        Self {
+            scale: Scale::Whole,
+            window: Window::new(),
+            settling: SETTLE_FRAMES,
+            missing: false,
+            suspected: false,
+            raised: false,
+            rested_ms: 0.0,
+            delay_ms: FIRST_DELAY_MS,
+        }
+    }
+}
+
+impl AutoResolution {
+    pub const fn scale(&self) -> Scale {
+        self.scale
+    }
+
+    pub fn needs_gpu(&self) -> bool {
+        self.missing || self.scale < Scale::Whole
+    }
+
+    pub fn rearm(&mut self) {
+        self.settle();
+        self.missing = false;
+        self.suspected = false;
+        self.raised = false;
+        self.delay_ms = FIRST_DELAY_MS;
+    }
+
+    pub fn reset(&mut self) {
+        self.scale = Scale::Whole;
+        self.rearm();
+    }
+
+    fn settle(&mut self) {
+        self.window.clear();
+        self.settling = SETTLE_FRAMES;
+        self.rested_ms = 0.0;
+    }
+
+    pub fn observe(&mut self, target_ms: f32, frame: FrameLoad) {
+        if !(frame.period_ms.is_finite() && frame.period_ms > 0.0) {
+            self.settle();
+            return;
+        }
+        if self.settling > 0 {
+            self.settling -= 1;
+            return;
+        }
+        self.window.add(frame);
+        if self.window.is_full() {
+            self.judge(target_ms);
+            self.window.clear();
+        }
+    }
+
+    fn judge(&mut self, target_ms: f32) {
+        let gpu_ms = self.window.gpu_ms();
+        let period_ms = self.window.period_ms();
+        if period_ms > target_ms * MISSED {
+            self.rested_ms = 0.0;
+            let bound = gpu_ms.zip(self.window.cpu_ms());
+            let longest = |gpu: f32| gpu / GPU_BOUND + target_ms;
+            let is_gpu = bound.is_some_and(|(gpu, cpu)| {
+                gpu >= target_ms * GPU_BOUND && gpu > cpu && period_ms < longest(gpu)
+            });
+            let suspected = is_gpu || gpu_ms.is_none();
+            let confirmed = core::mem::replace(&mut self.suspected, suspected) && is_gpu;
+            self.missing = true;
+            if let Some(lower) = self.scale.lower().filter(|_| confirmed) {
+                self.fall_to(lower);
+            }
+            return;
+        }
+        self.missing = false;
+        self.suspected = false;
+        let higher = self.scale.higher().filter(|scale| *scale <= Scale::Whole);
+        let rests = gpu_ms.zip(higher).is_some_and(|(gpu, higher)| {
+            gpu * higher.pixels() / self.scale.pixels() <= target_ms * COMFORT
+        });
+        if !rests {
+            self.rested_ms = 0.0;
+            return;
+        }
+        self.rested_ms += self.window.elapsed_ms;
+        if let Some(higher) = higher.filter(|_| self.rested_ms >= self.delay_ms) {
+            self.scale = higher;
+            self.raised = true;
+            self.settle();
+        }
+    }
+
+    fn fall_to(&mut self, lower: Scale) {
+        self.scale = lower;
+        if core::mem::take(&mut self.raised) {
+            self.delay_ms = (self.delay_ms * 2.0).min(LONGEST_DELAY_MS);
+        }
+        self.settle();
+    }
+}

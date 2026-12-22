@@ -3,7 +3,8 @@ use playdqmj1_engine::diagnostics::{
 };
 use playdqmj1_engine::{
     DisplayMode, DrawnPicture, FrameLimit, Key, MasterVolume, PictureFormat, PlatformReport,
-    QualityPreset, Ratio, RenderedFrame, Session, SettingChange, SettingKind, Settings, VsyncMode,
+    QualityPreset, Ratio, RenderedFrame, Resolution, ResolutionReport, Scale, Session,
+    SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -315,6 +316,9 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
+    let half = SettingChange::Resolution(Resolution::Fixed(Scale::Half));
+    assert_eq!(ui.key_down(Key::Right), Some(UiEvent::SettingChanged(half)));
+    assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(
         ui.key_down(Key::Enter),
         Some(UiEvent::SettingChanged(SettingChange::Vsync(
@@ -425,7 +429,6 @@ fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> Costs {
             Some(Ok(cost)),
             Some(Err("no_window")),
         ],
-        supersampling_gap: Some("picture_too_large"),
     };
     Costs {
         display: Some(line),
@@ -470,7 +473,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
         for costs in [&Costs::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..9 {
+                for _ in 0..10 {
                     for display in DisplayMode::ALL {
                         let looks = QualityPreset::ALL.into_iter().zip(formats);
                         for ((quality, format), volume) in looks.zip(VOLUMES) {
@@ -479,12 +482,14 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                     display,
                                     format,
                                     quality,
+                                    resolution: Resolution::Auto,
                                     vsync: VsyncMode::Unlocked,
                                     limit: FrameLimit::DsNative,
                                     volume,
                                 },
                                 costs,
                                 periods: &periods,
+                                resolution: &ResolutionReport::default(),
                                 picture: Some(PICTURE),
                                 unlocked_gap: None,
                                 rom: name,
@@ -503,7 +508,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
 
 #[test]
 fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
-    const VOLUME_LINE: usize = 6;
+    const VOLUME_LINE: usize = 7;
     const VALUE_COLUMN: usize = 12;
     let costs = Costs::default();
     let periods = FramePeriods::default();
@@ -518,6 +523,7 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
                 settings: Settings::default().with(SettingChange::Volume(volume)),
                 costs: &costs,
                 periods: &periods,
+                resolution: &ResolutionReport::default(),
                 picture: None,
                 unlocked_gap: None,
                 rom: None,
@@ -544,10 +550,12 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     let layout = MenuLayout::for_surface((320, 480));
     let costs = Costs::default();
     let periods = FramePeriods::default();
+    let resolution = ResolutionReport::default();
     let view = |model| MenuView {
         settings: Settings::default(),
         costs: &costs,
         periods: &periods,
+        resolution: &resolution,
         picture: None,
         unlocked_gap: None,
         rom: None,

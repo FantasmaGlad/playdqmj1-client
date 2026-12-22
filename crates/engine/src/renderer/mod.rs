@@ -10,7 +10,7 @@ use playdqmj1_gfx::{
 
 use self::passes::Picture;
 use self::rehearsal::Rehearsal;
-use self::targets::Targets;
+use self::targets::{Creation, Targets};
 use crate::layout::{ScreenLayout, Window};
 use crate::model_catalog::LoadedModel;
 use crate::output::{DrawnPicture, OutputLimits, OutputMode, scene_passes};
@@ -84,6 +84,8 @@ pub struct Renderer {
     layers: [OverlayLayer; 2],
     present: PresentPipeline,
     targets: [Targets; 2],
+    creations: Vec<Creation>,
+    refused: Option<&'static str>,
     models: ModelCache,
     palettes: PaletteBuffer,
     matrices: Vec<Mat4>,
@@ -99,6 +101,8 @@ impl Renderer {
             layers: [overlay.layer(&ctx.device), overlay.layer(&ctx.device)],
             present: PresentPipeline::new(&ctx.device, format),
             targets: Default::default(),
+            creations: Vec::new(),
+            refused: None,
             overlay,
             models: ModelCache::new(&ctx),
             palettes: PaletteBuffer::default(),

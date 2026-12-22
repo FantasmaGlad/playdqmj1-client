@@ -1,8 +1,8 @@
 use playdqmj1_engine::contract::{open_rom_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
-    DisplayMode, FrameLimit, MasterVolume, ModelSummary, PictureFormat, QualityPreset, RomSummary,
-    SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, FrameLimit, MasterVolume, ModelSummary, PictureFormat, QualityPreset, Resolution,
+    RomSummary, Scale, SettingChange, SettingKind, Settings, VsyncMode,
 };
 
 use crate::schema::{assert_valid, enum_ids, schema};
@@ -31,6 +31,7 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
                     display,
                     format: PictureFormat::Window,
                     quality,
+                    resolution: Resolution::Fixed(Scale::TwoThirds),
                     vsync,
                     limit: FrameLimit::DsNative,
                     volume: MasterVolume::MUTE,
@@ -68,6 +69,8 @@ fn a_changed_value_must_belong_to_its_setting() -> Result<(), String> {
     for (setting, value) in [
         ("display_mode", "ultra"),
         ("quality_preset", "auto"),
+        ("render_resolution", "125"),
+        ("render_resolution", "100%"),
         ("vsync_mode", "adaptive"),
         ("master_volume", "7"),
         ("gamma", "100"),

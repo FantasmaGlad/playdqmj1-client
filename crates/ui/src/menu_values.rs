@@ -1,6 +1,6 @@
 use core::fmt;
 
-use playdqmj1_engine::{Key, SettingChange, Settings, ValueId};
+use playdqmj1_engine::{Key, Resolution, SettingChange, SettingKind, Settings, ValueId};
 
 use crate::menu::{MenuRow, MenuView};
 use crate::text_flow::first_line;
@@ -24,6 +24,13 @@ impl fmt::Display for RowValue<'_> {
 
 pub fn row_text(row: MenuRow, view: MenuView<'_>, columns: usize) -> (&'static str, RowValue<'_>) {
     match row {
+        MenuRow::Setting(SettingKind::Resolution)
+            if view.settings.resolution == Resolution::Auto
+                && let Ok(scale) = view.resolution.scale =>
+        {
+            let label = SettingKind::Resolution.label();
+            (label, RowValue::Tail("Auto ", scale.label()))
+        }
         MenuRow::Setting(kind) => {
             let value = clipped(view.settings.value_label(kind), columns);
             (kind.label(), RowValue::Setting(value))

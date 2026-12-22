@@ -40,7 +40,7 @@ pub use pipeline::{
     COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT, DEPTH_FORMAT, DEPTH_TEXEL_BYTES, DS_SHADER_WGSL,
     DsPipeline, FilterMode, MaterialUniforms, Phase, PipelineKey, SceneUniforms, VIEW_SLOTS,
 };
-pub use present::{PRESENT_SHADER_WGSL, PresentPipeline, Scaling};
+pub use present::{PRESENT_SHADER_WGSL, PortionedPicture, PresentPipeline, Scaling, portion_of};
 pub use surface::{
     FRAME_LATENCY, SurfaceCounters, SurfaceError, SurfaceFormat, WindowSurface, present_mode_id,
     select_format, select_present_mode,

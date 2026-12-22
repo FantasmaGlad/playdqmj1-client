@@ -96,10 +96,13 @@ impl Renderer {
         for (slot, pass) in passes.iter().enumerate() {
             let Some(pass) = pass else { continue };
             if self.rehearsal_target(slot, pass).is_none() {
-                let target = self.create_target(frame, slot, pass);
+                let target = self.create_target(slot, pass);
                 if let Some(rehearsal) = self.rehearsal.as_mut() {
                     rehearsal.targets.push(target);
                 }
+            }
+            if let Some(target) = self.rehearsal_target(slot, pass) {
+                self.show(target, pass);
             }
         }
         let Some(rehearsal) = self.rehearsal.as_mut() else {

@@ -4,7 +4,7 @@ use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
     Camera, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, MAX_SKELETON_OPERATIONS, Mat4,
-    MaterialTextures, TextureSource, build_model_mesh, decode_material_textures,
+    MaterialTextures, TextureSource, build_model_mesh, decode_material_textures, portion_of,
 };
 
 #[test]
@@ -168,4 +168,10 @@ fn accounted_texel_sizes_match_the_wgpu_format_table() {
         playdqmj1_gfx::DEPTH_FORMAT.block_copy_size(None),
         u32::try_from(playdqmj1_gfx::DEPTH_TEXEL_BYTES).ok()
     );
+}
+
+#[test]
+fn a_part_of_a_picture_stops_half_a_texel_before_what_was_not_drawn() {
+    assert_eq!(portion_of((8, 4), (8, 4)), [0.0, 0.0, 0.0625, 0.125]);
+    assert_eq!(portion_of((8, 4), (4, 3)), [0.5, 0.25, 0.5625, 0.375]);
 }

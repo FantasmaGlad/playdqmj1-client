@@ -1,15 +1,16 @@
 use std::time::{Duration, Instant};
 
-use playdqmj1_engine::{FrameLimit, VsyncMode};
+use playdqmj1_engine::{FrameLimit, PlatformReport, VsyncMode};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::Window;
 
-use super::NativeApp;
+use super::{CPU_SCOPE, NativeApp, TARGET};
 use crate::pacer::{Next, Visibility};
 use crate::window::is_wayland;
 
 const COARSE_WAIT: Duration = Duration::from_millis(2);
 const WAKE_MARGIN: Duration = Duration::from_micros(200);
+const REFRESH_LIFE: Duration = Duration::from_secs(1);
 const USUAL_REFRESH: Duration = Duration::from_nanos(16_666_667);
 
 fn refresh_period(window: &Window) -> Duration {
@@ -33,7 +34,25 @@ fn wait_until(instant: Instant) {
 }
 
 impl NativeApp {
+    fn follow_refresh(&mut self) {
+        let is_known = |asked: Instant| asked.elapsed() < REFRESH_LIFE;
+        if self.refresh_asked.is_some_and(is_known) {
+            return;
+        }
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        self.refresh_asked = Some(Instant::now());
+        let monitor = windows.main.current_monitor();
+        let report = PlatformReport {
+            refresh_mhz: monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
+            ..PlatformReport::new(TARGET, CPU_SCOPE)
+        };
+        windows.display.set_refresh_hz(report.refresh_hz());
+    }
+
     pub(super) fn draw_frame(&mut self) {
+        self.follow_refresh();
         let Some(windows) = self.windows.as_ref() else {
             return;
         };

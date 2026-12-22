@@ -95,10 +95,7 @@ fn qualities_are_measured_side_by_side_whichever_is_shown() -> Result<(), String
         let pictures = costs.map(|cost| cost.picture.to_string());
         assert_eq!(pictures[0], "256x192, enlarged to 512x384");
         assert_eq!(pictures[1], "640x480");
-        assert!(pictures[2].starts_with(match line.supersampling_gap {
-            None => "1280x960x4, reduced",
-            Some(_) => "640x480x4",
-        }));
+        assert_eq!(pictures[2], "640x480x4");
     }
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
@@ -186,7 +183,6 @@ fn dual_window_costs_what_both_windows_cost_or_says_that_one_is_missing() -> Res
     let high = with(QualityPreset::High);
     let (costs, _) = compared(&mut display, &scene, high, line)?;
     assert_eq!(costs.values[3], Some(Err("no_window")));
-    assert_eq!(costs.supersampling_gap, None);
     display
         .attach(
             Window::Secondary,
@@ -236,7 +232,6 @@ fn a_gpu_time_that_always_fails_ends_the_comparison_with_its_cause() -> Result<(
         for index in 0..QualityPreset::ALL.len() {
             assert_eq!(cost(&line, index)?.gpu_ms, Err("failed"), "{shown:?}");
         }
-        assert_eq!(line.supersampling_gap, Some("failed"));
         for _ in 0..5 {
             frame(
                 &mut display,

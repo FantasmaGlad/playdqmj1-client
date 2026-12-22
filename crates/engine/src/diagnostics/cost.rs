@@ -17,7 +17,6 @@ pub struct OptionCost {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LineCosts {
     pub values: [Option<Measure<OptionCost>>; MAX_COMPARED_VALUES],
-    pub supersampling_gap: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -31,9 +30,11 @@ impl Costs {
         match kind {
             SettingKind::Display => self.display.as_ref(),
             SettingKind::Quality => self.quality.as_ref(),
-            SettingKind::Format | SettingKind::Vsync | SettingKind::Limit | SettingKind::Volume => {
-                None
-            }
+            SettingKind::Format
+            | SettingKind::Resolution
+            | SettingKind::Vsync
+            | SettingKind::Limit
+            | SettingKind::Volume => None,
         }
     }
 
@@ -41,9 +42,11 @@ impl Costs {
         match kind {
             SettingKind::Display => Some(&mut self.display),
             SettingKind::Quality => Some(&mut self.quality),
-            SettingKind::Format | SettingKind::Vsync | SettingKind::Limit | SettingKind::Volume => {
-                None
-            }
+            SettingKind::Format
+            | SettingKind::Resolution
+            | SettingKind::Vsync
+            | SettingKind::Limit
+            | SettingKind::Volume => None,
         }
     }
 

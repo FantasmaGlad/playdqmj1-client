@@ -1,5 +1,6 @@
 use core::fmt;
 
+use playdqmj1_engine::Scale;
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
     Reading, Shown, Words, kilobits, mebibytes,
@@ -128,12 +129,28 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     .item(TEXT, format_args!("refresh {}", Quantity(refresh, " Hz")))
     .item(TEXT, format_args!("skipped {}", Shown(&skipped)))
     .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
+    chosen(flow, s);
+}
+
+fn chosen(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     flow.line()
         .item(
             TEXT,
             format_args!("Display {}", Words(s.settings.display.id())),
         )
         .item(TEXT, format_args!("quality {}", s.settings.quality.id()))
+        .item(
+            TEXT,
+            format_args!(
+                "render {} ({})",
+                s.settings.resolution.id(),
+                Percent(s.resolution.scale)
+            ),
+        )
+        .item(
+            TEXT,
+            format_args!("auto target {}", time(s.resolution.target_ms)),
+        )
         .item(TEXT, format_args!("vsync {}", s.settings.vsync.id()))
         .item(TEXT, format_args!("limit {}", s.settings.limit.id()))
         .item(TEXT, format_args!("format {}", s.settings.format.id()))
@@ -237,6 +254,17 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .item(TEXT, format_args!("missing waves {}", audio.missing_waves))
             .item(TEXT, format_args!("lost notes {}", audio.lost_notes))
             .item(TEXT, format_args!("stolen voices {}", audio.stolen_voices));
+    }
+}
+
+struct Percent(Measure<Scale>);
+
+impl fmt::Display for Percent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Ok(scale) => f.write_str(scale.label()),
+            Err(cause) => write!(f, "{}", Words(cause)),
+        }
     }
 }
 

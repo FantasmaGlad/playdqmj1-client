@@ -1,8 +1,8 @@
 use playdqmj1_engine::diagnostics::{PeriodConditions, cause, measured_ms};
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
-    Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
-    SettingChange, SettingKind, ToolScene, Window,
+    Display, FrameStats, Key, KeyPress, Overlays, Pace, PlatformReport, RenderedFrame, Resolution,
+    Session, SettingChange, SettingKind, ToolScene, Window,
 };
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -100,7 +100,7 @@ impl Frontend {
         if !self.menu.open {
             return (key == Key::Enter).then(|| self.pointer_down()).flatten();
         }
-        match self.menu.handle(press, *self.session.settings())? {
+        match self.accepted(press)? {
             MenuAction::Setting(change) => {
                 self.session.apply(change);
                 Some(UiEvent::SettingChanged(change))
@@ -121,6 +121,21 @@ impl Frontend {
                 None
             }
         }
+    }
+
+    fn accepted(&mut self, press: KeyPress) -> Option<MenuAction> {
+        let settings = *self.session.settings();
+        let mut action = self.menu.handle(press, settings)?;
+        for _ in Resolution::LISTED {
+            let MenuAction::Setting(change @ SettingChange::Resolution(resolution)) = action else {
+                break;
+            };
+            if self.session.resolution.gap(resolution).is_none() {
+                break;
+            }
+            action = self.menu.handle(press, settings.with(change))?;
+        }
+        Some(action)
     }
 
     pub fn key_up(&mut self, key: Key) {
@@ -188,6 +203,10 @@ impl Frontend {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         display.measure_gpu(self.flags.visible || self.menu.open);
+        display.pace(Pace {
+            period_ms: self.session.elapsed_ms(),
+            cpu_ms: self.session.cpu_ms,
+        });
         let loading = self.session.is_loading();
         display.compare(self.menu.selected_setting().filter(|_| !loading));
         let overlays = Overlays {
@@ -199,6 +218,7 @@ impl Frontend {
             self.session.costs = *display.costs();
             self.overlay.invalidate();
         }
+        self.follow_resolution(display);
         for event in display.take_events() {
             self.session.log.push(event);
         }
@@ -211,6 +231,14 @@ impl Frontend {
         let elapsed = display.now_ms().zip(start);
         self.cpu_ms = elapsed.map_or(f32::NAN, |(end, start)| (end - start) as f32);
         stats
+    }
+
+    fn follow_resolution(&mut self, display: &mut Display) {
+        self.session.resolution = display.resolution();
+        if let Some(previous) = display.take_reverted() {
+            self.session.apply(SettingChange::Resolution(previous));
+            self.overlay.invalidate();
+        }
     }
 
     pub fn begin_frame(

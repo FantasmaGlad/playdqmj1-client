@@ -23,6 +23,7 @@ impl Session {
             acquire_wait_ms: self.last_frame.acquire_ms,
             present_wait_ms: self.present_wait_ms,
             picture: self.drawn_picture(),
+            resolution: self.resolution,
             draw_calls: self.scene_count(|scene| scene.draw_calls),
             triangles: self.scene_count(|scene| scene.triangles),
             overlay_triangles: self.presented(),

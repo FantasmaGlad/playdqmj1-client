@@ -51,7 +51,7 @@ impl Display {
     fn forget_renderer(&mut self) {
         self.secondary.suspend();
         self.comparisons.reset();
-        self.supersampling.stop();
+        self.resolution.forget_device();
     }
 
     pub(super) fn follow_main_format(&mut self) {

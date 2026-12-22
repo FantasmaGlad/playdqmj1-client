@@ -22,16 +22,6 @@ impl ViewportRect {
         }
     }
 
-    #[must_use]
-    pub const fn scaled(self, factor: u32) -> Self {
-        Self {
-            x: self.x * factor,
-            y: self.y * factor,
-            width: self.width * factor,
-            height: self.height * factor,
-        }
-    }
-
     const fn at(x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
         if width == 0 || height == 0 {
             return None;

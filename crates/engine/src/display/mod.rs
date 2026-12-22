@@ -1,12 +1,15 @@
 mod comparison;
 mod lifecycle;
 mod presentation;
+mod resolution;
 mod state;
 
+pub use resolution::Pace;
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 
 use comparison::Comparisons;
 use lifecycle::{configure, open_window};
+use resolution::ResolutionControl;
 
 use playdqmj1_gfx::{
     AdapterSummary, FilterMode, GpuContext, MaskImage, ModelId, OverlayQuad, SurfaceCounters,
@@ -22,7 +25,6 @@ use crate::output::{OutputLimits, OutputMode, effective_quality, filter_of, outp
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
-use crate::supersampling::Supersampling;
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 
 #[derive(Debug)]
@@ -40,7 +42,7 @@ pub struct Display {
     present_wait_ms: Option<f32>,
     measure_gpu: bool,
     output: Option<OutputMode>,
-    supersampling: Supersampling,
+    resolution: ResolutionControl,
     multisampling_reported: bool,
     drawn_triangles: [Option<u32>; 2],
     comparisons: Comparisons,
@@ -73,7 +75,7 @@ impl Display {
             present_wait_ms: None,
             measure_gpu: false,
             output: None,
-            supersampling: Supersampling::default(),
+            resolution: ResolutionControl::default(),
             multisampling_reported: false,
             drawn_triangles: [None; 2],
             comparisons: Comparisons::default(),
@@ -230,10 +232,7 @@ impl Display {
         };
         let quality = effective_quality(settings);
         let filter = filter_of(quality);
-        let tried = quality == QualityPreset::Ultra
-            && self.supersampling.is_measuring()
-            && self.fits_supersampling();
-        let timed = self.measure_gpu || tried;
+        let timed = self.measure_gpu || self.needs_gpu_for_resolution();
         let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();
@@ -253,6 +252,7 @@ impl Display {
             self.drawn = renderer.submit(encoded);
         }
         let stats = self.count_drawn(drawn);
+        self.follow_creations(settings);
         self.continue_comparison(scene, settings);
         stats
     }
@@ -277,26 +277,10 @@ impl Display {
         self.renderer.as_ref().map(Renderer::limits)
     }
 
-    fn fits_supersampling(&self) -> bool {
-        self.limits()
-            .is_some_and(|limits| limits.allow_supersampling(self.sizes()))
-    }
-
-    fn supersamples(&self) -> bool {
-        self.limits()
-            .is_some_and(|limits| self.supersampling.doubles(limits, self.sizes()))
-    }
-
     fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
         let renderer = self.renderer.as_ref()?;
         let limits = renderer.limits();
         let quality = effective_quality(settings);
-        if quality == QualityPreset::Ultra && self.fits_supersampling() {
-            let timer = renderer.timer();
-            let load = self.load();
-            self.supersampling
-                .observe(load, timer.readings(), timer.last_ms());
-        }
         if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
         {
             self.multisampling_reported = true;
@@ -305,7 +289,8 @@ impl Display {
                 "ultra: no 4x multisampling on {format:?}, one sample per pixel"
             ));
         }
-        let mode = output_mode(quality, limits, self.supersamples());
+        let sizing = self.choose_sizing(settings, limits);
+        let mode = output_mode(quality, limits, sizing);
         self.output = Some(mode);
         Some(mode)
     }

@@ -61,10 +61,13 @@ pub mod cause {
     pub const NATIVE_TARGET: &str = "native_target";
     pub const F3_CLOSED: &str = "f3_closed";
     pub const NO_WINDOW: &str = "no_window";
-    pub const OVER_GPU_BUDGET: &str = "over_gpu_budget";
-    pub const PICTURE_TOO_LARGE: &str = "picture_too_large";
+    pub const TOO_LARGE: &str = "too_large";
+    pub const OUT_OF_MEMORY: &str = "out_of_memory";
+    pub const REFUSED: &str = "refused";
+    pub const CONSOLE_PICTURE: &str = "console_picture";
+    pub const FIXED_RESOLUTION: &str = "fixed_resolution";
 
-    const OWN: [&str; 17] = [
+    const OWN: [&str; 19] = [
         NO_FRAME,
         AFTER_PAUSE,
         NOT_ENOUGH_FRAMES,
@@ -82,6 +85,8 @@ pub mod cause {
         NO_AUDIO_REPORT,
         NOT_REPORTED,
         NATIVE_TARGET,
+        CONSOLE_PICTURE,
+        FIXED_RESOLUTION,
     ];
 
     pub fn snapshot() -> impl Iterator<Item = &'static str> {

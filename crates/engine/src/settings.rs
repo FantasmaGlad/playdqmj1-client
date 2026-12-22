@@ -4,6 +4,7 @@ use playdqmj1_audio::MasterVolume;
 
 use crate::cadence::{FrameLimit, FrameRate};
 use crate::format::{PictureFormat, Ratio};
+use crate::resolution::Resolution;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueId {
@@ -116,6 +117,7 @@ pub struct Settings {
     pub display: DisplayMode,
     pub format: PictureFormat,
     pub quality: QualityPreset,
+    pub resolution: Resolution,
     pub vsync: VsyncMode,
     pub limit: FrameLimit,
     pub volume: MasterVolume,
@@ -133,16 +135,18 @@ pub enum SettingKind {
     Display,
     Format,
     Quality,
+    Resolution,
     Vsync,
     Limit,
     Volume,
 }
 
 impl SettingKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Display,
         Self::Format,
         Self::Quality,
+        Self::Resolution,
         Self::Vsync,
         Self::Limit,
         Self::Volume,
@@ -154,6 +158,7 @@ impl SettingKind {
             Self::Display => "display_mode",
             Self::Format => "picture_format",
             Self::Quality => "quality_preset",
+            Self::Resolution => "render_resolution",
             Self::Vsync => "vsync_mode",
             Self::Limit => "frame_limit",
             Self::Volume => "master_volume",
@@ -165,6 +170,7 @@ impl SettingKind {
             Self::Display => "Display",
             Self::Format => "Format",
             Self::Quality => "Quality",
+            Self::Resolution => "Render",
             Self::Vsync => "VSync",
             Self::Limit => "Max FPS",
             Self::Volume => "Volume",
@@ -176,6 +182,7 @@ impl SettingKind {
             Self::Display => &DISPLAY_CHANGES,
             Self::Format => &FORMAT_CHANGES,
             Self::Quality => &QUALITY_CHANGES,
+            Self::Resolution => &RESOLUTION_CHANGES,
             Self::Vsync => &VSYNC_CHANGES,
             Self::Limit => &LIMIT_CHANGES,
             Self::Volume => &VOLUME_CHANGES,
@@ -192,6 +199,7 @@ pub enum SettingChange {
     Display(DisplayMode),
     Format(PictureFormat),
     Quality(QualityPreset),
+    Resolution(Resolution),
     Vsync(VsyncMode),
     Limit(FrameLimit),
     Volume(MasterVolume),
@@ -217,6 +225,15 @@ const QUALITY_CHANGES: [SettingChange; 3] = [
     SettingChange::Quality(QualityPreset::ALL[1]),
     SettingChange::Quality(QualityPreset::ALL[2]),
 ];
+const RESOLUTION_CHANGES: [SettingChange; Resolution::LISTED.len()] = {
+    let mut changes = [SettingChange::Resolution(Resolution::Auto); Resolution::LISTED.len()];
+    let mut index = 0;
+    while index < changes.len() {
+        changes[index] = SettingChange::Resolution(Resolution::LISTED[index]);
+        index += 1;
+    }
+    changes
+};
 const VSYNC_CHANGES: [SettingChange; 2] = [
     SettingChange::Vsync(VsyncMode::ALL[0]),
     SettingChange::Vsync(VsyncMode::ALL[1]),
@@ -262,6 +279,7 @@ impl SettingChange {
             Self::Display(_) => SettingKind::Display,
             Self::Format(_) => SettingKind::Format,
             Self::Quality(_) => SettingKind::Quality,
+            Self::Resolution(_) => SettingKind::Resolution,
             Self::Vsync(_) => SettingKind::Vsync,
             Self::Limit(_) => SettingKind::Limit,
             Self::Volume(_) => SettingKind::Volume,
@@ -273,6 +291,7 @@ impl SettingChange {
             Self::Display(mode) => ValueId::Name(mode.id()),
             Self::Format(format) => format.id(),
             Self::Quality(preset) => ValueId::Name(preset.id()),
+            Self::Resolution(resolution) => resolution.id(),
             Self::Vsync(mode) => ValueId::Name(mode.id()),
             Self::Limit(limit) => limit.id(),
             Self::Volume(volume) => ValueId::Name(volume.id()),
@@ -284,6 +303,7 @@ impl SettingChange {
             Self::Display(mode) => ValueId::Name(mode.label()),
             Self::Format(format) => format.label(),
             Self::Quality(preset) => ValueId::Name(preset.label()),
+            Self::Resolution(resolution) => resolution.label(),
             Self::Vsync(mode) => ValueId::Name(mode.label()),
             Self::Limit(limit) => limit.label(),
             Self::Volume(volume) => ValueId::Name(volume.id()),
@@ -297,6 +317,7 @@ impl Settings {
             SettingKind::Display => SettingChange::Display(self.display),
             SettingKind::Format => SettingChange::Format(self.format),
             SettingKind::Quality => SettingChange::Quality(self.quality),
+            SettingKind::Resolution => SettingChange::Resolution(self.resolution),
             SettingKind::Vsync => SettingChange::Vsync(self.vsync),
             SettingKind::Limit => SettingChange::Limit(self.limit),
             SettingKind::Volume => SettingChange::Volume(self.volume),
@@ -348,6 +369,7 @@ impl Settings {
             SettingChange::Display(mode) => self.display = mode,
             SettingChange::Format(format) => self.format = format,
             SettingChange::Quality(preset) => self.quality = preset,
+            SettingChange::Resolution(resolution) => self.resolution = resolution,
             SettingChange::Vsync(mode) => self.vsync = mode,
             SettingChange::Limit(limit) => self.limit = limit,
             SettingChange::Volume(volume) => self.volume = volume,

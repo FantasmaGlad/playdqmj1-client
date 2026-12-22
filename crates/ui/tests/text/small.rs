@@ -1,6 +1,7 @@
 use playdqmj1_engine::diagnostics::FramePeriods;
 use playdqmj1_engine::{
-    DisplayMode, FIFO_ONLY, Key, PictureFormat, RomStage, SettingChange, Settings, VsyncMode,
+    DisplayMode, FIFO_ONLY, Key, PictureFormat, Resolution, ResolutionReport, RomStage, Scale,
+    SettingChange, Settings, VsyncMode,
 };
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::{EscMenu, FontAtlas, HomeView, MenuLayout, MenuView, Painter, Rect, home};
@@ -35,6 +36,17 @@ fn assert_readable(quads: &[OverlayQuad], panel: Rect) {
     }
 }
 
+fn refused_doubles() -> ResolutionReport {
+    let mut report = ResolutionReport {
+        scale: Ok(Scale::Whole),
+        target_ms: Err("not_reported"),
+        ..ResolutionReport::default()
+    };
+    report.gpu_ms[Scale::Whole.index()] = Some(999.99);
+    report.gaps[Scale::Double.index()] = Some("too_large");
+    report
+}
+
 fn menu(selected: usize, settings: Settings, size: (u32, u32)) -> (Vec<OverlayQuad>, Rect) {
     let mut costs = costs(Ok(1.11), Err("below_clock_resolution"));
     if let Some(line) = costs.display.as_mut() {
@@ -45,6 +57,7 @@ fn menu(selected: usize, settings: Settings, size: (u32, u32)) -> (Vec<OverlayQu
         settings,
         costs: &costs,
         periods: &FramePeriods::default(),
+        resolution: &refused_doubles(),
         picture: Some(PICTURE),
         unlocked_gap: Some(FIFO_ONLY),
         rom: Some("eur AJRP"),
@@ -79,12 +92,11 @@ fn the_menu_reads_whole_at_240_by_160() {
     let (quads, panel) = menu(0, settings, SMALLEST);
     assert_readable(&quads, panel);
     for (start, expected) in [
-        ("Settings", "Settings"),
+        ("Settings", "Settings  rows 1-9 of 10"),
         ("> Display", "> Display < Adaptive  >"),
         ("Volume", "Volume  < [========] 100% >"),
         ("ROM", "ROM  eur AJRP"),
         ("Model", "Model  < ..r/m000b.nsbmd >"),
-        ("Music", "Music  < n/a (no rom)  >"),
         ("Display", "Display  CPU ms  GPU ms"),
         ("* Adaptive", "* Adaptive  1.11  n/a"),
         ("Classic DS", "Classic DS  999.99  4.44"),
@@ -99,7 +111,7 @@ fn the_menu_reads_whole_at_240_by_160() {
         assert_eq!(line(&quads, start), expected, "{}", text(&quads));
     }
     let classic = settings.with(SettingChange::Display(DisplayMode::ClassicDs));
-    let (quads, _) = menu(6, classic, SMALLEST);
+    let (quads, _) = menu(7, classic, SMALLEST);
     assert_eq!(line(&quads, "Display"), "Display < Classic DS  >");
     assert_eq!(line(&quads, "Up/Down"), "Up/Down row  Enter open a ROM");
     let unlocked = settings.with(SettingChange::Vsync(VsyncMode::Unlocked));
@@ -109,15 +121,51 @@ fn the_menu_reads_whole_at_240_by_160() {
     assert_eq!(line(&quads, "> Format"), "> Format  < Window  >");
     assert_eq!(line(&quads, "Shift"), "Shift+arrows set any x:y");
     let paced = settings.with(SettingChange::Vsync(VsyncMode::Auto));
-    let (quads, panel) = menu(4, paced, SMALLEST);
+    let (quads, panel) = menu(5, paced, SMALLEST);
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> Max FPS"), "> Max FPS < Unlimited  >");
     assert_eq!(line(&quads, "Reached"), "Reached: not measured");
     assert_eq!(line(&quads, "VSync follows"), "VSync follows the screen");
-    let (quads, panel) = menu(3, unlocked, SMALLEST);
+    let (quads, panel) = menu(4, unlocked, SMALLEST);
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> VSync"), "> VSync  < Unlocked n/a  >");
     assert_eq!(line(&quads, "* Unlocked"), "* Unlocked  n/a (fifo only)");
+}
+
+#[test]
+fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
+    let settings = Settings::default();
+    let rows = [
+        "Display", "Format", "Quality", "Render", "VSync", "Max FPS", "Volume", "ROM", "Model",
+        "Music",
+    ];
+    for (selected, row) in rows.into_iter().enumerate() {
+        let (quads, panel) = menu(selected, settings, SMALLEST);
+        assert_readable(&quads, panel);
+        let shown = line(&quads, &format!("> {row}"));
+        assert!(shown.starts_with(&format!("> {row}")), "{}", text(&quads));
+    }
+    let (quads, _) = menu(9, settings, SMALLEST);
+    assert_eq!(line(&quads, "Settings"), "Settings  rows 2-10 of 10");
+    assert_eq!(line(&quads, "> Music"), "> Music  < n/a (no rom)  >");
+    assert_eq!(line(&quads, "Format"), "Format  < Auto  >");
+    let double = settings.with(SettingChange::Resolution(Resolution::Fixed(Scale::Double)));
+    let (quads, panel) = menu(3, double, SMALLEST);
+    assert_readable(&quads, panel);
+    for (start, expected) in [
+        ("> Render", "> Render  < 200% n/a  >"),
+        ("* 200%", "* 200% n/a (too large)"),
+        ("100%", "100%  999.99"),
+        ("Menus", "Menus keep the screen size"),
+    ] {
+        assert_eq!(line(&quads, start), expected, "{}", text(&quads));
+    }
+    let (quads, panel) = menu(3, settings, SMALLEST);
+    assert_readable(&quads, panel);
+    let aim = "Auto at 100%: not reported";
+    assert_eq!(line(&quads, "Auto at"), aim, "{}", text(&quads));
+    let (quads, _) = menu(3, settings, (320, 240));
+    assert_eq!(line(&quads, "Settings"), "Settings");
 }
 
 #[test]

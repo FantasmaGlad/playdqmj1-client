@@ -28,7 +28,7 @@ fn shift_and_an_arrow_set_any_format_without_leaving_the_row() {
     }
     assert_eq!(menu.handle(press(Key::Down, false), shaped), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Quality));
-    for _ in 0..2 {
+    for _ in 0..3 {
         assert_eq!(menu.handle(Key::Down, shaped), None);
     }
     let sixty = FrameLimit::from_id("60").map(SettingChange::Limit);

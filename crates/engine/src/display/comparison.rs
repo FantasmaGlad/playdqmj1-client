@@ -8,15 +8,13 @@ use crate::diagnostics::{
 use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::output::{
-    DrawnPicture, OutputMode, effective_quality, filter_of, output_mode, scene_passes,
+    DrawnPicture, OutputMode, Sizing, effective_quality, filter_of, output_mode, scene_passes,
 };
 use crate::renderer::WindowFrame;
+use crate::resolution::Scale;
 use crate::scene::Scene;
-use crate::settings::{DisplayMode, QualityPreset, SettingKind, Settings, ValueId};
+use crate::settings::{DisplayMode, SettingKind, Settings, ValueId};
 use crate::stopwatch::Stopwatch;
-use crate::supersampling::Load;
-
-const TRIAL: u64 = u64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate {
@@ -31,7 +29,7 @@ struct Conditions {
     sizes: [Option<(u32, u32)>; 2],
     other: ValueId,
     format: PictureFormat,
-    supersampling: bool,
+    scale: Option<Scale>,
 }
 
 impl Conditions {
@@ -57,7 +55,6 @@ pub(super) struct Comparisons {
     costs: Costs,
     measured: [Option<Conditions>; SettingKind::COMPARED.len()],
     running: Option<Running>,
-    trial_readings: u64,
     undrawn: u32,
 }
 
@@ -142,12 +139,6 @@ impl Display {
         self.collect_samples();
         let conditions = self.conditions(kind, scene, settings);
         let measured = self.comparisons.is_measured(kind, &conditions);
-        if self.needs_trial(kind, settings) {
-            if effective_quality(settings) != QualityPreset::Ultra {
-                self.try_supersampling(scene, settings);
-            }
-            return;
-        }
         if measured {
             self.stop_comparison();
             return;
@@ -172,79 +163,20 @@ impl Display {
             sizes: self.sizes(),
             other: settings.value_id(other),
             format: settings.format,
-            supersampling: self.supersamples(),
-        }
-    }
-
-    pub(super) fn load(&self) -> Load {
-        let drawn = self.drawn_triangles.into_iter().flatten();
-        Load {
-            sizes: self.sizes(),
-            triangles: drawn.reduce(u32::saturating_add),
-        }
-    }
-
-    fn needs_trial(&self, kind: SettingKind, settings: Settings) -> bool {
-        let changes = kind.changes().iter();
-        let mut qualities = changes.map(|change| effective_quality(settings.with(*change)));
-        qualities.any(|quality| quality == QualityPreset::Ultra)
-            && self.can_supersample()
-            && !self.supersampling.is_settled(self.load())
-    }
-
-    fn can_supersample(&self) -> bool {
-        let timing = self.gpu_timing();
-        timing.is_some_and(|timing| timing != TimingState::Unsupported) && self.fits_supersampling()
-    }
-
-    fn supersampling_gap(&self) -> Option<&'static str> {
-        if !self.fits_supersampling() {
-            Some(cause::PICTURE_TOO_LARGE)
-        } else if !self.can_supersample() {
-            Some(cause::UNSUPPORTED)
-        } else if self.supersampling.has_failed() {
-            Some(cause::FAILED)
-        } else {
-            (!self.supersampling.is_on()).then_some(cause::OVER_GPU_BUDGET)
+            scale: self.limits().map(|limits| self.scale_for(settings, limits)),
         }
     }
 
     fn collect_samples(&mut self) {
-        let load = self.load();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
-        let Comparisons {
-            running,
-            trial_readings,
-            ..
-        } = &mut self.comparisons;
+        let running = &mut self.comparisons.running;
         renderer.collect_rehearsals(|label, ms| {
-            if label == TRIAL {
-                *trial_readings += 1;
-                self.supersampling.observe(load, *trial_readings, ms.ok());
-            } else if let (Some(running), Ok(index)) = (running.as_mut(), usize::try_from(label)) {
+            if let (Some(running), Ok(index)) = (running.as_mut(), usize::try_from(label)) {
                 running.comparison.timed(index, ms);
             }
         });
-    }
-
-    fn try_supersampling(&mut self, scene: &Scene, settings: Settings) {
-        self.comparisons.running = None;
-        let load = self.load();
-        if !self.supersampling.is_trying(load) {
-            let seen = self.comparisons.trial_readings;
-            self.supersampling.observe(load, seen, None);
-        }
-        let Some(limits) = self.limits() else {
-            return;
-        };
-        let candidate = Candidate {
-            screens: (settings.display, settings.format),
-            mode: output_mode(QualityPreset::Ultra, limits, self.supersamples()),
-            filter: filter_of(QualityPreset::Ultra),
-        };
-        self.rehearse(scene, candidate, TRIAL);
     }
 
     fn start(
@@ -254,6 +186,7 @@ impl Display {
         conditions: Conditions,
     ) -> Option<Running> {
         let limits = self.limits()?;
+        let scale = self.scale_for(settings, limits);
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut values = [None; MAX_COMPARED_VALUES];
         for (value, change) in values.iter_mut().zip(kind.changes()) {
@@ -265,7 +198,7 @@ impl Display {
             let quality = effective_quality(settings);
             let candidate = Candidate {
                 screens: (settings.display, settings.format),
-                mode: output_mode(quality, limits, self.supersamples()),
+                mode: output_mode(quality, limits, Sizing::Fixed(scale)),
                 filter: filter_of(quality),
             };
             let known = candidates.iter().position(|other| *other == candidate);
@@ -361,9 +294,6 @@ impl Display {
         };
         let line = LineCosts {
             values: running.values.map(cost),
-            supersampling_gap: self
-                .supersampling_gap()
-                .filter(|_| running.kind == SettingKind::Quality),
         };
         self.comparisons
             .publish(running.kind, Some((running.conditions, line)));

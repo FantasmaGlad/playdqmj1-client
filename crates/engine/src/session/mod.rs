@@ -24,6 +24,7 @@ use crate::diagnostics::{
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
+use crate::resolution::ResolutionReport;
 use crate::rom_store::RomSizeError;
 use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
@@ -113,6 +114,7 @@ pub struct Session {
     pub log: EventLog,
     pub frame_times: FrameTimes,
     pub costs: Costs,
+    pub resolution: ResolutionReport,
     pub periods: FramePeriods,
     pub history: History,
     pub readings: Readings,
@@ -149,6 +151,7 @@ impl Session {
             log: EventLog::default(),
             frame_times: FrameTimes::default(),
             costs: Costs::default(),
+            resolution: ResolutionReport::default(),
             periods: FramePeriods::default(),
             history: History::default(),
             readings: Readings::default(),
@@ -238,6 +241,7 @@ impl Session {
             }
             SettingChange::Display(_)
             | SettingChange::Format(_)
+            | SettingChange::Resolution(_)
             | SettingChange::Vsync(_)
             | SettingChange::Limit(_) => {}
         }

@@ -96,9 +96,8 @@ impl SceneTarget {
 
     pub fn attachments<'a>(
         &'a self,
-        surface: &'a wgpu::TextureView,
+        output: &'a wgpu::TextureView,
     ) -> (&'a wgpu::TextureView, Option<&'a wgpu::TextureView>) {
-        let output = self.picture.as_ref().unwrap_or(surface);
         match self.multisampled.as_ref() {
             Some(multisampled) => (multisampled, Some(output)),
             None => (output, None),

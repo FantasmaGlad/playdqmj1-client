@@ -63,6 +63,7 @@ pub struct NativeApp {
     last_frame: Option<Instant>,
     last_acquire: Instant,
     acquire_ms: f32,
+    refresh_asked: Option<Instant>,
     failed: Option<String>,
 }
 
@@ -95,6 +96,7 @@ impl NativeApp {
             last_frame: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
+            refresh_asked: None,
             failed: None,
         };
         if let Some(path) = rom.or(last_rom) {
@@ -273,7 +275,10 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 }
                 self.geometry_changed(screen);
             }
-            WindowEvent::Moved(_) => self.geometry_changed(screen),
+            WindowEvent::Moved(_) => {
+                self.refresh_asked = None;
+                self.geometry_changed(screen);
+            }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,

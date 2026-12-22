@@ -8,6 +8,7 @@ use crate::diagnostics::platform::PlatformReport;
 use crate::diagnostics::report::JsonObject;
 use crate::diagnostics::units::kilobits;
 use crate::output::DrawnPicture;
+use crate::resolution::{ResolutionReport, Scale};
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,7 @@ pub struct DebugSnapshot {
     pub acquire_wait_ms: Reading,
     pub present_wait_ms: Reading,
     pub picture: Measure<DrawnPicture>,
+    pub resolution: ResolutionReport,
     pub draw_calls: Measure<u32>,
     pub triangles: Measure<u32>,
     pub overlay_triangles: Measure<u32>,
@@ -252,6 +254,8 @@ impl DebugSnapshot {
             Ok(gpu.map_or_else(|cause| cause, |g| g.timing)),
         )
         .picture(self.picture)
+        .number("render_percent", self.resolution.scale.map(Scale::id))
+        .fixed("auto_target_ms", self.resolution.target_ms, 3)
         .number("draw_calls", self.draw_calls)
         .number("triangles", self.triangles)
         .number("overlay_triangles", self.overlay_triangles)
@@ -278,6 +282,10 @@ impl DebugSnapshot {
             Ok(settings.format.id().to_string().as_str()),
         )
         .string("quality_preset", Ok(settings.quality.id()))
+        .string(
+            "render_resolution",
+            Ok(settings.resolution.id().to_string().as_str()),
+        )
         .string("vsync_mode", Ok(settings.vsync.id()))
         .string("frame_limit", Ok(settings.limit.id().to_string().as_str()))
         .string("texture_filter", Ok(self.texture_filter))

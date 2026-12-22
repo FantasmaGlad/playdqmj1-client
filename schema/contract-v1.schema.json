@@ -24,6 +24,18 @@
         "ultra"
       ]
     },
+    "render_resolution": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "50",
+        "67",
+        "75",
+        "100",
+        "150",
+        "200"
+      ]
+    },
     "vsync_mode": {
       "type": "string",
       "enum": [
@@ -89,6 +101,8 @@
             "drawn_samples",
             "shown_width",
             "shown_height",
+            "render_percent",
+            "auto_target_ms",
             "draw_calls",
             "triangles",
             "overlay_triangles",
@@ -154,6 +168,8 @@
             "no_audio_report",
             "not_reported",
             "native_target",
+            "console_picture",
+            "fixed_resolution",
             "output_closed",
             "first_window_incomplete",
             "no_playback_timestamp",
@@ -388,6 +404,28 @@
           ],
           "minimum": 1
         },
+        "render_percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            50,
+            67,
+            75,
+            100,
+            150,
+            200,
+            null
+          ]
+        },
+        "auto_target_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
         "draw_calls": {
           "type": [
             "integer",
@@ -534,6 +572,9 @@
         },
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
+        },
+        "render_resolution": {
+          "$ref": "#/$defs/render_resolution"
         },
         "vsync_mode": {
           "$ref": "#/$defs/vsync_mode"
@@ -789,6 +830,8 @@
         "drawn_samples",
         "shown_width",
         "shown_height",
+        "render_percent",
+        "auto_target_ms",
         "draw_calls",
         "triangles",
         "overlay_triangles",
@@ -812,6 +855,7 @@
         "display_mode",
         "picture_format",
         "quality_preset",
+        "render_resolution",
         "vsync_mode",
         "frame_limit",
         "texture_filter",
@@ -935,6 +979,9 @@
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
         },
+        "render_resolution": {
+          "$ref": "#/$defs/render_resolution"
+        },
         "vsync_mode": {
           "$ref": "#/$defs/vsync_mode"
         },
@@ -949,6 +996,7 @@
         "display_mode",
         "picture_format",
         "quality_preset",
+        "render_resolution",
         "vsync_mode",
         "frame_limit",
         "master_volume"
@@ -1067,6 +1115,32 @@
             },
             "value": {
               "$ref": "#/$defs/quality_preset"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "render_resolution"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/render_resolution"
             }
           },
           "required": [

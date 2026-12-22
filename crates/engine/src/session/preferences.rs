@@ -51,6 +51,7 @@ mod tests {
     use super::*;
     use crate::cadence::FrameLimit;
     use crate::format::{PictureFormat, Ratio};
+    use crate::resolution::{Resolution, Scale};
     use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
 
     #[test]
@@ -62,6 +63,7 @@ mod tests {
             SettingChange::Display(DisplayMode::SplitScreen),
             SettingChange::Format(PictureFormat::Fixed(ratio)),
             SettingChange::Quality(QualityPreset::Classic),
+            SettingChange::Resolution(Resolution::Fixed(Scale::OneAndHalf)),
             SettingChange::Vsync(VsyncMode::Auto),
             SettingChange::Limit(limit),
             SettingChange::Volume(MasterVolume::MUTE),
@@ -71,7 +73,7 @@ mod tests {
         let text = session.preferences();
         assert_eq!(
             text,
-            "display_mode=split_screen\npicture_format=17:9\nquality_preset=classic\nvsync_mode=auto\nframe_limit=144\nmaster_volume=0\n"
+            "display_mode=split_screen\npicture_format=17:9\nquality_preset=classic\nrender_resolution=150\nvsync_mode=auto\nframe_limit=144\nmaster_volume=0\n"
         );
         let mut restored = Session::new(1);
         restored.restore_preferences(&text.replace('\n', "\r\n"));
@@ -82,7 +84,9 @@ mod tests {
     #[test]
     fn an_unknown_value_is_logged_and_keeps_the_default() {
         let mut session = Session::new(0);
-        session.restore_preferences("\nmaster_volume=7\ngamma=2\nnoise\nquality_preset=high\n");
+        session.restore_preferences(
+            "\nmaster_volume=7\ngamma=2\nnoise\nrender_resolution=300\nquality_preset=high\n",
+        );
         let expected = Settings {
             quality: QualityPreset::High,
             ..Settings::default()
@@ -95,6 +99,7 @@ mod tests {
                 "saved setting ignored: master_volume=7",
                 "saved setting ignored: gamma=2",
                 "saved setting ignored: noise=",
+                "saved setting ignored: render_resolution=300",
             ]
         );
         let long = "quality_preset=classic\n".repeat(200);

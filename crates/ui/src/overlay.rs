@@ -169,6 +169,7 @@ impl Overlay {
             settings: *session.settings(),
             costs: &session.costs,
             periods: &session.periods,
+            resolution: &session.resolution,
             picture: session.drawn_picture().ok(),
             unlocked_gap: self.unlocked_gap,
             rom: session.rom_title(),

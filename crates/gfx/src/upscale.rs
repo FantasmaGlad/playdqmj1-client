@@ -76,7 +76,7 @@ impl Upscaler {
         for index in 1..size.levels {
             let above = self
                 .halve
-                .bind(&ctx.device, &level(index - 1), Scaling::Average);
+                .bind(&ctx.device, &level(index - 1), Scaling::Linear);
             fill(encoder, &level(index), &self.halve, &above);
         }
         GpuTexture {
