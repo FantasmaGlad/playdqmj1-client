@@ -14,8 +14,7 @@ const SLICE_BYTES: usize = 4 << 20;
 #[derive(Debug)]
 pub struct RomFile {
     pub path: PathBuf,
-    pub bytes: Vec<u8>,
-    pub sha256: [u8; 32],
+    pub bytes: Arc<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -68,32 +67,40 @@ pub fn read_rom(
         .ok()
         .and_then(|len| bytes.try_reserve_exact(len).ok())
         .ok_or(ReadError::Memory(size))?;
-    let mut hasher = RomHasher::new();
     while (bytes.len() as u64) < size {
         if !progress(bytes.len() as u64, size) {
             return Err(ReadError::Superseded);
         }
-        let start = bytes.len();
-        let left = size - start as u64;
+        let left = size - bytes.len() as u64;
         let read = (&mut file)
             .take(left.min(SLICE_BYTES as u64))
             .read_to_end(&mut bytes)?;
         if read == 0 {
             return Err(ReadError::Io(io::ErrorKind::UnexpectedEof.into()));
         }
-        hasher.update(&bytes[start..]);
     }
     Ok(RomFile {
         path: path.to_owned(),
-        bytes,
-        sha256: hasher.finalize(),
+        bytes: Arc::new(bytes),
     })
+}
+
+pub fn digest(bytes: &[u8], mut wanted: impl FnMut() -> bool) -> Option<[u8; 32]> {
+    let mut hasher = RomHasher::new();
+    for slice in bytes.chunks(SLICE_BYTES) {
+        if !wanted() {
+            return None;
+        }
+        hasher.update(slice);
+    }
+    Some(hasher.finalize())
 }
 
 #[derive(Debug)]
 pub enum RomEvent {
     Progress { done: u64, total: u64 },
     Read(RomFile),
+    Digest([u8; 32]),
     Failed(String),
 }
 
@@ -114,12 +121,19 @@ impl RomReader {
         let ticket = Ticket(self.latest.fetch_add(1, Ordering::Relaxed).wrapping_add(1));
         let latest = Arc::clone(&self.latest);
         let work = move || {
+            let is_latest = || latest.load(Ordering::Relaxed) == ticket.0;
             let read = read_rom(&path, |done, total| {
                 send(ticket, RomEvent::Progress { done, total });
-                latest.load(Ordering::Relaxed) == ticket.0
+                is_latest()
             });
             match read {
-                Ok(rom) => send(ticket, RomEvent::Read(rom)),
+                Ok(rom) => {
+                    let bytes = Arc::clone(&rom.bytes);
+                    send(ticket, RomEvent::Read(rom));
+                    if let Some(digest) = digest(&bytes, is_latest) {
+                        send(ticket, RomEvent::Digest(digest));
+                    }
+                }
                 Err(ReadError::Superseded) => {}
                 Err(err) => send(ticket, RomEvent::Failed(describe(&path, &err))),
             }
@@ -160,8 +174,9 @@ mod tests {
         })?;
         let total = content.len() as u64;
         assert_eq!(steps, [(0, total), (SLICE_BYTES as u64, total)]);
-        assert_eq!(rom.sha256, sha256(&content));
-        assert!(rom.bytes == content);
+        assert_eq!(digest(&rom.bytes, || true), Some(sha256(&content)));
+        assert_eq!(digest(&rom.bytes, || false), None);
+        assert!(*rom.bytes == content);
         Ok(())
     }
 
@@ -230,11 +245,17 @@ mod tests {
         let received: Vec<(Ticket, RomEvent)> = inbox.iter().collect();
         assert!(received.iter().all(|(ticket, _)| *ticket != stale));
         assert!(!reader.is_latest(stale));
-        let Some((ticket, RomEvent::Read(rom))) = received.last() else {
-            return Err("the last file must be read".into());
+        let [
+            ..,
+            (ticket, RomEvent::Read(rom)),
+            (_, RomEvent::Digest(digest)),
+        ] = received.as_slice()
+        else {
+            return Err("the last file must be read, then its digest".into());
         };
         assert!(reader.is_latest(*ticket));
-        assert_eq!(rom.bytes, [2; 3]);
+        assert_eq!(*rom.bytes, [2; 3]);
+        assert_eq!(*digest, sha256(&[2; 3]));
         Ok(())
     }
 }

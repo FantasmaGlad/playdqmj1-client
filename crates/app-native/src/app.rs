@@ -48,7 +48,7 @@ pub struct NativeApp {
     frontend: Frontend,
     audio: Option<AudioOutput>,
     windows: Option<Windows>,
-    pending_rom: Option<PathBuf>,
+    mounted_rom: Option<Ticket>,
     fullscreen: bool,
     storage: Storage,
     clipboard: Clipboard,
@@ -77,11 +77,11 @@ impl NativeApp {
             }
         };
         let last_rom = storage.preferences.rom().map(Path::to_owned);
-        Self {
+        let mut app = Self {
             frontend,
             audio,
             windows: None,
-            pending_rom: rom.or(last_rom),
+            mounted_rom: None,
             fullscreen: fullscreen || storage.preferences.fullscreen,
             storage,
             clipboard: Clipboard::default(),
@@ -96,7 +96,11 @@ impl NativeApp {
             acquire_ms: 0.0,
             cpu_ms: 0.0,
             failed: None,
+        };
+        if let Some(path) = rom.or(last_rom) {
+            app.open_rom(path);
         }
+        app
     }
 
     pub fn into_failure(self) -> Option<String> {
@@ -247,9 +251,6 @@ impl ApplicationHandler<AppEvent> for NativeApp {
             self.failed = Some(err);
             event_loop.exit();
             return;
-        }
-        if let Some(path) = self.pending_rom.take() {
-            self.open_rom(path);
         }
     }
 

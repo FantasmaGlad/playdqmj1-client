@@ -89,7 +89,10 @@ impl NativeApp {
         }
         event_loop.set_control_flow(match next {
             Next::Draw => ControlFlow::Poll,
-            Next::Due(instant) => ControlFlow::WaitUntil(instant - COARSE_WAIT / 2),
+            Next::Due(instant) => {
+                let early = instant.checked_sub(COARSE_WAIT / 2);
+                ControlFlow::WaitUntil(early.unwrap_or(instant))
+            }
             Next::WaitUntil(instant) => ControlFlow::WaitUntil(instant),
             Next::AskRedraw | Next::Sleep => ControlFlow::Wait,
         });

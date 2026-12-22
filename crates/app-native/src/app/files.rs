@@ -70,6 +70,7 @@ impl NativeApp {
             reader: &self.reader,
             frontend: &mut self.frontend,
             preferences: &mut self.storage.preferences,
+            mounted: &mut self.mounted_rom,
         };
         desk.receive(ticket, event);
     }
@@ -80,6 +81,7 @@ struct RomDesk<'a> {
     reader: &'a RomReader,
     frontend: &'a mut Frontend,
     preferences: &'a mut Preferences,
+    mounted: &'a mut Option<Ticket>,
 }
 
 impl RomDesk<'_> {
@@ -90,16 +92,20 @@ impl RomDesk<'_> {
         match event {
             RomEvent::Progress { done, total } => self.frontend.rom_reading(done, total),
             RomEvent::Failed(reason) => self.frontend.refuse_rom(reason),
-            RomEvent::Read(rom) => self.mount(rom),
+            RomEvent::Read(rom) => self.mount(ticket, rom),
+            RomEvent::Digest(digest) if *self.mounted == Some(ticket) => {
+                self.frontend.session.set_rom_digest(&digest);
+            }
+            RomEvent::Digest(_) => {}
         }
     }
 
-    fn mount(&mut self, rom: RomFile) {
+    fn mount(&mut self, ticket: Ticket, rom: RomFile) {
         let session = &mut self.frontend.session;
         if session.load_rom(Box::new(rom.bytes)).is_err() {
             return;
         }
-        session.set_rom_digest(&rom.sha256);
+        *self.mounted = Some(ticket);
         if !self.preferences.remember_rom(&rom.path) {
             session.log.push(PATH_NOT_KEPT);
         }
@@ -111,7 +117,9 @@ mod tests {
     use std::sync::mpsc;
     use std::{fs, io};
 
-    use playdqmj1_engine::{RomStage, Session};
+    use playdqmj1_core::nds::digest::sha256;
+    use playdqmj1_engine::diagnostics::sha256_prefix;
+    use playdqmj1_engine::{PlatformReport, RomStage, Session};
 
     use super::*;
     use crate::scratch::Scratch;
@@ -136,6 +144,7 @@ mod tests {
             reader: &reader,
             frontend: &mut Frontend::new(Session::new(0)),
             preferences: &mut Preferences::default(),
+            mounted: &mut None,
         };
         for (ticket, event) in late {
             desk.receive(ticket, event);
@@ -147,6 +156,52 @@ mod tests {
         let stage = desk.frontend.session.rom_stage();
         assert!(matches!(stage, RomStage::Refused(_)), "{stage:?}");
         assert_eq!(desk.preferences.rom(), None);
+        assert_eq!(*desk.mounted, None);
+        Ok(())
+    }
+
+    fn cartridge() -> Vec<u8> {
+        let mut rom = vec![0; 0x209];
+        for (offset, bytes) in [
+            (0x00C, &b"AJRP"[..]),
+            (0x040, &[0x00, 0x02, 0x00, 0x00, 0x09]),
+            (0x15C, &[0x55, 0xE1, 0xD8, 0xDC]),
+            (0x200, &[0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]),
+        ] {
+            rom[offset..offset + bytes.len()].copy_from_slice(bytes);
+        }
+        rom
+    }
+
+    #[test]
+    fn a_digest_never_names_another_rom_than_the_mounted_one() -> io::Result<()> {
+        let scratch = Scratch::new("rom-digest")?;
+        let (good, bad) = (
+            scratch.path().join("good.nds"),
+            scratch.path().join("bad.nds"),
+        );
+        fs::write(&good, cartridge())?;
+        fs::write(&bad, "not a ROM")?;
+        let reader = RomReader::default();
+        let mut frontend = Frontend::new(Session::new(0));
+        let mut mounted = None;
+        let mut digests = Vec::new();
+        for path in [&good, &bad] {
+            for (ticket, event) in read(&reader, path)? {
+                let mut desk = RomDesk {
+                    reader: &reader,
+                    frontend: &mut frontend,
+                    preferences: &mut Preferences::default(),
+                    mounted: &mut mounted,
+                };
+                desk.receive(ticket, event);
+            }
+            let report = PlatformReport::new("native", "test");
+            let rom = frontend.session.snapshot(report).rom;
+            digests.push(rom.map(|rom| rom.sha256_prefix));
+        }
+        let expected = sha256_prefix(&sha256(&cartridge()));
+        assert_eq!(digests, [Ok(Ok(expected.clone())), Ok(Ok(expected))]);
         Ok(())
     }
 }

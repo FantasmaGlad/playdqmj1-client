@@ -27,7 +27,7 @@ use crate::tool_scene::Orbit;
 
 const NANOS_PER_MS: f64 = 1_000_000.0;
 pub const PAUSE_MS: f32 = 1_000.0;
-const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
+const SCAN_BYTES_PER_FRAME: usize = 24 << 20;
 
 #[derive(Debug)]
 pub enum SessionError {
