@@ -7,7 +7,7 @@ use playdqmj1_ui::{EscMenu, FontAtlas, FrameTiming, Frontend, MenuLayout, MenuVi
 
 use crate::reader::{line, runs, text};
 
-fn measure(costs: &mut CostTable, settings: Settings, cpu_ms: Reading, gpu_ms: Reading) {
+pub fn measure(costs: &mut CostTable, settings: Settings, cpu_ms: Reading, gpu_ms: Reading) {
     for frame_index in 0..100 {
         let frame = FrameCost {
             frame_index,
@@ -22,7 +22,7 @@ fn measure(costs: &mut CostTable, settings: Settings, cpu_ms: Reading, gpu_ms: R
     }
 }
 
-fn costs(cpu_ms: Reading, gpu_ms: Reading) -> CostTable {
+pub fn costs(cpu_ms: Reading, gpu_ms: Reading) -> CostTable {
     let mut costs = CostTable::default();
     measure(&mut costs, Settings::default(), cpu_ms, gpu_ms);
     costs
@@ -58,8 +58,8 @@ fn each_option_shows_its_own_times_under_their_titles() {
     for (start, expected) in [
         ("* Adaptive", "* Adaptive  1.11  2.22"),
         ("Classic DS 256x192", "Classic DS 256x192  3.33  4.44"),
-        ("Split Screen", "Split Screen  not measured yet"),
-        ("Dual Window", "Dual Window  not measured yet"),
+        ("Split Screen", "Split Screen  not measured"),
+        ("Dual Window", "Dual Window  not measured"),
     ] {
         assert_eq!(line(&quads, start), expected);
     }
@@ -80,7 +80,7 @@ fn an_unlocked_mode_the_surface_refuses_is_shown_with_its_reason() {
         acquire_ms: None,
     };
     for (unlocked_mode, value, option) in [
-        (Ok("mailbox"), "Unlocked", "Unlocked  not measured yet"),
+        (Ok("mailbox"), "Unlocked", "Unlocked  not measured"),
         (
             Err(FIFO_ONLY),
             "Unlocked n/a (fifo only)",

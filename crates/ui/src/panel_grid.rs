@@ -1,11 +1,12 @@
-use crate::font::GLYPH_SIZE;
-use crate::painter::{LINE_ADVANCE, Rect, pixels};
+use crate::painter::{GLYPH_ADVANCE, LINE_ADVANCE, Rect, pixels};
 
-pub const PADDING: i32 = 10;
+const PADDING: i32 = 10;
+const LEAST_LEFT_PADDING: i32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridSize {
     pub min_columns: usize,
+    pub columns: usize,
     pub max_columns: usize,
     pub lines: usize,
     pub rows_per_scale: i32,
@@ -16,22 +17,27 @@ pub struct PanelGrid {
     pub scale: i32,
     pub panel: Rect,
     pub columns: usize,
+    padding: (i32, i32),
+    line_advance: i32,
 }
 
 impl PanelGrid {
     pub fn centered(surface: (u32, u32), size: GridSize) -> Self {
         let (surface_width, surface_height) = (pixels(surface.0), pixels(surface.1));
-        let glyph = pixels(GLYPH_SIZE);
-        let width_of = |columns: usize| pixels(columns) * glyph + PADDING * 2;
-        let height = pixels(size.lines) * LINE_ADVANCE + PADDING * 2;
+        let (text_width, lines) = (pixels(size.columns) * GLYPH_ADVANCE, pixels(size.lines));
         let scale = (surface_height / size.rows_per_scale)
-            .min(surface_height / height)
-            .min(surface_width / width_of(size.min_columns))
+            .min(surface_height / (lines * LINE_ADVANCE + PADDING * 2))
+            .min(surface_width / (text_width + PADDING * 2))
             .max(1);
-        let columns = usize::try_from((surface_width / scale - PADDING * 2) / glyph)
+        let (room_width, room_height) = (surface_width / scale, surface_height / scale);
+        let left = ((room_width - text_width) / 2).clamp(LEAST_LEFT_PADDING, PADDING);
+        let columns = usize::try_from((room_width - left * 2) / GLYPH_ADVANCE)
             .unwrap_or(0)
             .clamp(size.min_columns, size.max_columns);
-        let (width, height) = (width_of(columns) * scale, height * scale);
+        let line_advance = (room_height / lines).clamp(GLYPH_ADVANCE, LINE_ADVANCE);
+        let top = ((room_height - lines * line_advance) / 2).clamp(0, PADDING);
+        let width = (pixels(columns) * GLYPH_ADVANCE + left * 2) * scale;
+        let height = (lines * line_advance + top * 2) * scale;
         Self {
             scale,
             panel: Rect {
@@ -41,13 +47,16 @@ impl PanelGrid {
                 height,
             },
             columns,
+            padding: (left, top),
+            line_advance,
         }
     }
 
     pub fn cell(&self, line: usize, column: usize) -> (i32, i32) {
+        let (left, top) = self.padding;
         (
-            self.panel.x + (PADDING + pixels(column) * pixels(GLYPH_SIZE)) * self.scale,
-            self.panel.y + (PADDING + pixels(line) * LINE_ADVANCE) * self.scale,
+            self.panel.x + (left + pixels(column) * GLYPH_ADVANCE) * self.scale,
+            self.panel.y + (top + pixels(line) * self.line_advance) * self.scale,
         )
     }
 }

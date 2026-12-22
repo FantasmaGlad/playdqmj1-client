@@ -5,20 +5,21 @@ use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings, 
 
 use crate::figures::Hundredths;
 use crate::menu_layout::{
-    ARROW_COLUMNS, COST_COLUMNS, COST_LABEL_COLUMNS, COST_LINE, COST_LINES, HINT_LINE,
-    LABEL_COLUMNS, MARKER_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES,
-    TITLE_LINE,
+    ARROW_COLUMNS, COST_LINE, COST_LINES, CPU_COLUMNS, GPU_COLUMNS, HINT_LINE, LABEL_COLUMNS,
+    MARKER_COLUMNS, MIN_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES, TITLE_LINE,
 };
 use crate::painter::{Painter, Rgba, columns_of};
 use crate::palette::{MUTED, TEXT};
+use crate::text_flow::first_line;
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
-const SELECT_HINT: &str = "Up/Down select  Left/Right change";
-const ROM_HINT: &str = "Up/Down select  Enter open a ROM";
+const SELECT_HINT: &str = "Up/Down row  Left/Right value";
+const ROM_HINT: &str = "Up/Down row  Enter open a ROM";
 const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
-const NONE: &str = "n/a (no rom loaded)";
-const NOT_MEASURED: &str = "not measured yet";
+const NONE: &str = "n/a (no rom)";
+const NOT_MEASURED: &str = "not measured";
+const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
 const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 
@@ -41,6 +42,10 @@ const ROWS: [MenuRow; 7] = [
 ];
 
 const _: () = assert!(ROWS.len() <= SETTINGS_LINES);
+const _: () = assert!(SELECT_HINT.len() <= MIN_COLUMNS);
+const _: () = assert!(ROM_HINT.len() <= MIN_COLUMNS);
+const _: () = assert!(CLOSE_HINT.len() <= MIN_COLUMNS);
+const _: () = assert!(NOT_MEASURED.len() < COST_COLUMNS);
 const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
 const _: () = assert!(SettingKind::Quality.changes().len() <= COST_LINES);
 const _: () = assert!(SettingKind::Vsync.changes().len() <= COST_LINES);
@@ -167,6 +172,9 @@ impl Page<'_> {
             self.volume(line, color, view.settings.volume);
         } else if let Some(cause) = view.gap_of(row) {
             self.unavailable(line, color, value, cause);
+        } else if let MenuRow::Setting(_) = row {
+            let value = first_line(value, width);
+            self.print(line, VALUE_COLUMN, color, format_args!("{value}"));
         } else {
             let (gap, tail) = clipped_tail(value, width);
             self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
@@ -199,25 +207,25 @@ impl Page<'_> {
 
     fn costs(&mut self, kind: SettingKind, view: MenuView<'_>) {
         let label = kind.label();
-        let title = COST_LABEL_COLUMNS + MARKER_COLUMNS;
+        let title = MARKER_COLUMNS + self.layout.cost_label_columns;
         self.print(
             COST_LINE,
             0,
             MUTED,
             format_args!(
-                "{label:<title$}{:>COST_COLUMNS$}{:>COST_COLUMNS$}",
+                "{label:<title$}{:>CPU_COLUMNS$}{:>GPU_COLUMNS$}",
                 "CPU ms", "GPU ms"
             ),
         );
         for (index, change) in kind.changes().iter().enumerate() {
             let line = COST_LINE + 1 + index;
-            let label = change.value_label();
+            let label = first_line(change.value_label(), self.layout.cost_label_columns);
             let settings = view.settings.with(*change);
             let marker = if settings == view.settings { '*' } else { ' ' };
             self.print(line, 0, MUTED, format_args!("{marker} {label}"));
             match view.gap(*change) {
                 Some(cause) => self.print(line, title, MUTED, format_args!("n/a ({cause})")),
-                None => self.cost(line, view.costs.get(settings)),
+                None => self.cost((line, title), view.costs.get(settings)),
             }
         }
         self.notes(kind, view);
@@ -238,30 +246,20 @@ impl Page<'_> {
         }
     }
 
-    fn cost(&mut self, line: usize, cost: Option<OptionCost>) {
-        let column = MARKER_COLUMNS + COST_LABEL_COLUMNS;
+    fn cost(&mut self, (line, column): (usize, usize), cost: Option<OptionCost>) {
         let Some(cost) = cost else {
-            self.print(line, column, MUTED, format_args!("{NOT_MEASURED}"));
+            let text = format_args!("{NOT_MEASURED:>COST_COLUMNS$}");
+            self.print(line, column, MUTED, text);
             return;
         };
-        self.time(line, column, cost.cpu_ms);
-        self.time(line, column + COST_COLUMNS, cost.gpu_ms);
+        self.time((line, column), CPU_COLUMNS, cost.cpu_ms);
+        self.time((line, column + CPU_COLUMNS), GPU_COLUMNS, cost.gpu_ms);
     }
 
-    fn time(&mut self, line: usize, column: usize, reading: Reading) {
-        match reading {
-            Ok(ms) => {
-                let ms = Hundredths(ms);
-                self.print(line, column, MUTED, format_args!("{ms:>COST_COLUMNS$}"));
-            }
-            Err(_) => {
-                self.print(
-                    line,
-                    column,
-                    MUTED,
-                    format_args!("{:>COST_COLUMNS$}", "n/a"),
-                );
-            }
+    fn time(&mut self, (line, column): (usize, usize), width: usize, reading: Reading) {
+        match reading.map(Hundredths) {
+            Ok(ms) => self.print(line, column, MUTED, format_args!("{ms:>width$}")),
+            Err(_) => self.print(line, column, MUTED, format_args!("{:>width$}", "n/a")),
         }
     }
 }

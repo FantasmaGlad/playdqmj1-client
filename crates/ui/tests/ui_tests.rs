@@ -412,7 +412,9 @@ fn menu_wraps_both_directions() {
     );
 }
 
-const SURFACES: [(u32, u32); 5] = [
+const SURFACES: [(u32, u32); 7] = [
+    (240, 160),
+    (300, 200),
     (320, 480),
     (1080, 2340),
     (1280, 720),

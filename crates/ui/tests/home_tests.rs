@@ -2,7 +2,8 @@ use playdqmj1_engine::{Key, KeyPress, PlatformReport, RomProgress, RomStage, Ses
 use playdqmj1_ui::text_flow::wrapped;
 use playdqmj1_ui::{FontAtlas, FrameTiming, Frontend, HomeView, Painter, UiEvent, home};
 
-const SURFACES: [(u32, u32); 7] = [
+const SURFACES: [(u32, u32); 8] = [
+    (240, 160),
     (320, 240),
     (320, 480),
     (640, 400),

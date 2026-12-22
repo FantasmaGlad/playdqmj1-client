@@ -13,28 +13,27 @@ const TITLE: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const REFUSAL: Rgba = [0xFF, 0x90, 0x80, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xF0];
 const TRACK: Rgba = [0x28, 0x34, 0x48, 0xFF];
-const GUIDE: [&str; 5] = [
-    "Open a Dragon Quest Monsters: Joker",
-    "ROM file (.nds) to start",
-    "",
-    "Press Enter or Ctrl+O, or click,",
-    "or drop the file on this window",
+const GUIDE: [&str; 2] = [
+    "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start",
+    "Press Enter or Ctrl+O, or click, or drop the file on this window",
 ];
+const GUIDE_COLUMNS: usize = "Open a Dragon Quest Monsters: Joker".len();
+const GUIDE_LINES: usize = 5;
 const REFUSED: &str = "The file was not opened";
 
 const TITLE_LINE: usize = 0;
 const GUIDE_LINE: usize = TITLE_LINE + 2;
-const STATUS_LINE: usize = GUIDE_LINE + GUIDE.len() + 1;
+const STATUS_LINE: usize = GUIDE_LINE + GUIDE_LINES + 1;
 const REASON_LINE: usize = STATUS_LINE + 1;
 const REASON_LINES: usize = 4;
 const HINT_LINE: usize = REASON_LINE + REASON_LINES + 1;
 const SIZE: GridSize = GridSize {
-    min_columns: 35,
+    min_columns: 29,
+    columns: GUIDE_COLUMNS,
     max_columns: 48,
     lines: HINT_LINE + 1,
     rows_per_scale: 270,
 };
-const _: () = assert!(GUIDE[0].len() <= SIZE.min_columns);
 
 pub fn layout(surface: (u32, u32)) -> PanelGrid {
     PanelGrid::centered(surface, SIZE)
@@ -63,9 +62,7 @@ impl<'a> HomeView<'a> {
         painter.rect(grid.panel, PANEL);
         let mut page = Page { painter, grid };
         page.print(TITLE_LINE, TITLE, format_args!("PlayDQMJ1"));
-        for (index, line) in GUIDE.into_iter().enumerate() {
-            page.print(GUIDE_LINE + index, TEXT, format_args!("{line}"));
-        }
+        page.guide();
         match self.stage {
             RomStage::Empty | RomStage::Ready => {}
             RomStage::Reading(progress) => page.progress("Reading the file", progress),
@@ -89,6 +86,19 @@ impl Page<'_> {
     fn print(&mut self, line: usize, color: Rgba, text: fmt::Arguments<'_>) {
         self.painter
             .print(self.grid.cell(line, 0), self.grid.columns, color, text);
+    }
+
+    fn guide(&mut self) {
+        let columns = self.grid.columns.min(GUIDE_COLUMNS);
+        let between = usize::from(columns == GUIDE_COLUMNS);
+        let mut line = GUIDE_LINE;
+        for paragraph in GUIDE {
+            for text in wrapped(paragraph, columns) {
+                self.print(line, TEXT, format_args!("{text}"));
+                line += 1;
+            }
+            line += between;
+        }
     }
 
     fn progress(&mut self, label: &str, progress: RomProgress) {

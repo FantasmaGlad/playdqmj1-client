@@ -80,6 +80,10 @@ impl<'a> TextFlow<'a> {
     }
 }
 
+pub fn first_line(text: &str, columns: usize) -> &str {
+    wrapped(text, columns).next().unwrap_or_default()
+}
+
 pub fn wrapped(text: &str, columns: usize) -> impl Iterator<Item = &str> {
     let mut rest = text.trim();
     core::iter::from_fn(move || {

@@ -3,8 +3,9 @@ use crate::panel_grid::{GridSize, PanelGrid};
 pub const MARKER_COLUMNS: usize = 2;
 pub const LABEL_COLUMNS: usize = 8;
 pub const ARROW_COLUMNS: usize = 2;
-pub const COST_LABEL_COLUMNS: usize = 19;
-pub const COST_COLUMNS: usize = 8;
+pub const CPU_COLUMNS: usize = 7;
+pub const GPU_COLUMNS: usize = 8;
+pub const MIN_COLUMNS: usize = COST_FIXED_COLUMNS + SHORT_LABEL_COLUMNS;
 
 pub const TITLE_LINE: usize = 0;
 pub const SETTINGS_LINE: usize = 2;
@@ -16,11 +17,13 @@ pub const HINT_LINE: usize = NOTE_LINE + 3;
 pub const LINES: usize = HINT_LINE + 2;
 
 const FIXED_COLUMNS: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS * 2;
-const COST_TABLE_COLUMNS: usize = MARKER_COLUMNS + COST_LABEL_COLUMNS + COST_COLUMNS * 2;
-const MIN_VALUE_COLUMNS: usize = COST_TABLE_COLUMNS - FIXED_COLUMNS;
+const COST_FIXED_COLUMNS: usize = MARKER_COLUMNS + CPU_COLUMNS + GPU_COLUMNS;
+const SHORT_LABEL_COLUMNS: usize = "Split Screen".len();
+const COST_LABEL_COLUMNS: usize = "Classic DS 256x192 ".len();
 const MAX_VALUE_COLUMNS: usize = 44;
 const SIZE: GridSize = GridSize {
-    min_columns: FIXED_COLUMNS + MIN_VALUE_COLUMNS,
+    min_columns: MIN_COLUMNS,
+    columns: COST_FIXED_COLUMNS + COST_LABEL_COLUMNS,
     max_columns: FIXED_COLUMNS + MAX_VALUE_COLUMNS,
     lines: LINES,
     rows_per_scale: 540,
@@ -30,6 +33,7 @@ const SIZE: GridSize = GridSize {
 pub struct MenuLayout {
     pub grid: PanelGrid,
     pub value_columns: usize,
+    pub cost_label_columns: usize,
 }
 
 impl MenuLayout {
@@ -38,6 +42,7 @@ impl MenuLayout {
         Self {
             grid,
             value_columns: grid.columns - FIXED_COLUMNS,
+            cost_label_columns: COST_LABEL_COLUMNS.min(grid.columns - COST_FIXED_COLUMNS),
         }
     }
 }
