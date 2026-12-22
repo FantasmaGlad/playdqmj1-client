@@ -3,11 +3,12 @@ use std::borrow::Cow;
 
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
-use playdqmj1_core::formats::g3d::nsbtx::{Nsbtx, Tex0};
+use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::nitrofs::NitroEntry;
 use playdqmj1_core::nds::{FpkArchive, NdsError};
 use playdqmj1_gfx::{
-    MaterialTextures, MeshError, ModelMesh, build_model_mesh, decode_material_textures,
+    MaterialTextures, MeshError, ModelMesh, TextureSource as GpuTextureSource, build_model_mesh,
+    decode_material_textures,
 };
 
 use crate::rom_store::RomStore;
@@ -21,6 +22,12 @@ const MAGIC_LEN: usize = 4;
 pub struct AssetLocation {
     pub file_id: u16,
     pub entry: Option<u16>,
+}
+
+impl AssetLocation {
+    fn source_id(self) -> u64 {
+        u64::from(self.file_id) << 32 | self.entry.map_or(0, |entry| u64::from(entry) + 1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,8 +304,18 @@ impl ModelCatalog {
             .iter()
             .map(|data| Nsbtx::parse(data).map_err(SceneError::from))
             .collect::<Result<_, _>>()?;
-        let mut sources: Vec<&Tex0<'_>> = own.into_iter().collect();
-        sources.extend(parsed.iter().map(|btx| &btx.tex0));
+        let mut sources: Vec<GpuTextureSource<'_>> = own
+            .into_iter()
+            .map(|tex0| GpuTextureSource {
+                id: entry.location.source_id(),
+                tex0,
+            })
+            .collect();
+        let others = external.iter().zip(&parsed);
+        sources.extend(others.map(|((_, location), btx)| GpuTextureSource {
+            id: location.source_id(),
+            tex0: &btx.tex0,
+        }));
         let textures = decode_material_textures(&mesh.materials, &sources);
         Ok(LoadedModel {
             label: entry.label.clone(),

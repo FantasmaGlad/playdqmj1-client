@@ -29,7 +29,7 @@ impl NativeApp {
         };
         let next = self.pacer.next(Instant::now(), visibility);
         if matches!(next, Next::Draw | Next::AskRedraw) {
-            windows.main.request_redraw();
+            self.acquire();
         }
         event_loop.set_control_flow(match next {
             Next::Draw => ControlFlow::Poll,

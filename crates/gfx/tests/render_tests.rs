@@ -1,11 +1,10 @@
-use std::path::Path;
-
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    Camera, IndexData, Mat4, MaterialTextures, build_model_mesh, decode_material_textures,
+    Camera, IndexData, Mat4, MaterialTextures, TextureSource, build_model_mesh,
+    decode_material_textures,
 };
 
 #[test]
@@ -65,12 +64,11 @@ fn textured_count(textures: &MaterialTextures) -> u32 {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
-    let rom_path = Path::new("../../../roms/eur/dqmj1-eur.nds");
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| format!("{e}"))?;
+    let path =
+        std::env::var("PLAYDQMJ1_ROM_EUR").map_err(|err| format!("PLAYDQMJ1_ROM_EUR: {err}"))?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("{path}: {err}"))?;
     let rom = Rom::parse(&bytes).map_err(|e| format!("{e}"))?;
     let blobs = rom_blobs(&rom);
     let external: Vec<Nsbtx<'_>> = blobs
@@ -82,6 +80,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     let mut textured = [0u32; 3];
     let mut wide_indices = 0usize;
     let mut ignored = 0u32;
+    let mut draws = [0usize; 2];
     for (path, data) in &blobs {
         if !data.starts_with(b"BMD0") {
             continue;
@@ -95,6 +94,8 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite()),
                 "{path}"
             );
+            draws[0] += mesh.draws.len();
+            draws[1] += mesh.draws.iter().filter(|d| mesh.is_drawn(d)).count();
             for draw in &mesh.draws {
                 assert!(draw.indices.end as usize <= mesh.indices.len(), "{path}");
             }
@@ -103,10 +104,18 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 IndexData::U32(_) => wide_indices += 1,
             }
             ignored += mesh.ignored_commands;
-            let own = bmd.textures().into_iter().collect::<Vec<_>>();
+            let own = bmd
+                .textures()
+                .map(|tex0| TextureSource { id: 0, tex0 })
+                .into_iter()
+                .collect::<Vec<_>>();
             let local = decode_material_textures(&mesh.materials, &own);
             let mut sources = own.clone();
-            sources.extend(external.iter().map(|btx| &btx.tex0));
+            let others = (1..).zip(&external);
+            sources.extend(others.map(|(id, btx)| TextureSource {
+                id,
+                tex0: &btx.tex0,
+            }));
             let all = decode_material_textures(&mesh.materials, &sources);
             assert_eq!(local.failed + all.failed, 0, "{path}");
             textured[0] += mesh
@@ -122,6 +131,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     println!("models {models} wide {wide_indices} ignored {ignored} bound {textured:?}");
     assert_eq!(models, 1_069);
     assert_eq!(wide_indices, 0);
+    assert_eq!(draws, [9_542, 7_688]);
     assert_eq!(textured[0], textured[2]);
     Ok(())
 }

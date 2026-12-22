@@ -70,6 +70,22 @@ jobs:
       - run: cargo test --workspace --exclude playdqmj1-wasm --locked
       - run: cargo build --workspace --exclude playdqmj1-wasm --release --locked
 
+  render:
+    name: render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install the Mesa software Vulkan driver
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: cargo test -p playdqmj1-gfx --test gpu_tests --locked -- --include-ignored
+      - run: cargo test -p playdqmj1-engine --test render --locked -- --include-ignored
+
   wasm-budget:
     name: wasm-budget
     runs-on: ubuntu-24.04
@@ -210,7 +226,7 @@ jobs:
     name: ci result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [fmt, clippy, test, wasm-budget, deny, workflow-lint, codeql]
+    needs: [fmt, clippy, test, render, wasm-budget, deny, workflow-lint, codeql]
     if: always()
     steps:
       - name: Require every job to succeed
@@ -219,6 +235,6 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '
-            keys == ["clippy", "codeql", "deny", "fmt", "test", "wasm-budget", "workflow-lint"] and
+            keys == ["clippy", "codeql", "deny", "fmt", "render", "test", "wasm-budget", "workflow-lint"] and
             all(.[]; .result == "success")
           ' <<< "$RESULTS"

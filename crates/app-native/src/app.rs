@@ -5,13 +5,14 @@ mod storage;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
+    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, SurfaceSource,
+    VsyncMode, Window as Screen,
 };
-use playdqmj1_gfx::{GpuContext, wgpu};
+use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -27,7 +28,7 @@ use crate::window::{main_attributes, remember_geometry, secondary_attributes};
 use storage::Storage;
 
 const TARGET: &str = "native";
-const CPU_SCOPE: &str = "frame_with_present_wait";
+const CPU_SCOPE: &str = "tick_frame";
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -58,6 +59,7 @@ pub struct NativeApp {
     focused: bool,
     pacer: Pacer,
     last_frame: Option<Instant>,
+    last_acquire: Instant,
     cpu_ms: f32,
     failed: Option<String>,
 }
@@ -89,6 +91,7 @@ impl NativeApp {
             focused: true,
             pacer: Pacer::default(),
             last_frame: None,
+            last_acquire: Instant::now(),
             cpu_ms: 0.0,
             failed: None,
         }
@@ -105,17 +108,15 @@ impl NativeApp {
                 .create_window(attributes)
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
-        let instance = GpuContext::new_instance();
-        let surface = instance
-            .create_surface(Arc::clone(&main))
-            .map_err(|err| format!("surface creation failed: {err}"))?;
         let size = main.inner_size();
-        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
+        let config = DisplayConfig {
+            adapter: AdapterChoice::Fastest,
+            unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
+        };
         let display = pollster::block_on(Display::create(
-            instance,
-            surface,
+            window_source(&main),
             (size.width, size.height),
-            unlocked,
+            config,
             self.frontend.atlas(),
         ))
         .map_err(|err| err.to_string())?;
@@ -164,6 +165,19 @@ impl NativeApp {
         }
     }
 
+    fn acquire(&mut self) {
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        let start = Instant::now();
+        let elapsed_ms = milliseconds(start.duration_since(self.last_acquire));
+        self.last_acquire = start;
+        windows
+            .display
+            .acquire_timed(elapsed_ms as f32, || milliseconds(start.elapsed()));
+        windows.main.request_redraw();
+    }
+
     fn redraw(&mut self) {
         let start = Instant::now();
         let dt_ms = self.last_frame.map_or(0.0, |last| {
@@ -174,23 +188,15 @@ impl NativeApp {
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
+        windows.display.acquire(0.0);
         let surface = Some(surface_stats(&windows.main));
         let timing = FrameTiming {
             dt_ms,
             cpu_ms: self.cpu_ms,
         };
-        let result = self.frontend.frame(&mut windows.display, timing, |d| {
+        self.frontend.frame(&mut windows.display, timing, |d| {
             platform_report(d, surface)
         });
-        match result {
-            Ok(frame) if frame.lost == Some(Screen::Main) => {
-                if let Err(err) = reattach_main(windows) {
-                    self.frontend.session.log.push(err);
-                }
-            }
-            Ok(_) => {}
-            Err(err) => self.frontend.session.log.push(err.to_string()),
-        }
         self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
     }
 
@@ -301,35 +307,28 @@ fn open_secondary(windows: &mut Windows, event_loop: &ActiveEventLoop) -> Result
             .create_window(secondary_attributes())
             .map_err(|err| format!("secondary window failed: {err}"))?,
     );
-    let surface = create_surface(&windows.display, &window)?;
     let size = window.inner_size();
+    let source = window_source(&window);
     windows
         .display
-        .attach(Screen::Secondary, surface, (size.width, size.height))
+        .attach(Screen::Secondary, source, (size.width, size.height))
         .map_err(|err| err.to_string())?;
     windows.secondary = Some(window);
     Ok(())
 }
 
-fn reattach_main(windows: &mut Windows) -> Result<(), String> {
-    let surface = create_surface(&windows.display, &windows.main)?;
-    let size = windows.main.inner_size();
-    windows
-        .display
-        .attach(Screen::Main, surface, (size.width, size.height))
-        .map_err(|err| err.to_string())
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
 }
 
-fn create_surface(
-    display: &Display,
-    window: &Arc<Window>,
-) -> Result<wgpu::Surface<'static>, String> {
-    display
-        .renderer
-        .ctx
-        .instance
-        .create_surface(Arc::clone(window))
-        .map_err(|err| format!("surface creation failed: {err}"))
+fn window_source(window: &Arc<Window>) -> SurfaceSource {
+    let window = Arc::clone(window);
+    SurfaceSource::new(move |instance| {
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|err| err.to_string())?;
+        Ok(Box::new(surface))
+    })
 }
 
 fn surface_stats(window: &Window) -> SurfaceStats {
@@ -343,7 +342,7 @@ fn surface_stats(window: &Window) -> SurfaceStats {
 
 fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
     PlatformReport {
-        gpu: Some(display.report()),
+        gpu: display.report(),
         ..platform_report_without_display(surface)
     }
 }

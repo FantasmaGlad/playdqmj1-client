@@ -1,10 +1,10 @@
 use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
 use playdqmj1_engine::{
-    Display, DisplayFrame, FrameStats, Key, KeyPress, PlatformReport, Session, SettingChange,
-    Window,
+    Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, Session, SettingChange,
+    ToolScene, Window,
 };
+use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
-use playdqmj1_gfx::{MaskImage, SurfaceError};
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::home::HomeView;
@@ -31,6 +31,7 @@ pub struct Frontend {
     pub menu: EscMenu,
     chord: F3Chord,
     overlay: Overlay,
+    tool: ToolScene,
 }
 
 impl Frontend {
@@ -41,6 +42,7 @@ impl Frontend {
             menu: EscMenu::default(),
             chord: F3Chord::default(),
             overlay: Overlay::new(),
+            tool: ToolScene::default(),
         }
     }
 
@@ -153,15 +155,20 @@ impl Frontend {
         display: &mut Display,
         timing: FrameTiming,
         platform: impl FnOnce(&Display) -> PlatformReport,
-    ) -> Result<DisplayFrame, SurfaceError> {
+    ) -> FrameStats {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
-        let result = display.render(&self.session, self.overlay.quads());
-        let stats = result.as_ref().map_or_default(|frame| frame.stats);
-        let renderer = &display.renderer;
-        let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
-        self.end_frame(timing, size, stats, gpu_ms);
-        result
+        display.measure_gpu(self.flags.visible || self.menu.open);
+        let overlays = Overlays {
+            main: self.overlay.quads(),
+            secondary: &[],
+        };
+        let stats = self.tool.render(display, &self.session, overlays);
+        for event in display.take_events() {
+            self.session.log.push(event);
+        }
+        self.end_frame(timing, size, stats, display.gpu_ms());
+        stats
     }
 
     pub fn begin_frame(

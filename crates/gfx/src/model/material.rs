@@ -7,7 +7,10 @@ const TEX_FLIP_T: u32 = 1 << 19;
 const POLY_RENDER_BACK: u32 = 1 << 6;
 const POLY_RENDER_FRONT: u32 = 1 << 7;
 const POLY_ALPHA_SHIFT: u32 = 16;
+const POLY_LIGHTS: u32 = 0xF;
+const POLY_FOG: u32 = 1 << 15;
 const DIFFUSE_SETS_VERTEX_COLOR: u32 = 1 << 15;
+pub const OPAQUE_ALPHA: u8 = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AddressMode {
@@ -26,7 +29,7 @@ impl AddressMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CullMode {
     None,
     Back,
@@ -45,7 +48,13 @@ pub struct MaterialState {
     pub address_t: AddressMode,
     pub cull: CullMode,
     pub alpha: u8,
-    pub diffuse: Option<[u8; 3]>,
+    pub lights: u8,
+    pub fog: bool,
+    pub diffuse: [u8; 3],
+    pub ambient: [u8; 3],
+    pub specular: [u8; 3],
+    pub emission: [u8; 3],
+    pub diffuse_is_vertex_color: bool,
 }
 
 impl MaterialState {
@@ -62,7 +71,8 @@ impl MaterialState {
                     (false, true) => CullMode::Front,
                     (false, false) => CullMode::All,
                 };
-                let diffuse = material.diffuse_ambient;
+                let [diffuse, ambient] = color_pair(material.diffuse_ambient);
+                let [specular, emission] = color_pair(material.specular_emission);
                 Self {
                     name: material.name.to_owned(),
                     texture: bound_name(&set.textures, index),
@@ -73,11 +83,21 @@ impl MaterialState {
                     address_t: AddressMode::from_bits(param, TEX_REPEAT_T, TEX_FLIP_T),
                     cull,
                     alpha: ((attr >> POLY_ALPHA_SHIFT) & 0x1F) as u8,
-                    diffuse: (diffuse & DIFFUSE_SETS_VERTEX_COLOR != 0)
-                        .then(|| rgb555(diffuse as u16)),
+                    lights: (attr & POLY_LIGHTS) as u8,
+                    fog: attr & POLY_FOG != 0,
+                    diffuse,
+                    ambient,
+                    specular,
+                    emission,
+                    diffuse_is_vertex_color: material.diffuse_ambient & DIFFUSE_SETS_VERTEX_COLOR
+                        != 0,
                 }
             })
             .collect()
+    }
+
+    pub fn is_drawn(&self) -> bool {
+        self.alpha > 0 && self.cull != CullMode::All
     }
 }
 
@@ -100,10 +120,14 @@ pub const fn expand5(v: u8) -> u8 {
     (v << 3) | (v >> 2)
 }
 
-pub const fn rgb555(color: u16) -> [u8; 3] {
+const fn color_pair(raw: u32) -> [[u8; 3]; 2] {
+    [components(raw), components(raw >> 16)]
+}
+
+const fn components(raw: u32) -> [u8; 3] {
     [
-        expand5((color & 0x1F) as u8),
-        expand5(((color >> 5) & 0x1F) as u8),
-        expand5(((color >> 10) & 0x1F) as u8),
+        (raw & 0x1F) as u8,
+        ((raw >> 5) & 0x1F) as u8,
+        ((raw >> 10) & 0x1F) as u8,
     ]
 }
