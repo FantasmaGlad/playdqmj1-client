@@ -150,6 +150,33 @@ fn after_an_hour_the_ticks_follow_the_formula_at_every_rate() {
     }
 }
 
+#[test]
+fn a_sequence_sounds_one_tick_after_the_game_frame_that_starts_it() {
+    for quality in QUALITIES {
+        let wave = pcm16(24_000.0, 0, &[16_384; 64]);
+        let mut player = player_of(quality, &held_note(BASE_KEY), &[patch(WAVE_KIND)], &[wave]);
+        let left = channel(&render(&mut player, 1_024), 0);
+        let first = left.iter().position(|level| *level > 0.125);
+        assert!(
+            first.is_some_and(|at| (276..=284).contains(&at)),
+            "{quality:?}: {first:?}"
+        );
+    }
+}
+
+#[test]
+fn a_square_of_the_last_code_never_rises() {
+    for quality in QUALITIES {
+        let mut voice = patch(PSG_KIND);
+        voice.wave = 7;
+        let mut player = player_of(quality, &held_note(BASE_KEY), &[voice], &[]);
+        render(&mut player, SETTLED);
+        for level in render(&mut player, 2_048) {
+            assert!((level + 0.5).abs() <= tolerance(quality), "{level}");
+        }
+    }
+}
+
 fn busy_player(quality: AudioQuality) -> playdqmj1_audio::AudioPlayer {
     let voices = [
         (WAVE_KIND, 20),

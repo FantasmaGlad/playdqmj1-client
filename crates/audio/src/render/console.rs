@@ -109,12 +109,6 @@ impl Reader {
         }
     }
 
-    fn resume(&mut self, head: &Playhead) {
-        let passed = (head.position & (ONE_SAMPLE - 1)).unsigned_abs() >> 8;
-        self.left = self.period - ((passed * self.period) >> 24);
-        self.head.position -= self.head.position & (ONE_SAMPLE - 1);
-    }
-
     const fn head_now(&self) -> Playhead {
         let left = ((self.left << 24) / self.period) << 8;
         let mut head = self.head;
@@ -166,18 +160,6 @@ impl ConsoleMixer {
         self.readers.map(|reader| reader.head_now())
     }
 
-    pub fn adopt(&mut self, heads: &Playheads, registers: &Registers, sounds: &Sounds) {
-        for (reader, head) in self.readers.iter_mut().zip(heads) {
-            reader.head = *head;
-        }
-        self.follow(registers, sounds);
-        for (reader, head) in self.readers.iter_mut().zip(heads) {
-            if reader.head.starts == head.starts {
-                reader.resume(head);
-            }
-        }
-    }
-
     pub fn follow(&mut self, registers: &Registers, sounds: &Sounds) {
         let channels = registers.channels();
         for (index, (reader, channel)) in self.readers.iter_mut().zip(channels).enumerate() {
@@ -185,7 +167,14 @@ impl ConsoleMixer {
         }
     }
 
-    pub const fn skip(&mut self, time: u64) {
+    pub fn pass(&mut self, time: u64) {
+        for reader in self.readers.iter_mut().filter(|r| r.head.is_sounding()) {
+            reader.pass(time);
+        }
+        self.skip(time);
+    }
+
+    const fn skip(&mut self, time: u64) {
         let period = self.clock.console_sample;
         self.until_sample = if time <= self.until_sample {
             self.until_sample - time

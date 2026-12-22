@@ -67,7 +67,6 @@ impl Ringing {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Strand {
     pub head: Playhead,
-    pub bits: u64,
     step: i64,
     class: usize,
     frames_per_sample: f32,
@@ -82,7 +81,6 @@ impl Strand {
     pub const fn at(head: Playhead) -> Self {
         Self {
             head,
-            bits: 0,
             step: 0,
             class: 0,
             frames_per_sample: 0.0,
@@ -129,23 +127,17 @@ impl Strand {
         out: &mut [f32],
     ) {
         out.fill(0.0);
-        let from = self.head.step();
         let mut step = self.part_of_step(lead);
-        let mut turned = 0;
         for value in out {
             if !self.head.is_sounding() {
                 break;
             }
             self.head.position += step;
             step = self.step;
-            let before = self.head.position;
             self.head.wrap(span);
-            turned += before - self.head.position;
             *value = taps_around(samples, span, self.head.position, taps)
                 .map_or(0.0, |(taps, offset)| weigh(taps, offset));
         }
-        let to = (self.head.position + turned) >> 32;
-        self.bits += span.bits_entered(from, to);
     }
 
     pub fn ring(&mut self, kernel: &Kernel, lead: f64, out: &mut [f32]) {
@@ -177,9 +169,7 @@ impl Strand {
         match self.head.shape {
             Shape::Silent => {}
             Shape::Wave(span) => {
-                let from = self.head.step();
                 self.head.position += step;
-                self.bits += span.bits_entered(from, self.head.step());
                 self.head.wrap(&span);
             }
             Shape::Square { .. } | Shape::Noise { .. } => {

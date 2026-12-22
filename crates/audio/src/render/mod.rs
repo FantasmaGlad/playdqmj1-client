@@ -76,7 +76,6 @@ pub struct Renderer {
     fade_frames: u32,
     incoming: Vec<[f32; 2]>,
     begun: bool,
-    bits: u64,
 }
 
 impl Renderer {
@@ -96,7 +95,6 @@ impl Renderer {
             fade_frames: (clock.units_per_cycle / CROSSFADES_PER_SECOND) as u32,
             incoming: vec![[0.0; 2]; LONGEST_RUN],
             begun: false,
-            bits: 0,
         }
     }
 
@@ -112,7 +110,7 @@ impl Renderer {
     }
 
     pub fn take_bits(&mut self) -> u64 {
-        core::mem::take(&mut self.bits)
+        self.classic.mixer.take_bits()
     }
 
     fn runs(&self, quality: AudioQuality) -> bool {
@@ -120,20 +118,14 @@ impl Renderer {
     }
 
     pub fn uses(&self, slot: u8) -> bool {
-        [
-            (AudioQuality::Classic, self.classic.mixer.uses(slot)),
-            (AudioQuality::High, self.high.uses(slot)),
-            (AudioQuality::Ultra, self.ultra.uses(slot)),
-        ]
-        .into_iter()
-        .any(|(quality, used)| used && self.runs(quality))
+        self.classic.mixer.uses(slot)
+            || self.runs(AudioQuality::High) && self.high.uses(slot)
+            || self.runs(AudioQuality::Ultra) && self.ultra.uses(slot)
     }
 
     pub fn follow(&mut self, registers: &Registers, sounds: &Sounds) {
         self.begun = true;
-        if self.runs(AudioQuality::Classic) {
-            self.classic.mixer.follow(registers, sounds);
-        }
+        self.classic.mixer.follow(registers, sounds);
         if self.runs(AudioQuality::High) {
             self.high.follow(registers, sounds);
         }
@@ -146,7 +138,7 @@ impl Renderer {
         if self.runs(AudioQuality::Classic) {
             self.classic.elapse(sounds, time);
         } else {
-            self.classic.mixer.skip(time);
+            self.classic.mixer.pass(time);
         }
         if self.runs(AudioQuality::High) {
             self.high.elapse(&self.kernels, time, until_frame);
@@ -168,10 +160,9 @@ impl Renderer {
             self.prepare(self.wanted, registers, sounds);
         }
         self.run(self.audible, sounds, until_frame, out);
-        self.bits += self.take_stage_bits(self.audible);
-        let time = until_frame + (out.len() as u64 - 1) * self.clock.output_frame;
         if !self.runs(AudioQuality::Classic) {
-            self.classic.mixer.skip(time);
+            let time = until_frame + (out.len() as u64 - 1) * self.clock.output_frame;
+            self.classic.mixer.pass(time);
         }
         if let Some(crossfade) = self.crossfade {
             let mut incoming = core::mem::take(&mut self.incoming);
@@ -181,23 +172,15 @@ impl Renderer {
                 until_frame,
                 &mut incoming[..out.len()],
             );
-            self.take_stage_bits(crossfade.to);
             self.blend(crossfade, &incoming, out);
             self.incoming = incoming;
         }
     }
 
     fn prepare(&mut self, to: AudioQuality, registers: &Registers, sounds: &Sounds) {
-        let heads = match self.audible {
-            AudioQuality::Classic => self.classic.mixer.heads(),
-            AudioQuality::High => self.high.heads(),
-            AudioQuality::Ultra => self.ultra.heads(),
-        };
+        let heads = self.classic.mixer.heads();
         match to {
-            AudioQuality::Classic => {
-                self.classic.resampler.reset();
-                self.classic.mixer.adopt(&heads, registers, sounds);
-            }
+            AudioQuality::Classic => self.classic.resampler.reset(),
             AudioQuality::High => self.high.adopt(&heads, registers, sounds),
             AudioQuality::Ultra => self.ultra.adopt(&heads, registers, sounds),
         }
@@ -212,14 +195,6 @@ impl Renderer {
             }
             AudioQuality::High => self.high.render(&self.kernels, sounds, lead, out),
             AudioQuality::Ultra => self.ultra.render(&self.kernels, sounds, lead, out),
-        }
-    }
-
-    fn take_stage_bits(&mut self, quality: AudioQuality) -> u64 {
-        match quality {
-            AudioQuality::Classic => self.classic.mixer.take_bits(),
-            AudioQuality::High => self.high.take_bits(),
-            AudioQuality::Ultra => self.ultra.take_bits(),
         }
     }
 

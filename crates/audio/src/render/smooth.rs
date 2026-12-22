@@ -152,10 +152,6 @@ impl Smooth {
         ((self.clock.output_frame << 32) / self.clock.period(channel)).cast_signed()
     }
 
-    pub fn heads(&self) -> Playheads {
-        self.parts.map(|part| part.strand.head)
-    }
-
     pub fn adopt(&mut self, heads: &Playheads, registers: &Registers, sounds: &Sounds) {
         self.cuts = [Part::silent(); CHANNELS];
         self.waves.clear();
@@ -260,13 +256,6 @@ impl Smooth {
         }
         self.waves.drain(out.len());
         self.generators.drain(out.len());
-    }
-
-    pub fn take_bits(&mut self) -> u64 {
-        let parts = self.parts.iter_mut();
-        parts
-            .map(|part| core::mem::take(&mut part.strand.bits))
-            .sum()
     }
 
     pub fn uses(&self, slot: u8) -> bool {
