@@ -3,7 +3,8 @@ name: mirror
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
+  release:
+    types: [published]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -17,9 +18,9 @@ concurrency:
 jobs:
   codeberg:
     name: codeberg
-    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     environment: mirror
     permissions:
       contents: read
@@ -32,3 +33,5 @@ jobs:
       - run: .github/scripts/mirror.sh
         env:
           CODEBERG_KEY: ${{ secrets.CODEBERG_KEY }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
