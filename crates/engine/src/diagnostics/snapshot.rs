@@ -239,6 +239,7 @@ impl DebugSnapshot {
         .number("ds_frames", Ok(self.ds_frames))
         .number("ds_frames_dropped", Ok(self.ds_frames_dropped))
         .string("present_mode", platform.present_mode)
+        .fixed("refresh_hz", platform.refresh_hz(), 3)
         .number("surface_skipped", gpu.map(|g| g.counters.skipped))
         .number("surface_reconfigured", gpu.map(|g| g.counters.reconfigured))
         .number("gpu_textures", gpu.map(|g| g.memory.textures))

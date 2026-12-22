@@ -1,7 +1,9 @@
 use playdqmj1_engine::diagnostics::{History, Metric};
 use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_ui::palette::{MUTED, PANEL, SERIES, TEXT};
-use playdqmj1_ui::{Axis, AxisScale, Charts, ChartsLayout, FontAtlas, Painter, Rect};
+use playdqmj1_ui::{
+    Axis, AxisScale, Charts, ChartsLayout, FontAtlas, FrameReference, Painter, Rect,
+};
 
 const FRAME_NS: u64 = 16_666_667;
 const SURFACES: [((u32, u32), i32); 4] = [
@@ -24,7 +26,8 @@ fn history(frames: usize, value: impl Fn(usize) -> f32) -> History {
 
 fn drawn(history: &History, layout: &ChartsLayout) -> Vec<OverlayQuad> {
     let mut painter = Painter::new(FontAtlas::embedded());
-    Charts::default().draw(&mut painter, history, Some(16.67), layout);
+    let period = Some(FrameReference::vsync(60.0));
+    Charts::default().draw(&mut painter, history, period, layout);
     painter.quads().to_vec()
 }
 

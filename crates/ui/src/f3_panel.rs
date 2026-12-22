@@ -62,15 +62,15 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     flow.line()
         .item(
             TEXT,
-            format_args!("CPU {} ({scope})", Milliseconds(&s.cpu_ms)),
+            format_args!("CPU {} ({scope})", Quantity(&s.cpu_ms, "ms")),
         )
         .item(
             TEXT,
-            format_args!("acquire {}", Milliseconds(&s.acquire_wait_ms)),
+            format_args!("acquire {}", Quantity(&s.acquire_wait_ms, "ms")),
         )
         .item(
             TEXT,
-            format_args!("GPU {}", Milliseconds(&s.platform.gpu_ms())),
+            format_args!("GPU {}", Quantity(&s.platform.gpu_ms(), "ms")),
         )
         .item(TEXT, format_args!("DS frames {}", s.ds_frames))
         .item(TEXT, format_args!("dropped {}", s.ds_frames_dropped));
@@ -88,7 +88,7 @@ fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
     );
     flow.item(
         TEXT,
-        format_args!("jitter {}", Milliseconds(&fps.jitter_ms)),
+        format_args!("jitter {}", Quantity(&fps.jitter_ms, "ms")),
     )
     .item(TEXT, format_args!("{} frames", fps.samples));
 }
@@ -125,10 +125,12 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     };
     let skipped = gpu.map(|gpu| gpu.counters.skipped);
     let reconfigured = gpu.map(|gpu| gpu.counters.reconfigured);
+    let refresh = s.platform.refresh_hz();
     flow.item(
         TEXT,
         format_args!("present {}", Shown(&s.platform.present_mode)),
     )
+    .item(TEXT, format_args!("refresh {}", Quantity(&refresh, "Hz")))
     .item(TEXT, format_args!("skipped {}", Shown(&skipped)))
     .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
     flow.line()
@@ -194,7 +196,7 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         .item(TEXT, format_args!("peak {}%", Shown(&peak)))
         .item(
             TEXT,
-            format_args!("latency {}", Milliseconds(&s.latency_ms())),
+            format_args!("latency {}", Quantity(&s.latency_ms(), "ms")),
         );
     let Ok(audio) = &s.audio else {
         return;
@@ -244,12 +246,12 @@ fn mebibytes(bytes: u64) -> f64 {
     bytes as f64 / MIB
 }
 
-struct Milliseconds<'a>(&'a Reading);
+struct Quantity<'a>(&'a Reading, &'static str);
 
-impl core::fmt::Display for Milliseconds<'_> {
+impl core::fmt::Display for Quantity<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.0 {
-            Ok(ms) => write!(f, "{} ms", Hundredths(*ms)),
+            Ok(value) => write!(f, "{} {}", Hundredths(*value), self.1),
             Err(_) => write!(f, "{}", Shown(self.0)),
         }
     }

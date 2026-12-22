@@ -1,12 +1,11 @@
-use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, MEMORY_NOT_SAMPLED, ONE_PERCENT_SAMPLES, cause,
-};
-use playdqmj1_engine::{PlatformReport, RomStage, Session, VsyncMode};
+use playdqmj1_engine::diagnostics::{MEMORY_NOT_SAMPLED, cause};
+use playdqmj1_engine::{PlatformReport, RomStage, Session};
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
 
 use crate::chart::Charts;
 use crate::chart::layout::ChartsLayout;
+use crate::chart::reference::FrameReference;
 use crate::debug_f3::DebugFlags;
 use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
@@ -62,7 +61,7 @@ pub struct Overlay {
     since_refresh_ms: f32,
     text_quads: usize,
     charts_head: u64,
-    display_period_ms: Option<f32>,
+    period: Option<FrameReference>,
     cpu_scope: &'static str,
     log_revision: u64,
     banner_ms: f32,
@@ -80,7 +79,7 @@ impl Overlay {
             since_refresh_ms: 0.0,
             text_quads: 0,
             charts_head: 0,
-            display_period_ms: None,
+            period: None,
             cpu_scope: "",
             log_revision: 0,
             banner_ms: 0.0,
@@ -153,9 +152,12 @@ impl Overlay {
     ) {
         if graphs {
             self.charts_head = session.history.head();
-            let period = self.display_period_ms;
-            self.charts
-                .draw(&mut self.painter, &session.history, period, &layout.charts);
+            self.charts.draw(
+                &mut self.painter,
+                &session.history,
+                self.period,
+                &layout.charts,
+            );
         }
         if state.menu.open {
             let view = menu_view(session, self.cpu_scope);
@@ -215,7 +217,7 @@ impl Overlay {
         sample_memory(session, &report);
         if flags.visible {
             let snapshot = session.snapshot(report);
-            self.display_period_ms = display_period(&snapshot);
+            self.period = FrameReference::of(&snapshot);
             self.painter.scale = layout.charts.scale;
             let height = if flags.show_graphs {
                 layout.charts.top
@@ -275,10 +277,4 @@ fn sample_memory(session: &mut Session, report: &PlatformReport) {
     let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
     session.readings.module_memory_mib = report.module_memory().map(mebibytes);
     session.readings.gpu_memory_mib = gpu.map(mebibytes).ok_or(cause::NO_SURFACE);
-}
-
-fn display_period(snapshot: &DebugSnapshot) -> Option<f32> {
-    let stats = snapshot.fps.ok()?;
-    let locked = snapshot.settings.vsync == VsyncMode::Auto;
-    (locked && stats.samples >= ONE_PERCENT_SAMPLES).then_some(stats.median_ms)
 }

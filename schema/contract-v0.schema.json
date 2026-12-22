@@ -79,6 +79,7 @@
             "triangles",
             "overlay_triangles",
             "present_mode",
+            "refresh_hz",
             "surface_skipped",
             "surface_reconfigured",
             "gpu_textures",
@@ -356,6 +357,13 @@
             "mailbox",
             null
           ]
+        },
+        "refresh_hz": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
         },
         "surface_skipped": {
           "type": [
@@ -675,6 +683,7 @@
         "ds_frames",
         "ds_frames_dropped",
         "present_mode",
+        "refresh_hz",
         "surface_skipped",
         "surface_reconfigured",
         "gpu_textures",

@@ -1,6 +1,3 @@
-#[path = "text/reader.rs"]
-mod reader;
-
 use playdqmj1_engine::diagnostics::{
     CostConditions, CostTable, EventLog, FrameCost, GpuReading, Metric, ModelStats,
 };
@@ -10,6 +7,7 @@ use playdqmj1_engine::{
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
+use playdqmj1_ui::palette::MUTED;
 use playdqmj1_ui::{
     BANNER_MS, ChartsLayout, EscMenu, F3Chord, F3Shortcut, FontAtlas, FrameTiming, Frontend,
     GLYPH_SIZE, MenuAction, MenuLayout, MenuRow, MenuView, Painter, UiEvent,
@@ -294,6 +292,12 @@ fn f3_alone_toggles_and_f3_chords_do_not() {
     assert!(chord.release());
 }
 
+fn logged_glyphs(ui: &Frontend) -> usize {
+    let separator = FontAtlas::glyph('|');
+    let quads = ui.overlay().iter().filter(|quad| quad.color == MUTED);
+    quads.filter(|quad| quad.texels != separator).count()
+}
+
 #[test]
 fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     let mut ui = frontend();
@@ -304,7 +308,7 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     ui.key_up(Key::F3);
     assert!(ui.flags.visible);
     draw(&mut ui);
-    assert!(reader::text(ui.overlay()).ends_with("\nboot"));
+    assert_eq!(logged_glyphs(&ui), "boot".len());
     ui.key_down(Key::F3);
     assert_eq!(ui.key_down(Key::Letter(b'C')), Some(UiEvent::CopySnapshot));
     assert_eq!(ui.key_down(Key::Letter(b'P')), None);
@@ -320,7 +324,7 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     ui.key_up(Key::F3);
     draw(&mut ui);
     assert!(ui.overlay().len() < with_graph);
-    assert!(!reader::text(ui.overlay()).contains("boot"));
+    assert_eq!(logged_glyphs(&ui), 0);
 }
 
 fn volume_id(event: UiEvent) -> &'static str {

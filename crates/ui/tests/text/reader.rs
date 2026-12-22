@@ -46,6 +46,15 @@ pub fn runs(quads: &[OverlayQuad]) -> Vec<Run> {
     runs
 }
 
+pub fn line(quads: &[OverlayQuad], start: &str) -> String {
+    let runs = runs(quads);
+    let first = runs.iter().find(|run| run.text.starts_with(start));
+    let y = first.map(|run| run.y);
+    let same = runs.iter().filter(|run| Some(run.y) == y);
+    let parts: Vec<&str> = same.map(|run| run.text.as_str()).collect();
+    parts.join("  ")
+}
+
 pub fn text(quads: &[OverlayQuad]) -> String {
     let runs = runs(quads);
     let lines: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();

@@ -16,6 +16,7 @@ pub mod text_flow;
 pub use chart::Charts;
 pub use chart::axis::{Axis, AxisScale};
 pub use chart::layout::ChartsLayout;
+pub use chart::reference::FrameReference;
 pub use debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 pub use font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
 pub use frontend::{FrameTiming, Frontend, UiEvent};

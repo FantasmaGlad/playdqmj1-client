@@ -1,12 +1,14 @@
 pub mod axis;
 pub mod layout;
 pub mod plot;
+pub mod reference;
 
 use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric, Words, cause};
 
 use crate::chart::axis::{Axis, AxisScale};
 use crate::chart::layout::{ChartArea, ChartsLayout};
 use crate::chart::plot::Plot;
+use crate::chart::reference::FrameReference;
 use crate::figures::Rounded;
 use crate::painter::{Painter, Rect, Rgba, pixels};
 use crate::palette::{MUTED, PANEL, SERIES, TEXT};
@@ -32,8 +34,6 @@ struct Series {
     level: Level,
 }
 
-type References = [Option<(&'static str, f32)>; 2];
-const MISSED_REFRESH: f32 = 1.5;
 const OVER_LIMIT_KEY: &str = "  thick: over the limit";
 
 #[derive(Debug, Clone, Copy)]
@@ -44,14 +44,37 @@ pub struct Chart {
 }
 
 impl Chart {
-    fn references(&self, display_period_ms: Option<f32>) -> References {
+    fn references(&self, period: Option<FrameReference>) -> References {
         if self.series[0].metric != Metric::FramePeriod {
-            return [None; 2];
+            return References::default();
         }
-        [
-            Some(("budget", CPU_BUDGET_MS)),
-            display_period_ms.map(|period| ("vsync", period)),
-        ]
+        References {
+            budget_ms: Some(CPU_BUDGET_MS),
+            period,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct References {
+    budget_ms: Option<f32>,
+    period: Option<FrameReference>,
+}
+
+impl References {
+    fn named(self) -> impl Iterator<Item = (&'static str, f32)> {
+        let budget = self.budget_ms.map(|ms| ("budget", ms));
+        let period = self.period.map(|period| (period.name, period.ms));
+        [budget, period].into_iter().flatten()
+    }
+
+    fn limit_ms(self, metric: Metric) -> f32 {
+        match metric {
+            Metric::Cpu | Metric::Gpu => self.budget_ms,
+            Metric::FramePeriod => self.period.map(FrameReference::limit_ms),
+            _ => None,
+        }
+        .unwrap_or(f32::INFINITY)
     }
 }
 
@@ -117,7 +140,7 @@ impl Charts {
         &mut self,
         painter: &mut Painter,
         history: &History,
-        display_period_ms: Option<f32>,
+        period: Option<FrameReference>,
         layout: &ChartsLayout,
     ) {
         painter.scale = layout.scale;
@@ -146,7 +169,7 @@ impl Charts {
                 area,
                 axis,
             };
-            let references = chart.references(display_period_ms);
+            let references = chart.references(period);
             view.header(references);
             view.plot(&self.columns, count, references);
         }
@@ -188,11 +211,11 @@ impl ChartView<'_> {
         let title = format_args!("{}", self.chart.title);
         let mut x = left;
         x += pixels(self.painter.print((x, top), columns_from(x), TEXT, title)) * advance;
-        for (name, value) in references.into_iter().flatten() {
+        for (name, value) in references.named() {
             let text = format_args!("  -- {name} {}", Rounded(value));
             x += pixels(self.painter.print((x, top), columns_from(x), MUTED, text)) * advance;
         }
-        if references[0].is_some() && columns_from(x) > OVER_LIMIT_KEY.len() {
+        if references.budget_ms.is_some() && columns_from(x) > OVER_LIMIT_KEY.len() {
             let text = format_args!("{OVER_LIMIT_KEY}");
             self.painter.print((x, top), columns_from(x), MUTED, text);
         }
@@ -271,24 +294,14 @@ impl ChartView<'_> {
         for (series, columns) in drawn() {
             plot.fill(columns, |b| series.level.center(b), series.color);
         }
-        for (_, value) in references.into_iter().flatten() {
+        for (_, value) in references.named() {
             plot.reference(value);
         }
         for (series, columns) in drawn() {
-            let limit = limit_of(series.metric, references);
+            let limit = references.limit_ms(series.metric);
             plot.line(columns, |b| series.level.of(b), limit, series.color);
         }
     }
-}
-
-fn limit_of(metric: Metric, references: References) -> f32 {
-    let [budget, period] = references.map(|reference| reference.map(|(_, value)| value));
-    match metric {
-        Metric::Cpu | Metric::Gpu => budget,
-        Metric::FramePeriod => period.map(|period| period * MISSED_REFRESH),
-        _ => None,
-    }
-    .unwrap_or(f32::INFINITY)
 }
 
 fn unavailable(painter: &mut Painter, area: Rect, cause: &str) {

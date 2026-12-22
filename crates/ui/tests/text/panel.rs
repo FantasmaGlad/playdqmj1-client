@@ -85,11 +85,16 @@ fn the_panel_shows_the_acquisition_wait_and_the_present_mode() {
     let shown = panel(&snapshot);
     assert!(shown.contains("| acquire n/a (no frame) |"), "{shown}");
     assert!(shown.contains("| present n/a (no surface) |"), "{shown}");
+    assert!(shown.contains("| refresh n/a (not exposed) |"), "{shown}");
     snapshot.acquire_wait_ms = Ok(14.5);
     snapshot.platform.present_mode = Ok("mailbox");
+    snapshot.platform.refresh_mhz = Some(59_951);
     let shown = panel(&snapshot);
     assert!(shown.contains("| acquire 14.50 ms |"), "{shown}");
-    assert!(shown.contains("| present mailbox |"), "{shown}");
+    assert!(
+        shown.contains("| present mailbox | refresh 59.95 Hz |"),
+        "{shown}"
+    );
 }
 
 #[test]

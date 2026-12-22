@@ -345,8 +345,10 @@ fn surface_stats(window: &Window) -> SurfaceStats {
 }
 
 fn platform_report(display: &Display, window: &Window) -> PlatformReport {
+    let monitor = window.current_monitor();
     PlatformReport {
         surface: Some(surface_stats(window)),
+        refresh_mhz: monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
         ..PlatformReport::new(TARGET, CPU_SCOPE).with_display(display)
     }
 }

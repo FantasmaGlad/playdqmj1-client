@@ -350,6 +350,7 @@ fn measured_platform() -> PlatformReport {
             height: 720,
             dpi_scale: 1.0,
         }),
+        refresh_mhz: Some(59_951),
         memory_bytes: Some(33_554_432),
     }
 }
@@ -463,6 +464,7 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"vsync_mode\":\"unlocked\"",
         "\"ds_frames_dropped\":3",
         "\"present_mode\":\"fifo\"",
+        "\"refresh_hz\":59.951",
         "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
         "\"acquire_wait_ms\":14.500",
         "\"gpu_ms\":0.750",
@@ -593,6 +595,24 @@ fn a_time_below_the_clock_resolution_is_null_with_its_cause_and_never_zero() -> 
 }
 
 #[test]
+fn a_refresh_rate_the_system_left_unspecified_is_absent() -> Result<(), String> {
+    let mut snapshot = measured_snapshot(Ok(FULL_FPS));
+    for (mhz, expected) in [
+        (Some(143_998), Ok(143.998)),
+        (Some(1_001), Ok(1.001)),
+        (Some(1_000), Err(cause::NOT_REPORTED)),
+        (Some(0), Err(cause::NOT_REPORTED)),
+        (None, Err(cause::NOT_EXPOSED)),
+    ] {
+        snapshot.platform.refresh_mhz = mhz;
+        assert_eq!(snapshot.platform.refresh_hz(), expected, "{mhz:?}");
+        let gaps = assert_gaps_match_nulls(&snapshot.to_json())?;
+        assert_eq!(gaps, usize::from(expected.is_err()), "{mhz:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String> {
     let mut snap = measured_snapshot(Ok(FULL_FPS));
     snap.audio = Err(cause::NO_AUDIO_REPORT);
@@ -642,6 +662,7 @@ fn presented_report() -> PlatformReport {
             height: 720,
             dpi_scale: 1.0,
         }),
+        refresh_mhz: None,
         memory_bytes: Some(1 << 20),
     }
 }
