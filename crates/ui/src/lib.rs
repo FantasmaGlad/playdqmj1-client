@@ -7,6 +7,7 @@ pub mod frontend;
 pub mod home;
 pub mod menu;
 pub mod menu_layout;
+mod menu_values;
 pub mod overlay;
 pub mod painter;
 pub mod palette;

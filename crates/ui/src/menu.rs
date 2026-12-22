@@ -2,8 +2,7 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods, OptionCost, Reading, Words};
 use playdqmj1_engine::{
-    DrawnPicture, Key, KeyPress, MasterVolume, SettingChange, SettingKind, Settings, ValueId,
-    VsyncMode,
+    DrawnPicture, Key, KeyPress, MasterVolume, SettingChange, SettingKind, Settings, VsyncMode,
 };
 
 use crate::figures::Hundredths;
@@ -12,16 +11,15 @@ use crate::menu_layout::{
     MARKER_COLUMNS, MIN_COLUMNS, MenuLayout, NOTE_LINE, PICTURE_COLUMNS, SETTINGS_LINE,
     SETTINGS_LINES, TITLE_LINE,
 };
+use crate::menu_values::{RowValue, adjust, clipped, reshape, row_text};
 use crate::painter::{Painter, Rgba, columns_of};
 use crate::palette::{MUTED, TEXT};
-use crate::text_flow::first_line;
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
 const SELECT_HINT: &str = "Up/Down row  Left/Right value";
 const ROM_HINT: &str = "Up/Down row  Enter open a ROM";
 const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
-const NONE: &str = "n/a (no rom)";
 const NOT_MEASURED: &str = "not measured";
 const CPU_SCOPE: &str = "CPU: scene encoding";
 const FORMAT_NOTE: &str = "Shift+arrows set any x:y";
@@ -380,74 +378,4 @@ impl fmt::Display for Scaled {
         }
         f.pad(&format!("{} to {width}x{height}", picture.size()))
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum RowValue<'a> {
-    Setting(ValueId),
-    Tail(&'static str, &'a str),
-}
-
-impl fmt::Display for RowValue<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Setting(value) => value.fmt(f),
-            Self::Tail(gap, tail) => write!(f, "{gap}{tail}"),
-        }
-    }
-}
-
-fn row_text(row: MenuRow, view: MenuView<'_>, columns: usize) -> (&'static str, RowValue<'_>) {
-    match row {
-        MenuRow::Setting(kind) => {
-            let value = clipped(view.settings.value_label(kind), columns);
-            (kind.label(), RowValue::Setting(value))
-        }
-        MenuRow::Rom => ("ROM", clipped_tail(view.rom.unwrap_or(NONE), columns)),
-        MenuRow::Model => ("Model", clipped_tail(view.model.unwrap_or(NONE), columns)),
-        MenuRow::Music => ("Music", clipped_tail(view.music.unwrap_or(NONE), columns)),
-    }
-}
-
-fn clipped(value: ValueId, columns: usize) -> ValueId {
-    match value {
-        ValueId::Name(name) => ValueId::Name(first_line(name, columns)),
-        ValueId::Ratio(_) | ValueId::Rate(_) => value,
-    }
-}
-
-fn reshape(key: Key, settings: Settings) -> Option<SettingChange> {
-    let (width, height) = match key {
-        Key::Left => (-1, 0),
-        Key::Right => (1, 0),
-        Key::Up => (0, 1),
-        Key::Down => (0, -1),
-        _ => return None,
-    };
-    settings.reshaped(width, height)
-}
-
-fn adjust(key: Key, settings: Settings) -> Option<SettingChange> {
-    let change = match key {
-        Key::Left => -1,
-        Key::Right => 1,
-        Key::Up => 10,
-        Key::Down => -10,
-        _ => return None,
-    };
-    settings.limit.stepped(change).map(SettingChange::Limit)
-}
-
-fn clipped_tail(text: &str, columns: usize) -> RowValue<'_> {
-    const GAP: &str = "..";
-    let count = text.chars().count();
-    if count <= columns {
-        return RowValue::Tail("", text);
-    }
-    let skipped = count - columns.saturating_sub(GAP.len());
-    let start = text
-        .char_indices()
-        .nth(skipped)
-        .map_or(text.len(), |(index, _)| index);
-    RowValue::Tail(GAP, &text[start..])
 }

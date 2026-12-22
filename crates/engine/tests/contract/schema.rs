@@ -94,7 +94,7 @@ fn known_pattern_matches(pattern: &str, text: &str) -> bool {
             matches!(text, "ds" | "unlimited")
                 || rate.is_some_and(|n| (10..=9_999).contains(&n) && n.to_string() == text)
         }
-        _ => panic!("unsupported pattern {pattern}"),
+        _ => unreachable!("unsupported pattern {pattern}"),
     }
 }
 
