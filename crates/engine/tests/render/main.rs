@@ -8,6 +8,7 @@ mod recovery;
 mod reference;
 mod scene;
 mod skipping;
+mod supervision;
 mod support;
 mod surface;
 mod timing;

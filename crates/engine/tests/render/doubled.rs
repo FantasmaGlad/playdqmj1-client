@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use playdqmj1_engine::diagnostics::cause;
 use playdqmj1_engine::{
-    Display, DisplayMode, Instance, OutputMode, Overlays, PictureFormat, QualityPreset, Renderer,
-    Scene, SettingChange, SettingKind, Settings, Window, WindowFrame, screen_layout,
+    Display, DisplayMode, DisplayState, Instance, OutputMode, Overlays, PictureFormat,
+    QualityPreset, Renderer, Scene, SettingChange, SettingKind, Settings, Window, WindowFrame,
+    screen_layout,
 };
 use playdqmj1_gfx::{
     AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, TimingState, WindowSurface,
@@ -134,5 +135,27 @@ fn a_window_enlarged_in_high_is_never_doubled_nor_priced_doubled() -> Result<(),
     frame(&mut display, &scene, with(QualityPreset::Ultra));
     assert_eq!(display.output(), Some(window(4, 1)));
     assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn another_device_is_measured_like_the_first() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), SIZE)?;
+    let scene = weighing(&mut display, 0, 1)?;
+    settle(&mut display, &scene)?;
+    display.lose_device("the test");
+    display.acquire(0.0);
+    for _ in 0..MOST_FRAMES {
+        if display.state() == DisplayState::Ready {
+            break;
+        }
+        display.acquire(0.0);
+    }
+    let scene = weighing(&mut display, 0, 1)?;
+    frame(&mut display, &scene, with(QualityPreset::Ultra));
+    assert_eq!(display.output(), Some(window(4, 1)));
+    frame(&mut display, &scene, with(QualityPreset::Ultra));
+    assert_ne!(display.gpu_timing(), Some(TimingState::Idle));
     Ok(())
 }

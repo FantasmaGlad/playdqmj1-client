@@ -6,7 +6,7 @@ mod state;
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 
 use comparison::Comparisons;
-use lifecycle::{configure, open_surface};
+use lifecycle::{configure, open_window};
 
 use playdqmj1_gfx::{
     AdapterSummary, FilterMode, GpuContext, MaskImage, ModelId, OverlayQuad, SurfaceCounters,
@@ -146,7 +146,7 @@ impl Display {
             .renderer
             .as_ref()
             .ok_or(DisplayError::Unsupported("the gpu device is lost"))?;
-        let surface = open_surface(renderer, &source, size, self.config.unlocked)?;
+        let surface = open_window(renderer, window, (&source, size), self.config.unlocked)?;
         self.events.extend(surface.format_note());
         self.slot_mut(window).attach(source, size, surface);
         Ok(())

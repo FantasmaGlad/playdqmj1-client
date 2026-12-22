@@ -32,6 +32,7 @@ pub struct Screen {
     pub configurations: Cell<u32>,
     pub present_modes: RefCell<Vec<wgpu::PresentMode>>,
     pub texture: RefCell<Option<wgpu::Texture>>,
+    pub format: Cell<Option<wgpu::TextureFormat>>,
 }
 
 #[derive(Debug)]
@@ -44,7 +45,7 @@ impl Swapchain for SimulatedSwapchain {
 
     fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
         wgpu::SurfaceCapabilities {
-            formats: vec![FORMAT],
+            formats: vec![self.0.format.get().unwrap_or(FORMAT)],
             present_modes: [wgpu::PresentMode::Fifo]
                 .into_iter()
                 .chain(self.0.present_modes.borrow().iter().copied())
