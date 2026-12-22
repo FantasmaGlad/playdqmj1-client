@@ -136,17 +136,16 @@ mod tests {
     const INFO_PLIST: &str = include_str!("../../../packaging/macos/Info.plist");
 
     #[test]
-    fn the_packaging_files_name_this_application_and_this_version() {
-        let version = env!("CARGO_PKG_VERSION");
+    fn the_packaging_files_name_this_application_and_take_its_version_from_the_build() {
         for (file, expected) in [
             (DESKTOP_ENTRY, format!("StartupWMClass={APPLICATION_ID}")),
             (METAINFO, format!("<id>{APPLICATION_ID}</id>")),
             (METAINFO, format!(">{APPLICATION_ID}.desktop</launchable>")),
             (INFO_PLIST, format!("<string>{APPLICATION_ID}</string>")),
-            (INFO_PLIST, format!("<string>{version}</string>")),
         ] {
             assert!(file.contains(&expected), "{expected}");
         }
+        assert_eq!(INFO_PLIST.matches("<string>@VERSION@</string>").count(), 2);
     }
 
     #[test]
