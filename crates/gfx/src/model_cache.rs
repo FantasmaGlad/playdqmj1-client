@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::context::GpuContext;
-use crate::gpu_model::GpuModel;
+use crate::gpu_model::{GpuModel, UpscaleBudget};
 use crate::gpu_texture::TextureCache;
 use crate::model::{MaterialTexture, ModelMesh};
 use crate::pipeline::{DsPipeline, FilterMode};
@@ -55,7 +55,7 @@ impl ModelCache {
             borrowed: [false; FilterMode::ALL.len()],
         };
         self.entries.insert(id, entry);
-        self.evict();
+        self.make_room(0);
     }
 
     pub const fn begin_frame(&mut self) {
@@ -126,8 +126,8 @@ impl ModelCache {
         pipeline: &mut DsPipeline,
         ids: impl Iterator<Item = ModelId> + Clone,
     ) {
-        if !self.is_detailed(ids.clone()) && self.upscale(ctx, pipeline, ids) {
-            self.evict();
+        if !self.is_detailed(ids.clone()) {
+            self.upscale(ctx, pipeline, ids);
         }
     }
 
@@ -141,24 +141,38 @@ impl ModelCache {
         ctx: &GpuContext,
         pipeline: &mut DsPipeline,
         ids: impl Iterator<Item = ModelId>,
-    ) -> bool {
+    ) {
         let descriptor = wgpu::CommandEncoderDescriptor {
             label: Some("ds_texture_upscale"),
         };
         let mut encoder = ctx.device.create_command_encoder(&descriptor);
         let mut cost = UPSCALE_COST_PER_FRAME;
         for id in ids {
-            let model = self.entries.get_mut(&id);
-            if let Some(model) = model.and_then(|entry| entry.model.as_mut()) {
-                let shared = (&mut *pipeline, &mut self.textures);
-                model.upscale_textures(ctx, shared, &mut encoder, &mut cost);
+            let waiting = self.get(id).filter(|model| !model.is_detailed());
+            let Some(missing) = waiting.map(|model| model.missing_bytes(&self.textures)) else {
+                continue;
+            };
+            self.make_room(missing);
+            let mut budget = UpscaleBudget {
+                cost,
+                bytes: BUDGET_BYTES.saturating_sub(self.bytes()),
+                may_grow: self.entries.values().any(|e| e.last_used < self.frame),
+            };
+            let entry = self.entries.get_mut(&id);
+            let Some(model) = entry.and_then(|entry| entry.model.as_mut()) else {
+                continue;
+            };
+            let shared = (&mut *pipeline, &mut self.textures);
+            model.upscale_textures(ctx, shared, &mut encoder, &mut budget);
+            cost = budget.cost;
+            let over = model.over_budget();
+            if over > 0 && model.is_detailed() {
+                ctx.errors.push(over_budget(id, over));
             }
         }
-        let upscaled = cost < UPSCALE_COST_PER_FRAME;
-        if upscaled {
+        if cost < UPSCALE_COST_PER_FRAME {
             ctx.queue.submit([encoder.finish()]);
         }
-        upscaled
     }
 
     pub fn get(&self, id: ModelId) -> Option<&GpuModel> {
@@ -182,8 +196,8 @@ impl ModelCache {
         models.map(GpuModel::buffer_bytes).sum::<u64>() + self.textures.bytes()
     }
 
-    fn evict(&mut self) {
-        while self.bytes() > BUDGET_BYTES {
+    fn make_room(&mut self, bytes: u64) {
+        while self.bytes() + bytes > BUDGET_BYTES {
             let idle = self
                 .entries
                 .iter()
@@ -197,4 +211,12 @@ impl ModelCache {
             self.textures.drop_unused();
         }
     }
+}
+
+fn over_budget(id: ModelId, materials: usize) -> String {
+    let (ModelId { rom, index }, budget) = (id, BUDGET_BYTES >> 20);
+    format!(
+        "model {index} of rom {rom}: {materials} materials without an upscaled texture, \
+         the models would take more than {budget} MiB"
+    )
 }

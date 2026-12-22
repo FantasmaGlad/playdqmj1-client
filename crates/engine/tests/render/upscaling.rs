@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::{
-    Display, Instance, Overlays, QualityPreset, Scene, SettingChange, Settings,
+    Display, Instance, LoadedModel, Overlays, QualityPreset, Scene, SettingChange, Settings,
 };
 use playdqmj1_gfx::{
     AdapterChoice, AddressMode, DsPipeline, FilterMode, GpuContext, GpuModel, Mat4, ModelId,
-    TextureCache, wgpu,
+    TextureCache, UpscaleBudget, wgpu,
 };
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
@@ -156,10 +156,14 @@ fn textures_are_upscaled_only_once_the_detailed_filter_is_set() -> Result<(), St
         if let Some(filter) = filter {
             model.add_filter(&ctx, &mut pipeline, filter);
         }
-        let mut cost = COST;
+        let mut budget = UpscaleBudget {
+            cost: COST,
+            bytes: u64::MAX,
+            may_grow: false,
+        };
         let shared = (&mut pipeline, &mut cache);
-        model.upscale_textures(&ctx, shared, &mut encoder, &mut cost);
-        assert_eq!(cost < COST, upscales, "{filter:?}");
+        model.upscale_textures(&ctx, shared, &mut encoder, &mut budget);
+        assert_eq!(budget.cost < COST, upscales, "{filter:?}");
         let bound = |filter| model.material_group(0, filter).is_some();
         assert!(filter.is_none_or(bound), "{filter:?}");
         assert_eq!(FilterMode::ALL.into_iter().any(bound), filter.is_some());
@@ -191,5 +195,63 @@ fn textures_are_upscaled_over_several_frames_and_once() -> Result<(), String> {
     }
     let first = textures[0];
     assert_eq!(textures, [0, 1, 2, 3, 3, 3].map(|more| first + more));
+    Ok(())
+}
+
+const LARGE: u16 = 512;
+const MODES: [AddressMode; 3] = [AddressMode::Clamp, AddressMode::Repeat, AddressMode::Mirror];
+
+fn every_way_to_repeat(index: u32, count: usize) -> Result<LoadedModel, String> {
+    let pixels = vec![255; usize::from(LARGE) * usize::from(LARGE) * 4];
+    let quads: Vec<Quad> = (0..count)
+        .map(|n| {
+            let mut quad = Quad::plain(WHITE, 31);
+            quad.material.address_s = MODES[n / 3];
+            quad.material.address_t = MODES[n % 3];
+            quad.texture = Some(texture(index as usize, LARGE, &pixels));
+            quad
+        })
+        .collect();
+    model(&quads)
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn upscaled_copies_stop_at_the_memory_of_the_models_and_say_so() -> Result<(), String> {
+    const BUDGET: u64 = 128 << 20;
+    let copy: u64 = (0..12)
+        .map(|level| (2_048 >> level) * (2_048 >> level) * 4)
+        .sum();
+    let mut display = display(&Rc::new(Screen::default()), (64, 48))?;
+    let bytes = |display: &Display| display.report().map_or(0, |r| r.memory.allocated_bytes);
+    let mut scene = scene(Some(camera(4.0)), None);
+    for (index, ways, copies) in [(0, 9, 5), (1, 5, 5), (2, 1, 1)] {
+        let id = ModelId { rom: 1, index };
+        display.insert_model(id, &every_way_to_repeat(index, ways)?);
+        scene.instances = vec![Instance::new(id, Mat4::IDENTITY)];
+        let mut most = 0;
+        for _ in 0..12 {
+            display.acquire(16.0);
+            let stats = display.render(&scene, Settings::default(), Overlays::default());
+            assert_eq!(
+                stats.scene.map(|scene| scene.triangles),
+                Some(2 * ways as u32)
+            );
+            most = most.max(bytes(&display));
+        }
+        assert!(most < BUDGET + (1 << 20), "{index}: {most}");
+        assert!(
+            bytes(&display) > copies * copy,
+            "{index}: {}",
+            bytes(&display)
+        );
+        let expected = (ways as u64 > copies).then(|| {
+            String::from(
+                "model 0 of rom 1: 4 materials without an upscaled texture, \
+                 the models would take more than 128 MiB",
+            )
+        });
+        assert_eq!(display.take_events(), Vec::from_iter(expected), "{index}");
+    }
     Ok(())
 }

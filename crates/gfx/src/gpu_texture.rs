@@ -24,10 +24,12 @@ pub struct TextureKey {
     pub id: TextureId,
 }
 
+pub type UpscaledKey = (TextureKey, AddressMode, AddressMode);
+
 #[derive(Debug)]
 pub struct TextureCache {
     textures: HashMap<TextureKey, Rc<GpuTexture>>,
-    upscaled: HashMap<(TextureKey, AddressMode, AddressMode), Rc<GpuTexture>>,
+    upscaled: HashMap<UpscaledKey, Rc<GpuTexture>>,
     white: Rc<GpuTexture>,
 }
 
@@ -64,14 +66,14 @@ impl TextureCache {
         Rc::clone(cached)
     }
 
-    pub fn upscaled(
-        &mut self,
-        key: TextureKey,
-        address: (AddressMode, AddressMode),
-        create: impl FnOnce() -> GpuTexture,
-    ) -> Rc<GpuTexture> {
-        let entry = self.upscaled.entry((key, address.0, address.1));
-        Rc::clone(entry.or_insert_with(|| Rc::new(create())))
+    pub fn upscaled(&self, key: UpscaledKey) -> Option<Rc<GpuTexture>> {
+        self.upscaled.get(&key).map(Rc::clone)
+    }
+
+    pub fn insert_upscaled(&mut self, key: UpscaledKey, texture: GpuTexture) -> Rc<GpuTexture> {
+        let texture = Rc::new(texture);
+        self.upscaled.insert(key, Rc::clone(&texture));
+        texture
     }
 
     pub fn drop_unused(&mut self) {

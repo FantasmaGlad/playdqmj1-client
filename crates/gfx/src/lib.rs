@@ -22,8 +22,8 @@ pub use context::{
     AdapterChoice, AdapterSummary, ContextError, GpuContext, SystemDisplay, backend_id,
 };
 pub use errors::ErrorQueue;
-pub use gpu_model::{DrawStats, GpuDraw, GpuModel};
-pub use gpu_texture::{GpuTexture, TextureCache, TextureKey};
+pub use gpu_model::{DrawStats, GpuDraw, GpuModel, UpscaleBudget};
+pub use gpu_texture::{GpuTexture, TextureCache, TextureKey, UpscaledKey};
 pub use math::{Mat4, Vec3};
 pub use model::{
     AddressMode, Bounds, CullMode, Draw, MAX_MODEL_COMMANDS, MAX_MODEL_MATRICES, MAX_MODEL_TEXELS,
@@ -48,5 +48,5 @@ pub use targets::{MSAA_SAMPLES, SceneTarget, TargetSpec, supports_multisampling}
 pub use timing::{
     GpuTimer, IntervalTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms,
 };
-pub use upscale::{UPSCALE_SHADER_WGSL, Upscaler};
+pub use upscale::{UPSCALE_SHADER_WGSL, UpscaledSize, Upscaler};
 pub use wgpu;

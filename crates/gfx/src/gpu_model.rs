@@ -1,7 +1,8 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::context::GpuContext;
-use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey};
+use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey, UpscaledKey};
 use crate::model::{
     AddressMode, CullMode, Draw, MaterialState, MaterialTexture, ModelMesh, OPAQUE_ALPHA, Skeleton,
 };
@@ -9,6 +10,7 @@ use crate::pipeline::{
     COLOR_TEXEL_BYTES, DsPipeline, FilterMode, MATERIAL_STRIDE, MaterialUniforms, Phase,
     PipelineKey, SamplerKey,
 };
+use crate::upscale::UpscaledSize;
 
 const MIN_UPSCALE_COST: u64 = 1 << 15;
 
@@ -31,11 +33,25 @@ impl GpuDraw {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpscaleBudget {
+    pub cost: u64,
+    pub bytes: u64,
+    pub may_grow: bool,
+}
+
+#[derive(Debug)]
+enum Detail {
+    Waiting,
+    Upscaled(Rc<GpuTexture>),
+    OverBudget,
+}
+
 #[derive(Debug)]
 struct GpuMaterial {
     key: Option<TextureKey>,
     texture: Rc<GpuTexture>,
-    upscaled: Option<Rc<GpuTexture>>,
+    detail: Detail,
     address_s: AddressMode,
     address_t: AddressMode,
 }
@@ -49,10 +65,15 @@ impl GpuMaterial {
         Self {
             key,
             texture,
-            upscaled: None,
+            detail: Detail::Waiting,
             address_s: material.map_or(AddressMode::Clamp, |m| m.address_s),
             address_t: material.map_or(AddressMode::Clamp, |m| m.address_t),
         }
+    }
+
+    fn waiting(&self) -> Option<UpscaledKey> {
+        let key = self.key?;
+        matches!(self.detail, Detail::Waiting).then_some((key, self.address_s, self.address_t))
     }
 }
 
@@ -134,7 +155,7 @@ impl GpuModel {
         self.groups[filter.index()] = Vec::new();
         if filter == FilterMode::Detailed {
             for material in &mut self.materials {
-                material.upscaled = None;
+                material.detail = Detail::Waiting;
             }
         }
     }
@@ -144,7 +165,25 @@ impl GpuModel {
             && self
                 .materials
                 .iter()
-                .all(|material| material.key.is_none() || material.upscaled.is_some())
+                .all(|material| material.waiting().is_none())
+    }
+
+    pub fn over_budget(&self) -> usize {
+        let materials = self.materials.iter();
+        materials
+            .filter(|material| matches!(material.detail, Detail::OverBudget))
+            .count()
+    }
+
+    pub fn missing_bytes(&self, cache: &TextureCache) -> u64 {
+        let mut counted = HashSet::new();
+        let missing = self.materials.iter().filter(|material| {
+            let key = material.waiting();
+            key.is_some_and(|key| cache.upscaled(key).is_none() && counted.insert(key))
+        });
+        missing
+            .map(|material| UpscaledSize::of(&material.texture).bytes())
+            .sum()
     }
 
     fn bind(
@@ -155,9 +194,9 @@ impl GpuModel {
         filter: FilterMode,
     ) -> wgpu::BindGroup {
         let material = &self.materials[index];
-        let (texture, filter) = match (filter, &material.upscaled) {
-            (FilterMode::Detailed, Some(upscaled)) => (upscaled, filter),
-            (FilterMode::Detailed, None) => (&material.texture, FilterMode::LinearSmooth),
+        let (texture, filter) = match (filter, &material.detail) {
+            (FilterMode::Detailed, Detail::Upscaled(upscaled)) => (upscaled, filter),
+            (FilterMode::Detailed, _) => (&material.texture, FilterMode::LinearSmooth),
             _ => (&material.texture, filter),
         };
         let sampler = pipeline.sampler(
@@ -197,33 +236,43 @@ impl GpuModel {
         ctx: &GpuContext,
         (pipeline, cache): (&mut DsPipeline, &mut TextureCache),
         encoder: &mut wgpu::CommandEncoder,
-        cost: &mut u64,
+        budget: &mut UpscaleBudget,
     ) {
         if !self.has_filter(FilterMode::Detailed) {
             return;
         }
         for index in 0..self.materials.len() {
-            let material = &self.materials[index];
-            let (Some(key), None) = (material.key, &material.upscaled) else {
+            let Some(key) = self.materials[index].waiting() else {
                 continue;
             };
-            if *cost == 0 {
+            if budget.cost == 0 {
                 return;
             }
-            let address = (material.address_s, material.address_t);
-            let sampler = SamplerKey {
-                address_s: address.0,
-                address_t: address.1,
-                filter: FilterMode::NearestDs,
-            };
-            let source = Rc::clone(&material.texture);
-            let upscaled = cache.upscaled(key, address, || {
-                let sampler = pipeline.sampler(&ctx.device, sampler);
+            let source = Rc::clone(&self.materials[index].texture);
+            let upscaled = if let Some(known) = cache.upscaled(key) {
+                known
+            } else {
+                let bytes = UpscaledSize::of(&source).bytes();
+                if bytes > budget.bytes {
+                    if budget.may_grow {
+                        return;
+                    }
+                    self.materials[index].detail = Detail::OverBudget;
+                    continue;
+                }
+                budget.bytes -= bytes;
                 let texels = source.bytes / COLOR_TEXEL_BYTES;
-                *cost = cost.saturating_sub(texels.max(MIN_UPSCALE_COST));
-                pipeline.upscaler.upscale(ctx, encoder, &source, &sampler)
-            });
-            self.materials[index].upscaled = Some(upscaled);
+                budget.cost = budget.cost.saturating_sub(texels.max(MIN_UPSCALE_COST));
+                let sampler = SamplerKey {
+                    address_s: key.1,
+                    address_t: key.2,
+                    filter: FilterMode::NearestDs,
+                };
+                let sampler = pipeline.sampler(&ctx.device, sampler);
+                let copy = pipeline.upscaler.upscale(ctx, encoder, &source, &sampler);
+                cache.insert_upscaled(key, copy)
+            };
+            self.materials[index].detail = Detail::Upscaled(upscaled);
             let group = self.bind(ctx, pipeline, index, FilterMode::Detailed);
             self.groups[FilterMode::Detailed.index()][index] = group;
         }

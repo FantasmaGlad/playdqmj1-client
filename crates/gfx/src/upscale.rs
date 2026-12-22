@@ -7,6 +7,34 @@ pub const UPSCALE_SHADER_WGSL: &str = include_str!("upscale.wgsl");
 const FACTORS: [u32; 2] = [4, 2];
 const MAX_SIZE: u32 = 2_048;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpscaledSize {
+    width: u32,
+    height: u32,
+    levels: u32,
+}
+
+impl UpscaledSize {
+    pub fn of(source: &GpuTexture) -> Self {
+        let largest = source.width.max(source.height);
+        let factor = FACTORS
+            .into_iter()
+            .find(|factor| largest * factor <= MAX_SIZE)
+            .unwrap_or(1);
+        Self {
+            width: source.width * factor,
+            height: source.height * factor,
+            levels: (largest * factor).ilog2() + 1,
+        }
+    }
+
+    pub fn bytes(self) -> u64 {
+        let side = |size: u32, level: u32| u64::from((size >> level).max(1));
+        let texels = (0..self.levels).map(|n| side(self.width, n) * side(self.height, n));
+        texels.sum::<u64>() * COLOR_TEXEL_BYTES
+    }
+}
+
 #[derive(Debug)]
 pub struct Upscaler {
     enlarge: PresentPipeline,
@@ -32,14 +60,8 @@ impl Upscaler {
         source: &GpuTexture,
         sampler: &wgpu::Sampler,
     ) -> GpuTexture {
-        let largest = source.width.max(source.height);
-        let factor = FACTORS
-            .into_iter()
-            .find(|factor| largest * factor <= MAX_SIZE)
-            .unwrap_or(1);
-        let (width, height) = (source.width * factor, source.height * factor);
-        let levels = width.max(height).ilog2() + 1;
-        let texture = mipmapped(&ctx.device, (width, height), levels);
+        let size = UpscaledSize::of(source);
+        let texture = mipmapped(&ctx.device, size);
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -51,7 +73,7 @@ impl Upscaler {
             .enlarge
             .bind_sampled(&ctx.device, &source.view, sampler);
         fill(encoder, &level(0), &self.enlarge, &picture);
-        for index in 1..levels {
+        for index in 1..size.levels {
             let above = self
                 .halve
                 .bind(&ctx.device, &level(index - 1), Scaling::Average);
@@ -59,27 +81,22 @@ impl Upscaler {
         }
         GpuTexture {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            width,
-            height,
-            bytes: (0..levels)
-                .map(|level| {
-                    u64::from((width >> level).max(1)) * u64::from((height >> level).max(1))
-                })
-                .sum::<u64>()
-                * COLOR_TEXEL_BYTES,
+            width: size.width,
+            height: size.height,
+            bytes: size.bytes(),
         }
     }
 }
 
-fn mipmapped(device: &wgpu::Device, size: (u32, u32), levels: u32) -> wgpu::Texture {
+fn mipmapped(device: &wgpu::Device, size: UpscaledSize) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("ds_texture_upscaled"),
         size: wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
+            width: size.width,
+            height: size.height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: levels,
+        mip_level_count: size.levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: COLOR_TEXTURE_FORMAT,
