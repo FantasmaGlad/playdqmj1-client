@@ -9,8 +9,9 @@ use playdqmj1_gfx::{AddressMode, Mat4, ModelId, OverlayQuad, Vec3};
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
 use crate::support::{Picture, Screen, display, picture};
 
-const ROUNDING: u8 = 2;
-const MAX_MOVED_EDGE_PIXELS: usize = 24;
+const FARTHEST_PIXEL: u8 = 8;
+const BLOCK: usize = 4;
+const FARTHEST_BLOCK: u32 = 2 * (BLOCK * BLOCK) as u32;
 
 fn checker() -> Vec<u8> {
     let texels = (0..8u8).flat_map(|y| (0..8u8).map(move |x| (x, y)));
@@ -136,20 +137,21 @@ fn encoded(picture: &Picture) -> Vec<u8> {
     bytes
 }
 
-fn moved_pixels(actual: &[u8], expected: &[u8], pixels: usize) -> Option<usize> {
+fn distance(actual: &[u8], expected: &[u8], width: usize) -> Option<(u8, u32)> {
     if actual.len() != expected.len() {
         return None;
     }
-    let start = actual.len() - pixels * 3;
-    let pairs = actual[start..].iter().zip(&expected[start..]);
-    let far: Vec<bool> = pairs.map(|(a, b)| a.abs_diff(*b) > ROUNDING).collect();
-    Some(
-        far.as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|far| far.contains(&true))
-            .count(),
-    )
+    let rows = actual.len() / 3 / width;
+    let mut blocks = vec![[0_i32; 3]; width.div_ceil(BLOCK) * rows.div_ceil(BLOCK)];
+    let mut pixel = 0;
+    for (index, (a, b)) in actual.iter().zip(expected).enumerate() {
+        let (x, y) = (index / 3 % width, index / 3 / width);
+        let block = &mut blocks[y / BLOCK * width.div_ceil(BLOCK) + x / BLOCK];
+        block[index % 3] += i32::from(*a) - i32::from(*b);
+        pixel = pixel.max(a.abs_diff(*b));
+    }
+    let sums = blocks.iter().flatten().map(|sum| sum.unsigned_abs());
+    Some((pixel, sums.max().unwrap_or(0)))
 }
 
 fn matches_reference(quality: QualityPreset) -> Result<(), String> {
@@ -158,21 +160,43 @@ fn matches_reference(quality: QualityPreset) -> Result<(), String> {
     let actual = encoded(&picture);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/render/reference");
     let expected = std::fs::read(folder.join(&name)).map_err(|err| err.to_string());
-    let moved = expected
-        .as_ref()
-        .ok()
-        .and_then(|expected| moved_pixels(&actual, expected, picture.pixels.len()));
-    if moved.is_some_and(|moved| moved <= MAX_MOVED_EDGE_PIXELS) {
+    let colors = actual.len() - picture.pixels.len() * 3;
+    let far = expected.as_ref().ok().and_then(|expected| {
+        let same_size = expected.get(..colors)? == &actual[..colors];
+        let width = picture.width as usize;
+        same_size.then(|| distance(&actual[colors..], &expected[colors..], width))?
+    });
+    if far.is_some_and(|(pixel, block)| pixel <= FARTHEST_PIXEL && block <= FARTHEST_BLOCK) {
         return Ok(());
     }
     let written = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&name);
     std::fs::write(&written, actual).map_err(|err| err.to_string())?;
-    let cause = match (expected, moved) {
+    let cause = match (expected, far) {
         (Err(err), _) => err,
         (_, None) => String::from("the size differs"),
-        (_, Some(moved)) => format!("{moved} pixels differ"),
+        (_, Some((pixel, block))) => {
+            format!("a pixel is {pixel} levels away, the sum of a block {block}")
+        }
     };
     Err(format!("{name}: {cause}, drawn as {}", written.display()))
+}
+
+#[test]
+fn a_scattered_rounding_is_near_and_a_shade_or_a_lost_pixel_is_far() {
+    let (width, height) = (16, 8);
+    let plain = vec![100; width * height * 3];
+    let near = |changed: &[u8]| {
+        let far = distance(changed, &plain, width);
+        far.is_some_and(|(pixel, block)| pixel <= FARTHEST_PIXEL && block <= FARTHEST_BLOCK)
+    };
+    let rounded = (0..plain.len()).map(|n| if n % 2 == 0 { 104 } else { 96 });
+    assert!(near(&rounded.collect::<Vec<u8>>()));
+    let shaded = |by: u8| plain.iter().map(|level| level + by).collect::<Vec<u8>>();
+    assert!(near(&shaded(2)) && !near(&shaded(3)));
+    let mut lost = plain.clone();
+    lost[3 * width + 5] = 91;
+    assert!(!near(&lost));
+    assert_eq!(distance(&plain[3..], &plain, width), None);
 }
 
 #[test]
