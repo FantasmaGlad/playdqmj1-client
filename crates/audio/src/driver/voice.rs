@@ -146,6 +146,13 @@ impl Voice {
         self.active && self.envelope.stage() != Stage::Release
     }
 
+    pub fn wave(&self) -> Option<WaveRef> {
+        match self.source {
+            Source::Wave(source) if self.active => Some(source.wave),
+            _ => None,
+        }
+    }
+
     pub fn loudness(&self) -> u16 {
         let [volume, divider] = self.level.to_le_bytes();
         u16::from(volume) << 4 >> DIVIDER_SHIFTS[usize::from(divider & 3)]

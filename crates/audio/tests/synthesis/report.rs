@@ -1,9 +1,9 @@
-use playdqmj1_audio::{AudioRates, MasterVolume, PlayerReport};
+use playdqmj1_audio::{AudioQuality, AudioRates, MasterVolume, PlayerReport};
 
 use crate::archive::Wave;
 use crate::{
-    ADPCM, BASE_KEY, NOISE_KIND, PCM8, PCM16, PSG_KIND, SAMPLE_RATE, WAVE_KIND, held_note, patch,
-    render, start,
+    ADPCM, BASE_KEY, NOISE_KIND, PCM8, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND,
+    held_note, patch, player_of, render, start,
 };
 
 const PCM_FLOAT_STEREO: u64 = 48_000 * 2 * 32;
@@ -12,15 +12,14 @@ fn looped(encoding: u8, bytes: usize) -> Wave {
     Wave {
         encoding,
         loops: true,
-        sample_rate: 24_000,
-        timer: 0,
+        timer: 698,
         loop_start: 1,
         data: vec![0; bytes],
     }
 }
 
-fn rates(kind: u8, note: u8, wave: Wave) -> Option<AudioRates> {
-    let mut player = start(&held_note(note), &[patch(kind)], &[wave]);
+fn rates(quality: AudioQuality, kind: u8, note: u8, wave: Wave) -> Option<AudioRates> {
+    let mut player = player_of(quality, &held_note(note), &[patch(kind)], &[wave]);
     render(&mut player, 4_096);
     let earlier = player.report();
     render(&mut player, 48_000);
@@ -29,25 +28,25 @@ fn rates(kind: u8, note: u8, wave: Wave) -> Option<AudioRates> {
 
 #[test]
 fn source_rate_counts_the_wave_bits_the_voices_walk() {
-    let expected = |source| {
-        Some(AudioRates {
-            output_bits_per_second: PCM_FLOAT_STEREO,
-            source_bits_per_second: source,
-        })
-    };
     let adpcm = || looped(ADPCM, 4 + 64);
-    assert_eq!(rates(WAVE_KIND, BASE_KEY, adpcm()), expected(96_000));
-    assert_eq!(rates(WAVE_KIND, BASE_KEY + 12, adpcm()), expected(192_000));
-    assert_eq!(
-        rates(WAVE_KIND, BASE_KEY, looped(PCM8, 64)),
-        expected(192_000)
-    );
-    assert_eq!(
-        rates(WAVE_KIND, BASE_KEY, looped(PCM16, 64)),
-        expected(384_000)
-    );
-    assert_eq!(rates(PSG_KIND, BASE_KEY, adpcm()), expected(0));
-    assert_eq!(rates(NOISE_KIND, BASE_KEY, adpcm()), expected(0));
+    for (kind, note, wave, bits, timer) in [
+        (WAVE_KIND, BASE_KEY, adpcm(), 4, 698),
+        (WAVE_KIND, BASE_KEY + 12, adpcm(), 4, 349),
+        (WAVE_KIND, BASE_KEY, looped(PCM8, 64), 8, 698),
+        (WAVE_KIND, BASE_KEY, looped(PCM16, 64), 16, 698),
+        (PSG_KIND, BASE_KEY, adpcm(), 0, 698),
+        (NOISE_KIND, BASE_KEY, adpcm(), 0, 698),
+    ] {
+        for quality in QUALITIES {
+            let expected = 16_756_991 / timer * bits;
+            let Some(rates) = rates(quality, kind, note, wave.clone()) else {
+                unreachable!("the output made progress");
+            };
+            assert_eq!(rates.output_bits_per_second, PCM_FLOAT_STEREO);
+            let error = rates.source_bits_per_second.abs_diff(expected);
+            assert!(error <= bits, "{quality:?} {kind} {note}: {error}");
+        }
+    }
 }
 
 #[test]
@@ -56,12 +55,15 @@ fn a_wave_that_ends_counts_each_of_its_samples_once() {
         loops: false,
         ..looped(ADPCM, 4 + 52)
     };
-    let mut player = start(&held_note(BASE_KEY), &[patch(WAVE_KIND)], &[wave]);
-    render(&mut player, 48_000);
-    let metrics = player.report().metrics;
-    assert_eq!(metrics.map(|m| m.source_bits), Some(104 * 4));
-    assert_eq!(metrics.map(|m| m.frames_rendered), Some(48_000));
-    assert_eq!(metrics.map(|m| m.active_channels), Some(0));
+    for quality in QUALITIES {
+        let waves = [wave.clone()];
+        let mut player = player_of(quality, &held_note(BASE_KEY), &[patch(WAVE_KIND)], &waves);
+        render(&mut player, 48_000);
+        let metrics = player.report().metrics;
+        assert_eq!(metrics.map(|m| m.source_bits), Some(104 * 4));
+        assert_eq!(metrics.map(|m| m.frames_rendered), Some(48_000));
+        assert_eq!(metrics.map(|m| m.active_channels), Some(0));
+    }
 }
 
 #[test]

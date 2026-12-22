@@ -5,10 +5,9 @@ use playdqmj1_core::formats::audio::wave::PcmWave;
 
 use super::word;
 
-pub const LEAD: usize = 8;
-pub const TAIL: usize = 16;
+pub const LEAD: usize = 64;
+pub const TAIL: usize = 64;
 pub const WAVE_LEN: usize = 20;
-const PCM_ONE: f32 = 32_768.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveFormat {
@@ -66,7 +65,6 @@ pub struct Wave {
     pub timer: u16,
     pub format: WaveFormat,
     pub loops: bool,
-    pub sample_rate: u16,
 }
 
 impl Wave {
@@ -79,7 +77,6 @@ impl Wave {
             timer: swav.timer,
             format: WaveFormat::from_encoding(swav.encoding)?,
             loops: swav.loops,
-            sample_rate: swav.sample_rate.max(1),
         })
     }
 
@@ -92,7 +89,6 @@ impl Wave {
         out[14..16].copy_from_slice(&self.timer.to_le_bytes());
         out[16] = self.format.code();
         out[17] = u8::from(self.loops);
-        out[18..20].copy_from_slice(&self.sample_rate.to_le_bytes());
         out
     }
 
@@ -105,7 +101,6 @@ impl Wave {
             timer: u16::from_le_bytes([bytes[14], bytes[15]]),
             format: WaveFormat::from_code(bytes[16])?,
             loops: bytes[17] != 0,
-            sample_rate: u16::from_le_bytes([bytes[18], bytes[19]]),
         })
     }
 
@@ -129,7 +124,6 @@ impl Wave {
     pub(super) fn fits(&self, samples: usize) -> bool {
         let start = self.start as usize;
         self.is_playable()
-            && self.sample_rate > 0
             && start >= LEAD
             && start
                 .checked_add(self.len())
@@ -149,40 +143,5 @@ impl Wave {
             samples.extend([0; TAIL]);
         }
         Some(self)
-    }
-
-    pub fn bits_between(&self, start: usize, end: usize) -> u64 {
-        let end = if self.loops { end } else { end.min(self.len()) };
-        end.saturating_sub(start) as u64 * u64::from(self.format.source_bits())
-    }
-
-    pub fn view<'a>(&self, samples: &'a [[u8; 2]]) -> Option<WaveView<'a>> {
-        let start = self.start as usize;
-        Some(WaveView {
-            samples: samples.get(start..start.checked_add(self.len())?)?,
-            loop_start: self.loop_start(),
-            loops: self.loops,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct WaveView<'a> {
-    samples: &'a [[u8; 2]],
-    pub loop_start: usize,
-    pub loops: bool,
-}
-
-impl WaveView<'_> {
-    pub const fn len(&self) -> usize {
-        self.samples.len()
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.samples.is_empty()
-    }
-
-    pub fn at(&self, index: usize) -> f32 {
-        f32::from(i16::from_le_bytes(self.samples[index])) / PCM_ONE
     }
 }

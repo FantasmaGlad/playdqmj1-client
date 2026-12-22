@@ -1,6 +1,6 @@
 use alloc::sync::Arc;
 
-use crate::prepared::PreparedSequence;
+use crate::prepared::{PreparedSequence, Wave};
 
 pub const SEQUENCE_SLOTS: usize = 33;
 
@@ -30,6 +30,14 @@ impl Sounds {
 
     pub fn sequence(&self, slot: u8) -> Option<&PreparedSequence> {
         self.sequences.get(usize::from(slot))?.as_deref()
+    }
+
+    pub fn wave(&self, at: WaveRef) -> Option<Wave> {
+        self.sequence(at.slot)?.wave(at.index)
+    }
+
+    pub fn samples(&self, slot: u8) -> &[[u8; 2]] {
+        self.sequence(slot).map_or(&[], PreparedSequence::samples)
     }
 
     pub fn insert(&mut self, sequence: Arc<PreparedSequence>) -> Option<u8> {

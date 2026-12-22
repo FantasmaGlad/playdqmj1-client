@@ -1,6 +1,8 @@
 pub mod clock;
 mod commands;
+mod control;
 pub mod envelope;
+mod fade;
 mod modulation;
 pub mod pitch;
 mod player;
@@ -13,6 +15,7 @@ mod track;
 mod voice;
 mod voices;
 
+pub use control::Control;
 pub use player::{PLAYERS, Setup};
 pub use registers::{CHANNELS, Channel, Format, RegisterWrite, Registers};
 pub use sequencer::{FETCHES_PER_TICK, Tally};
@@ -57,6 +60,11 @@ impl Driver {
 
     pub const fn tally(&self) -> Tally {
         self.shared.tally
+    }
+
+    pub fn uses(&self, slot: u8) -> bool {
+        let mut players = self.players.iter();
+        players.any(|player| player.active && player.slot == slot) || self.voices.uses(slot)
     }
 
     pub fn is_active(&self, player: usize) -> bool {

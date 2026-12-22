@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use playdqmj1_audio::PreparedSequence;
+use playdqmj1_audio::driver::clock::TICK_CYCLES;
 use playdqmj1_audio::driver::{Driver, RegisterWrite, Setup};
+use playdqmj1_audio::render::{Clock, ConsoleMixer};
 use playdqmj1_audio::sounds::Sounds;
 use playdqmj1_core::nds::digest::sha256;
 
@@ -22,9 +24,29 @@ pub struct Bench {
     sounds: Sounds,
     ticks: u32,
     pub records: Vec<u8>,
+    stream: Option<Stream>,
+}
+
+#[derive(Debug)]
+struct Stream {
+    mixer: ConsoleMixer,
+    tick: u64,
+    samples: Vec<[i16; 2]>,
 }
 
 impl Bench {
+    fn with_stream(units_per_cycle: u32) -> Self {
+        let tick = u64::from(TICK_CYCLES) * u64::from(units_per_cycle);
+        Self {
+            stream: Some(Stream {
+                mixer: ConsoleMixer::new(Clock::new(units_per_cycle), tick),
+                tick,
+                samples: Vec::new(),
+            }),
+            ..Self::default()
+        }
+    }
+
     pub fn play(
         &mut self,
         player: usize,
@@ -54,6 +76,20 @@ impl Bench {
                 records.extend(u16::from(write.size).to_le_bytes());
                 records.extend(write.value.to_le_bytes());
             });
+            if let Some(stream) = &mut self.stream {
+                stream.mixer.follow(self.driver.registers(), &self.sounds);
+                let samples = &mut stream.samples;
+                stream.mixer.mix(&self.sounds, stream.tick, samples);
+            }
+        }
+    }
+
+    fn stream_trace(&self) -> Trace {
+        let samples = self.stream.iter().flat_map(|stream| &stream.samples);
+        let bytes: Vec<u8> = samples.flatten().flat_map(|v| v.to_le_bytes()).collect();
+        Trace {
+            writes: bytes.len() / 4,
+            digest: digest(&bytes),
         }
     }
 
@@ -100,12 +136,27 @@ pub struct Piece {
 impl Piece {
     pub fn run(text: &str) -> Result<(Trace, Trace), String> {
         let mut piece = Self::default();
+        let expected = piece.play_until(text, "expect")?;
+        Ok((piece.bench.trace(), expected))
+    }
+
+    pub fn stream(text: &str, units_per_cycle: u32) -> Result<(Trace, Trace), String> {
+        let mut piece = Self {
+            bench: Bench::with_stream(units_per_cycle),
+            ..Self::default()
+        };
+        let expected = piece.play_until(text, "stream")?;
+        Ok((piece.bench.stream_trace(), expected))
+    }
+
+    fn play_until(&mut self, text: &str, reference: &str) -> Result<Trace, String> {
         for line in text.lines().filter(|line| !line.is_empty()) {
-            if let Some(expected) = piece.follow(line).map_err(|e| format!("{e}: {line}"))? {
-                return Ok((piece.bench.trace(), expected));
+            let expected = self.follow(line).map_err(|e| format!("{e}: {line}"))?;
+            if let Some(expected) = expected.filter(|_| line.starts_with(reference)) {
+                return Ok(expected);
             }
         }
-        Err(String::from("the expected trace is missing"))
+        Err(format!("the {reference} line is missing"))
     }
 
     pub fn follow(&mut self, line: &str) -> Result<Option<Trace>, String> {
@@ -119,7 +170,7 @@ impl Piece {
             "stop" => driver.stop(number(&mut words)?),
             "pause" => driver.pause(number(&mut words)?, number::<u8>(&mut words)? != 0),
             "attenuate" => driver.attenuate(number(&mut words)?, number(&mut words)?),
-            "expect" => {
+            "expect" | "stream" => {
                 return Ok(Some(Trace {
                     writes: number(&mut words)?,
                     digest: words.next().unwrap_or_default().to_owned(),
@@ -135,13 +186,14 @@ impl Piece {
         let loops = number::<u8>(words)? != 0;
         let (timer, loop_start) = (number(words)?, number(words)?);
         let length = number::<usize>(words)?;
+        let mut data = hexadecimal(words.next().unwrap_or_default())?;
+        data.resize((usize::from(loop_start) + length) * 4, 0);
         self.waves.push(Wave {
             encoding,
             loops,
-            sample_rate: 1,
             timer,
             loop_start,
-            data: vec![0; (usize::from(loop_start) + length) * 4],
+            data,
         });
         Ok(())
     }

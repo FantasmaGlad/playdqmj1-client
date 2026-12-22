@@ -3,13 +3,14 @@ mod driver;
 mod extract;
 mod mixing;
 mod report;
+mod spectrum;
 mod trace;
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use playdqmj1_audio::{
-    AudioCommand, AudioPlayer, ExtractError, PreparedSequence, extract_sequence,
+    AudioCommand, AudioPlayer, AudioQuality, ExtractError, PreparedSequence, extract_sequence,
 };
 use playdqmj1_core::formats::audio::Sdat;
 
@@ -23,9 +24,29 @@ const ADPCM: u8 = 2;
 const WAVE_KIND: u8 = 1;
 const PSG_KIND: u8 = 2;
 const NOISE_KIND: u8 = 3;
+const CHANNEL_CLOCK_HZ: f64 = 16_756_991.0;
+const QUALITIES: [AudioQuality; 3] = [
+    AudioQuality::Classic,
+    AudioQuality::High,
+    AudioQuality::Ultra,
+];
+
+fn timer_of(hertz: f64) -> u16 {
+    (CHANNEL_CLOCK_HZ / hertz).round() as u16
+}
 
 fn start(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> AudioPlayer {
+    player_of(AudioQuality::Ultra, bytecode, patches, waves)
+}
+
+fn player_of(
+    quality: AudioQuality,
+    bytecode: &[u8],
+    patches: &[Patch],
+    waves: &[Wave],
+) -> AudioPlayer {
     let mut player = AudioPlayer::new(SAMPLE_RATE);
+    player.apply(AudioCommand::SetQuality(quality));
     match extract(&archive::sdat(bytecode, patches, waves), 0) {
         Ok(sequence) => assert_eq!(player.apply(AudioCommand::Play(Arc::new(sequence))), None),
         Err(err) => unreachable!("the generated archive must be valid: {err}"),

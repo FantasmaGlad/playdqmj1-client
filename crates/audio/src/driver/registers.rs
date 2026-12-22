@@ -1,9 +1,11 @@
 use super::clock::{CHANNEL_CLOCK_CYCLES, TICK_CYCLES};
+use super::tables::DIVIDER_SHIFTS;
 use crate::sounds::WaveRef;
 
 pub const CHANNELS: usize = 16;
 const BUSY: u32 = 1 << 31;
 const WRITABLE: u32 = 0xFF7F_837F;
+const MIX: u32 = 0x007F_037F;
 const LENGTH_WORDS: u32 = 0x003F_FFFF;
 const ONE_SHOT: u32 = 2;
 
@@ -108,12 +110,16 @@ impl Channel {
         (self.control & 0x7F) as u8
     }
 
-    pub const fn divider(&self) -> usize {
-        (self.control >> 8 & 3) as usize
+    pub const fn divider_shift(&self) -> u32 {
+        DIVIDER_SHIFTS[(self.control >> 8 & 3) as usize]
     }
 
     pub const fn pan(&self) -> u8 {
         (self.control >> 16 & 0x7F) as u8
+    }
+
+    pub const fn mix(&self) -> u32 {
+        self.control & MIX
     }
 
     pub const fn duty(&self) -> u8 {

@@ -22,6 +22,10 @@ impl SlotList {
         self.as_slice().first().copied().map(usize::from)
     }
 
+    pub fn push(&mut self, slot: u8) {
+        self.insert(usize::from(self.len), slot);
+    }
+
     pub fn insert(&mut self, at: usize, slot: u8) {
         let len = usize::from(self.len);
         if len < CAPACITY && at <= len {

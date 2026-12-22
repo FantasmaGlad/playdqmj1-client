@@ -2,11 +2,11 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::channel::AudioQuality;
-use crate::mixer::DsSynth;
 use crate::output::OutputReport;
 use crate::prepared::PreparedSequence;
+use crate::quality::AudioQuality;
 use crate::report::{PlayerReport, quality_code, quality_of};
+use crate::synth::Synth;
 use crate::volume::{MasterVolume, VolumeRamp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,18 +45,20 @@ impl AudioCommand {
 
 #[derive(Debug)]
 pub struct AudioPlayer {
-    synth: DsSynth,
+    synth: Synth,
     volume: VolumeRamp,
     started: bool,
+    refused: u32,
 }
 
 impl AudioPlayer {
     pub fn new(sample_rate: u32) -> Self {
-        let synth = DsSynth::new(sample_rate);
+        let synth = Synth::new(sample_rate);
         Self {
             volume: VolumeRamp::new(synth.sample_rate()),
             synth,
             started: false,
+            refused: 0,
         }
     }
 
@@ -68,12 +70,16 @@ impl AudioPlayer {
         match command {
             AudioCommand::Play(sequence) => {
                 self.started = true;
-                return self.synth.play(sequence);
+                self.synth.stop_all();
+                if let Err(refused) = self.synth.play(sequence) {
+                    self.refused = self.refused.saturating_add(1);
+                    return Some(refused);
+                }
             }
             AudioCommand::SetQuality(quality) => self.synth.set_quality(quality),
             AudioCommand::SetMasterVolume(volume) => self.set_volume(volume),
         }
-        None
+        self.synth.take_retired()
     }
 
     fn set_volume(&mut self, volume: MasterVolume) {
@@ -85,7 +91,7 @@ impl AudioPlayer {
     }
 
     pub fn render(&mut self, out: &mut [f32]) {
-        self.synth.render_interleaved(out);
+        self.synth.render(out.as_chunks_mut().0);
         self.volume.process(out);
     }
 
@@ -93,7 +99,7 @@ impl AudioPlayer {
         PlayerReport {
             metrics: Some(self.synth.metrics()),
             master_volume: Some(self.volume.volume()),
-            rejected_commands: 0,
+            rejected_commands: self.refused,
             output: OutputReport::default(),
         }
     }

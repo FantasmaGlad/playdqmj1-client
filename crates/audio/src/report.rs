@@ -1,8 +1,7 @@
 use core::num::TryFromIntError;
 
-use crate::channel::AudioQuality;
-use crate::mixer::AudioMetrics;
 use crate::output::{OUTPUT_WORDS, OutputReport};
+use crate::quality::AudioQuality;
 use crate::volume::MasterVolume;
 
 const REJECTED_COMMANDS_AT: usize = 9;
@@ -51,6 +50,23 @@ const fn counter_words(counter: u64) -> [u32; 2] {
 
 fn words_counter(low: u32, high: u32) -> u64 {
     u64::from(low) | (u64::from(high) << 32)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioMetrics {
+    pub active_sseq_id: Option<u16>,
+    pub active_sbnk_id: Option<u16>,
+    pub active_channels: usize,
+    pub sample_rate: u32,
+    pub quality: AudioQuality,
+    pub rejected_waves: u32,
+    pub rejected_instruments: u32,
+    pub missed_notes: u32,
+    pub missing_waves: u32,
+    pub frames_rendered: u64,
+    pub source_bits: u64,
+    pub output_channels: u8,
+    pub output_bits: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

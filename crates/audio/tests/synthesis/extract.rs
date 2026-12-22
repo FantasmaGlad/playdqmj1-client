@@ -4,16 +4,15 @@ use playdqmj1_audio::{AudioCommand, AudioPlayer, ExtractError, PreparedSequence}
 
 use crate::archive::{Patch, Wave, sdat, sdat_with_bank};
 use crate::{
-    ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, SAMPLE_RATE, WAVE_KIND, extract, held_note,
-    patch, render,
+    ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
+    held_note, patch, render,
 };
 
 fn wave(encoding: u8, loop_start: u16, data: Vec<u8>) -> Wave {
     Wave {
         encoding,
         loops: true,
-        sample_rate: 0,
-        timer: 0,
+        timer: 700,
         loop_start,
         data,
     }
@@ -47,18 +46,19 @@ fn only_the_waves_the_bank_names_are_extracted() -> Result<(), ExtractError> {
     ];
     let archive = sdat(&held_note(BASE_KEY), &[playing(1), playing(1)], &waves);
     let sequence = extract(&archive, 0)?;
-    assert!(sequence.byte_len() < 256, "{}", sequence.byte_len());
+    assert!(sequence.byte_len() < 4_000, "{}", sequence.byte_len());
     assert_eq!(sequence.bytecode(), held_note(BASE_KEY));
     let used = sequence.resolve(1, BASE_KEY).map(|patch| patch.wave);
     assert_eq!(used, Some(0));
     let Some(wave) = used.and_then(|index| sequence.wave(index)) else {
         unreachable!("the bank names one wave");
     };
-    assert_eq!((wave.sample_rate, wave.format.source_bits()), (1, 16));
+    assert_eq!((wave.timer, wave.format.source_bits()), (700, 16));
     assert_eq!((wave.loops, wave.loop_start(), wave.len()), (true, 2, 4));
-    let view = wave.view(sequence.samples());
-    let levels = view.map(|v| [v.at(0), v.at(1), v.at(2)]);
-    assert_eq!(levels, Some([-1.0, 0.0, 32_767.0 / 32_768.0]));
+    let start = wave.start as usize;
+    let around = &sequence.samples()[start - 1..start + 6];
+    let levels: Vec<i16> = around.iter().map(|s| i16::from_le_bytes(*s)).collect();
+    assert_eq!(levels, [0, i16::MIN, 0, i16::MAX, 5, i16::MAX, 5]);
     assert_eq!(sequence.wave(1), None);
     Ok(())
 }
@@ -125,14 +125,31 @@ fn a_sequence_crosses_the_worklet_boundary_unchanged() -> Result<(), ExtractErro
 }
 
 #[test]
-fn a_replaced_sequence_is_handed_back() -> Result<(), ExtractError> {
+fn a_replaced_sequence_is_handed_back_once_its_voices_ended() -> Result<(), ExtractError> {
+    for quality in QUALITIES {
+        let mut player = AudioPlayer::new(SAMPLE_RATE);
+        player.apply(AudioCommand::SetQuality(quality));
+        let first = Arc::new(small()?);
+        assert_eq!(player.apply(AudioCommand::Play(Arc::clone(&first))), None);
+        render(&mut player, 1_024);
+        let second = AudioCommand::Play(Arc::new(small()?));
+        assert_eq!(player.apply(second), None);
+        assert_eq!(Arc::strong_count(&first), 2);
+        render(&mut player, 1_024);
+        let unrelated = AudioCommand::SetQuality(quality);
+        assert_eq!(player.apply(unrelated), Some(Arc::clone(&first)));
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sequence_without_a_voice_is_handed_back_at_once() -> Result<(), ExtractError> {
     let mut player = AudioPlayer::new(SAMPLE_RATE);
-    let first = Arc::new(small()?);
-    assert_eq!(player.apply(AudioCommand::Play(Arc::clone(&first))), None);
-    render(&mut player, 1_024);
-    let second = AudioCommand::Play(Arc::new(small()?));
-    assert_eq!(player.apply(second), Some(Arc::clone(&first)));
-    assert_eq!(Arc::strong_count(&first), 1);
+    let silent = Arc::new(extract(&sdat(&[0xFF], &[], &[]), 0)?);
+    assert_eq!(player.apply(AudioCommand::Play(Arc::clone(&silent))), None);
+    let next = AudioCommand::Play(Arc::new(small()?));
+    assert_eq!(player.apply(next), Some(silent));
     Ok(())
 }
 

@@ -26,6 +26,11 @@ impl Voices {
         &mut self.voices[index]
     }
 
+    pub fn uses(&self, slot: u8) -> bool {
+        let mut voices = self.voices.iter();
+        voices.any(|voice| voice.wave().is_some_and(|wave| wave.slot == slot))
+    }
+
     pub fn reserve(
         &mut self,
         allowed: u16,

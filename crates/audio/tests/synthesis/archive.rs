@@ -6,7 +6,6 @@ const NO_ARCHIVE: u16 = 0xFFFF;
 pub struct Wave {
     pub encoding: u8,
     pub loops: bool,
-    pub sample_rate: u16,
     pub timer: u16,
     pub loop_start: u16,
     pub data: Vec<u8>,
@@ -95,7 +94,7 @@ pub fn swar(waves: &[Wave]) -> Vec<u8> {
     }
     for wave in waves {
         out.extend([wave.encoding, u8::from(wave.loops)]);
-        out.extend(wave.sample_rate.to_le_bytes());
+        out.extend([0, 0]);
         out.extend(wave.timer.to_le_bytes());
         out.extend(wave.loop_start.to_le_bytes());
         out.extend(u32_bytes(wave.length_words()));

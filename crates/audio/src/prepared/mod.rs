@@ -4,7 +4,7 @@ mod wave;
 pub use sequence::{
     NO_WAVE, NOISE_KIND, PSG_KIND, PreparedSequence, Region, SequenceParts, Summary,
 };
-pub use wave::{LEAD, TAIL, Wave, WaveFormat, WaveView};
+pub use wave::{LEAD, TAIL, Wave, WaveFormat};
 
 fn word(bytes: &[u8], index: usize) -> u32 {
     bytes
