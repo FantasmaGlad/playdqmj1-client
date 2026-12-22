@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
+    Display, DisplayMode, KeyPress, PlatformReport, Session, SettingChange, VsyncMode,
+    Window as Screen,
 };
 use playdqmj1_gfx::{GpuContext, wgpu};
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -14,6 +15,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::keyboard::ModifiersState;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio_out::AudioOutput;
@@ -50,6 +52,7 @@ pub struct NativeApp {
     events: EventLoopProxy<AppEvent>,
     reader: RomReader,
     choosing: bool,
+    modifiers: ModifiersState,
     last_frame: Option<Instant>,
     cpu_ms: f32,
     failed: Option<String>,
@@ -74,6 +77,7 @@ impl NativeApp {
             events,
             reader: RomReader::default(),
             choosing: false,
+            modifiers: ModifiersState::empty(),
             last_frame: None,
             cpu_ms: 0.0,
             failed: None,
@@ -191,10 +195,14 @@ impl NativeApp {
             self.frontend.key_up(key);
             return;
         }
-        if event.repeat && key == playdqmj1_engine::Key::F3 {
+        if self.modifiers.alt_key() {
             return;
         }
-        let event = self.frontend.key_down(key);
+        let event = self.frontend.key_down(KeyPress {
+            key,
+            repeat: event.repeat,
+            command: self.modifiers.control_key() || self.modifiers.super_key(),
+        });
         self.act(event);
     }
 
@@ -267,7 +275,12 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                     windows.display.resize(screen, size.width, size.height);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key(&event),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if !is_synthetic || event.state == ElementState::Released => self.key(&event),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,

@@ -54,8 +54,8 @@ impl NativeApp {
             drop(events.send_event(AppEvent::Rom(ticket, event)));
         });
         if let Err(err) = started {
-            let session = &mut self.frontend.session;
-            session.refuse_rom(format!("ROM reader not started: {err}"));
+            self.frontend
+                .refuse_rom(format!("ROM reader not started: {err}"));
         }
     }
 
@@ -63,10 +63,9 @@ impl NativeApp {
         if !self.reader.is_latest(ticket) {
             return;
         }
-        let session = &mut self.frontend.session;
         match event {
-            RomEvent::Progress { done, total } => session.rom_reading(done, total),
-            RomEvent::Failed(reason) => session.refuse_rom(reason),
+            RomEvent::Progress { done, total } => self.frontend.rom_reading(done, total),
+            RomEvent::Failed(reason) => self.frontend.refuse_rom(reason),
             RomEvent::Read(rom) => self.mount_rom(rom),
         }
     }

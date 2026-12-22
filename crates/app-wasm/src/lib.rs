@@ -6,7 +6,8 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, Key, PlatformReport, Session, SettingChange, VsyncMode, Window,
+    BUILD_VERSION, Display, Key, KeyPress, PlatformReport, Session, SettingChange, VsyncMode,
+    Window,
 };
 use playdqmj1_gfx::GpuContext;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -79,12 +80,11 @@ impl PlayDqmj1Session {
     }
 
     pub fn rom_reading(&mut self, done: u32, total: u32) {
-        self.session()
-            .rom_reading(u64::from(done), u64::from(total));
+        self.frontend.rom_reading(u64::from(done), u64::from(total));
     }
 
     pub fn refuse_rom(&mut self, reason: &str) {
-        self.session().refuse_rom(reason);
+        self.frontend.refuse_rom(reason);
     }
 
     pub fn is_rom_ready(&self) -> bool {
@@ -196,8 +196,12 @@ impl PlayDqmj1Session {
         }
     }
 
-    pub fn key_down(&mut self, code: &str) -> Option<String> {
-        let event = self.frontend.key_down(Key::from_code(code)?)?;
+    pub fn key_down(&mut self, code: &str, repeat: bool, command: bool) -> Option<String> {
+        let event = self.frontend.key_down(KeyPress {
+            key: Key::from_code(code)?,
+            repeat,
+            command,
+        })?;
         Some(self.event_json(event))
     }
 

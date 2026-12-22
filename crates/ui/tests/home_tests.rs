@@ -1,4 +1,4 @@
-use playdqmj1_engine::{Key, PlatformReport, RomProgress, RomStage, Session};
+use playdqmj1_engine::{Key, KeyPress, PlatformReport, RomProgress, RomStage, Session};
 use playdqmj1_ui::text_flow::wrapped;
 use playdqmj1_ui::{FontAtlas, FrameTiming, Frontend, HomeView, Painter, UiEvent, home};
 
@@ -103,5 +103,53 @@ fn long_reasons_wrap_between_words_and_split_only_what_cannot_fit() {
     assert_eq!(
         lines("\u{e9}\u{e9}\u{e9} \u{e9}", 3),
         ["\u{e9}\u{e9}\u{e9}", "\u{e9}"]
+    );
+}
+
+#[test]
+fn ctrl_o_asks_for_a_rom_everywhere_and_a_held_key_asks_once() {
+    let press = |letter, repeat| KeyPress {
+        key: Key::Letter(letter),
+        repeat,
+        command: true,
+    };
+    let held = |key| KeyPress {
+        key,
+        repeat: true,
+        command: false,
+    };
+    let mut ui = Frontend::new(Session::new(0));
+    assert_eq!(ui.key_down(held(Key::Enter)), None);
+    ui.key_down(Key::Escape);
+    ui.key_down(held(Key::Escape));
+    assert!(ui.menu.open);
+    assert_eq!(ui.key_down(press(b'O', false)), Some(UiEvent::OpenRom));
+    assert_eq!(ui.key_down(press(b'O', true)), None);
+    assert_eq!(ui.key_down(press(b'C', false)), None);
+    ui.key_down(Key::F3);
+    for _ in 0..3 {
+        assert_eq!(ui.key_down(held(Key::F3)), None);
+    }
+    assert_eq!(ui.key_down(Key::Letter(b'P')), None);
+    assert_eq!(ui.key_down(held(Key::Letter(b'P'))), None);
+    ui.key_up(Key::F3);
+    assert!(ui.flags.show_graphs);
+    assert!(!ui.flags.visible);
+}
+
+#[test]
+fn a_new_rom_closes_the_menu_when_its_reading_starts_or_fails() {
+    let mut ui = Frontend::new(Session::new(0));
+    ui.key_down(Key::Escape);
+    ui.rom_reading(0, 8);
+    assert!(!ui.menu.open);
+    ui.key_down(Key::Escape);
+    ui.rom_reading(4, 8);
+    assert!(ui.menu.open);
+    ui.refuse_rom("not a regular file (x)");
+    assert!(!ui.menu.open);
+    assert_eq!(
+        ui.session.rom_stage(),
+        RomStage::Refused("not a regular file (x)")
     );
 }

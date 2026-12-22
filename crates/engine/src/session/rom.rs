@@ -18,6 +18,7 @@ pub(super) struct RomState {
     pub(super) sequences: Vec<(usize, String)>,
     pub(super) play_pending: bool,
     generation: u32,
+    title: String,
     sha256_prefix: String,
     reading: Option<RomProgress>,
     refusal: Option<String>,
@@ -92,6 +93,7 @@ impl Session {
         let sequences = playable_sequences(&store);
         self.rom = RomState {
             region: Some(region),
+            title: format!("{region} {game_code}"),
             generation: self.rom.generation.wrapping_add(1),
             sha256_prefix: String::from(DIGEST_PENDING),
             scan: Some(CatalogScan::default()),
@@ -146,6 +148,10 @@ impl Session {
                 total: store.entries().len() as u64,
             })
         })
+    }
+
+    pub fn rom_title(&self) -> Option<&str> {
+        self.rom.store.as_ref().map(|_| self.rom.title.as_str())
     }
 
     pub const fn is_rom_ready(&self) -> bool {
@@ -245,6 +251,7 @@ mod tests {
     fn a_rom_is_read_then_indexed_then_ready() -> Result<(), SessionError> {
         let mut session = Session::new(0);
         assert_eq!(session.rom_stage(), RomStage::Empty);
+        assert_eq!(session.rom_title(), None);
         session.rom_reading(1, 4);
         let progress = RomProgress { done: 1, total: 4 };
         assert_eq!(session.rom_stage(), RomStage::Reading(progress));
@@ -252,6 +259,7 @@ mod tests {
         assert_eq!(RomProgress { done: 9, total: 0 }.percent(), 0);
         let summary = session.load_rom(Box::new(cartridge(*b"AJRP")))?;
         assert_eq!((summary.region, summary.files), ("eur", 0));
+        assert_eq!(session.rom_title(), Some("eur AJRP"));
         assert!(matches!(session.rom_stage(), RomStage::Indexing(_)));
         assert!(session.finish_loading());
         assert_eq!(session.rom_stage(), RomStage::Ready);

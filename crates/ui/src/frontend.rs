@@ -1,6 +1,7 @@
 use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
 use playdqmj1_engine::{
-    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
+    Display, DisplayFrame, FrameStats, Key, KeyPress, PlatformReport, Session, SettingChange,
+    Window,
 };
 use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_gfx::{MaskImage, SurfaceError};
@@ -47,8 +48,24 @@ impl Frontend {
         self.overlay.atlas()
     }
 
-    pub fn key_down(&mut self, key: Key) -> Option<UiEvent> {
+    pub fn key_down(&mut self, press: impl Into<KeyPress>) -> Option<UiEvent> {
+        let KeyPress {
+            key,
+            repeat,
+            command,
+        } = press.into();
+        if repeat && !key.repeats() {
+            return None;
+        }
         self.overlay.invalidate();
+        if command {
+            return (key == Key::Letter(b'O')).then_some(UiEvent::OpenRom);
+        }
+        let event = self.route(key)?;
+        (event != UiEvent::OpenRom || !repeat).then_some(event)
+    }
+
+    fn route(&mut self, key: Key) -> Option<UiEvent> {
         if key == Key::F3 {
             self.chord.press();
             return None;
@@ -70,6 +87,7 @@ impl Frontend {
                 self.session.apply(change);
                 Some(UiEvent::SettingChanged(change))
             }
+            MenuAction::OpenRom => Some(UiEvent::OpenRom),
             MenuAction::Model { forward } => {
                 let count = self.session.models().len();
                 let next = step(self.session.model_index(), count, forward)?;
@@ -92,6 +110,16 @@ impl Frontend {
             self.flags.visible = !self.flags.visible;
             self.overlay.invalidate();
         }
+    }
+
+    pub fn rom_reading(&mut self, done: u64, total: u64) {
+        self.menu.open &= done > 0;
+        self.session.rom_reading(done, total);
+    }
+
+    pub fn refuse_rom(&mut self, reason: impl Into<String>) {
+        self.menu.open = false;
+        self.session.refuse_rom(reason);
     }
 
     pub fn pointer_down(&self) -> Option<UiEvent> {

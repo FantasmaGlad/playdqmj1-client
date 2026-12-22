@@ -13,7 +13,9 @@ use crate::palette::{MUTED, TEXT};
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
-const HINTS: [&str; 2] = ["Up/Down select  Left/Right change", "Esc close"];
+const SELECT_HINT: &str = "Up/Down select  Left/Right change";
+const ROM_HINT: &str = "Up/Down select  Enter open a ROM";
+const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
 const NONE: &str = "n/a (no rom loaded)";
 const NOT_MEASURED: &str = "not measured yet";
 const NO_TIMESTAMP: &str = "GPU n/a: no timestamp received";
@@ -23,15 +25,17 @@ const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuRow {
     Setting(SettingKind),
+    Rom,
     Model,
     Music,
 }
 
-const ROWS: [MenuRow; 6] = [
+const ROWS: [MenuRow; 7] = [
     MenuRow::Setting(SettingKind::Display),
     MenuRow::Setting(SettingKind::Quality),
     MenuRow::Setting(SettingKind::Vsync),
     MenuRow::Setting(SettingKind::Volume),
+    MenuRow::Rom,
     MenuRow::Model,
     MenuRow::Music,
 ];
@@ -44,6 +48,7 @@ const _: () = assert!(SettingKind::Vsync.changes().len() <= COST_LINES);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     Setting(SettingChange),
+    OpenRom,
     Model { forward: bool },
     Music { forward: bool },
 }
@@ -53,6 +58,7 @@ pub struct MenuView<'a> {
     pub settings: Settings,
     pub costs: &'a CostTable,
     pub cpu_scope: &'static str,
+    pub rom: Option<&'a str>,
     pub model: Option<&'a str>,
     pub music: Option<&'a str>,
 }
@@ -84,6 +90,8 @@ impl EscMenu {
         };
         Some(match self.selected() {
             MenuRow::Setting(kind) => MenuAction::Setting(settings.cycled(kind, forward)),
+            MenuRow::Rom if key == Key::Enter => MenuAction::OpenRom,
+            MenuRow::Rom => return None,
             MenuRow::Model => MenuAction::Model { forward },
             MenuRow::Music => MenuAction::Music { forward },
         })
@@ -103,7 +111,11 @@ impl EscMenu {
         {
             page.costs(kind, view);
         }
-        for (index, hint) in HINTS.into_iter().enumerate() {
+        let hint = match self.selected() {
+            MenuRow::Rom => ROM_HINT,
+            _ => SELECT_HINT,
+        };
+        for (index, hint) in [hint, CLOSE_HINT].into_iter().enumerate() {
             page.print(HINT_LINE + index, 0, MUTED, format_args!("{hint}"));
         }
     }
@@ -126,11 +138,16 @@ impl Page<'_> {
         let marker = if selected { '>' } else { ' ' };
         let color = if selected { SELECTED } else { TEXT };
         let width = self.layout.value_columns;
+        let (left, right) = if row == MenuRow::Rom {
+            (' ', ' ')
+        } else {
+            ('<', '>')
+        };
         self.print(
             line,
             0,
             color,
-            format_args!("{marker:<MARKER_COLUMNS$}{label:<LABEL_COLUMNS$}<"),
+            format_args!("{marker:<MARKER_COLUMNS$}{label:<LABEL_COLUMNS$}{left}"),
         );
         if row == MenuRow::Setting(SettingKind::Volume) {
             self.volume(line, color, view.settings.volume);
@@ -138,7 +155,7 @@ impl Page<'_> {
             let (gap, tail) = clipped_tail(value, width);
             self.print(line, VALUE_COLUMN, color, format_args!("{gap}{tail}"));
         }
-        self.print(line, VALUE_COLUMN + width, color, format_args!(" >"));
+        self.print(line, VALUE_COLUMN + width, color, format_args!(" {right}"));
     }
 
     fn volume(&mut self, line: usize, color: Rgba, volume: MasterVolume) {
@@ -212,6 +229,7 @@ impl Page<'_> {
 fn row_text(row: MenuRow, view: MenuView<'_>) -> (&'static str, &str) {
     match row {
         MenuRow::Setting(kind) => (kind.label(), view.settings.value_label(kind)),
+        MenuRow::Rom => ("ROM", view.rom.unwrap_or(NONE)),
         MenuRow::Model => ("Model", view.model.unwrap_or(NONE)),
         MenuRow::Music => ("Music", view.music.unwrap_or(NONE)),
     }

@@ -13,7 +13,7 @@ pub mod tool_scene;
 
 pub use clock::{DsClock, FrameSteps};
 pub use display::{Display, DisplayError, DisplayFrame};
-pub use input::Key;
+pub use input::{Key, KeyPress};
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
     AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,

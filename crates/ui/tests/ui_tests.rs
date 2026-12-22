@@ -360,6 +360,10 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     assert_eq!(ui.key_down(Key::Left).map(volume_id), Some("95"));
     assert_eq!(ui.key_down(Key::Right).map(volume_id), Some("100"));
     assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.menu.selected(), MenuRow::Rom);
+    assert_eq!(ui.key_down(Key::Right), None);
+    assert_eq!(ui.key_down(Key::Enter), Some(UiEvent::OpenRom));
+    assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.menu.selected(), MenuRow::Model);
     assert_eq!(ui.key_down(Key::Right), None);
     assert_eq!(ui.session.model_index(), None);
@@ -383,6 +387,8 @@ fn menu_wraps_both_directions() {
         Some(MenuAction::Music { forward: false })
     );
     assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), MenuRow::Rom);
     assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Volume));
     assert_eq!(menu.handle(Key::Up, settings), None);
@@ -470,7 +476,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
         for costs in [&CostTable::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..6 {
+                for _ in 0..7 {
                     for display in DisplayMode::ALL {
                         for (quality, volume) in QualityPreset::ALL.into_iter().zip(VOLUMES) {
                             let view = MenuView {
@@ -482,6 +488,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                 },
                                 costs,
                                 cpu_scope: "frame_with_present_wait",
+                                rom: name,
                                 model: name,
                                 music: name,
                             };
@@ -511,6 +518,7 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
                 settings: Settings::default().with(SettingChange::Volume(volume)),
                 costs: &costs,
                 cpu_scope: "tick_frame",
+                rom: None,
                 model: None,
                 music: None,
             };
@@ -537,6 +545,7 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
         settings: Settings::default(),
         costs: &costs,
         cpu_scope: "tick_frame",
+        rom: None,
         model: Some(model),
         music: None,
     };

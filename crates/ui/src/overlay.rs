@@ -256,6 +256,7 @@ fn menu_view<'a>(session: &'a Session, cpu_scope: &'static str) -> MenuView<'a> 
         settings: *session.settings(),
         costs: &session.costs,
         cpu_scope,
+        rom: session.rom_title(),
         model: session.model_summary().map(|m| m.label.as_str()),
         music: session
             .sequence_index()
