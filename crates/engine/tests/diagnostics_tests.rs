@@ -234,6 +234,50 @@ fn a_mean_counts_the_frames_the_clock_did_not_see() {
 }
 
 #[test]
+fn a_long_frame_counts_once_in_the_mean_and_spans_its_columns() {
+    for (short, long, count) in [(6.0, 100.0, 60), (4.0, 500.0, 100)] {
+        let mut session = Session::new(0);
+        for frame in 0..=30_000 / count * count {
+            let late = frame % count == 0;
+            let (period, cpu) = if late {
+                (long, long - 10.0)
+            } else {
+                (short, 1.0)
+            };
+            session.advance(period, cpu);
+        }
+        let mean = |short: f32, long: f32| (short * (count - 1) as f32 + long) / count as f32;
+        for (metric, expected) in [
+            (Metric::FramePeriod, mean(short, long)),
+            (Metric::Cpu, mean(1.0, long - 10.0)),
+        ] {
+            let shown = total(&session.history, metric).mean();
+            let error = shown.map(|shown| (shown - expected).abs() / expected);
+            assert!(
+                error.is_some_and(|error| error < 0.1),
+                "{metric:?} {shown:?} {expected}"
+            );
+        }
+        let columns = columns(&session.history, Metric::FramePeriod, 1);
+        assert!(columns.iter().all(|bucket| bucket.count > 0));
+        let spanned = columns.iter().filter(|bucket| bucket.max >= long).count();
+        assert!(spanned as f32 > long * 60.0 / 1_000.0, "{spanned}");
+    }
+}
+
+#[test]
+fn a_column_inside_a_long_frame_shows_its_time() {
+    let mut history = History::default();
+    history.advance(SECOND / 10);
+    history.record(Metric::Cpu, Ok(90.0));
+    let shown = columns(&history, Metric::Cpu, 1);
+    let means: Vec<f32> = shown.iter().filter_map(Bucket::mean).collect();
+    assert_eq!(means, [90.0; 6]);
+    let total = total(&history, Metric::Cpu);
+    assert_eq!(total.mean(), Some(90.0));
+}
+
+#[test]
 fn a_time_the_clock_never_saw_is_absent_in_the_graphs() {
     let unseen = Err("below_clock_resolution");
     let mut session = Session::new(0);

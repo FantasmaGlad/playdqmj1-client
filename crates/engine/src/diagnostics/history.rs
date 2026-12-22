@@ -52,30 +52,25 @@ pub struct Bucket {
     pub max: f32,
     pub sum: f32,
     pub count: u32,
-    pub unseen: u32,
+    frames_sum: f32,
+    frames: u32,
 }
 
 impl Bucket {
-    const UNSEEN: Self = Self {
-        min: 0.0,
-        max: 0.0,
-        sum: 0.0,
-        count: 0,
-        unseen: 1,
-    };
-
     const fn of(value: f32) -> Self {
         Self {
             min: value,
             max: value,
             sum: value,
             count: 1,
-            unseen: 0,
+            frames_sum: 0.0,
+            frames: 0,
         }
     }
 
     fn add(&mut self, other: &Self) {
-        self.unseen += other.unseen;
+        self.frames_sum += other.frames_sum;
+        self.frames += other.frames;
         if other.count == 0 {
             return;
         }
@@ -89,7 +84,12 @@ impl Bucket {
     }
 
     pub fn mean(&self) -> Option<f32> {
-        (self.count > 0).then(|| self.sum / (self.count + self.unseen) as f32)
+        let (sum, count) = if self.frames > 0 {
+            (self.frames_sum, self.frames)
+        } else {
+            (self.sum, self.count)
+        };
+        (self.count > 0).then(|| sum / count as f32)
     }
 }
 
@@ -134,8 +134,11 @@ impl History {
         let reading = reading.and_then(finite);
         self.causes[metric as usize] = reading.err();
         match reading {
-            Ok(value) => self.fill(metric, Bucket::of(value)),
-            Err(cause::BELOW_CLOCK_RESOLUTION) => self.fill(metric, Bucket::UNSEEN),
+            Ok(value) => {
+                self.fill(metric, Bucket::of(value));
+                self.tally(metric, value);
+            }
+            Err(cause::BELOW_CLOCK_RESOLUTION) => self.tally(metric, 0.0),
             Err(_) => {}
         }
     }
@@ -145,6 +148,13 @@ impl History {
         self.fill(metric, Bucket::of(0.0));
         let head = slot(self.head);
         self.series[metric as usize][head].add(&Bucket::of(events as f32));
+        self.tally(metric, events as f32);
+    }
+
+    fn tally(&mut self, metric: Metric, value: f32) {
+        let bucket = &mut self.series[metric as usize][slot(self.head)];
+        bucket.frames_sum += value;
+        bucket.frames += 1;
     }
 
     pub const fn head(&self) -> u64 {
