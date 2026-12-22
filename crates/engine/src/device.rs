@@ -15,6 +15,9 @@ pub struct OpenedDevice {
     pub swapchain: Box<dyn Swapchain>,
 }
 
+const LONGEST_OPENING_MS: f32 = 10_000.0;
+const LONGEST_STEP_MS: f32 = 1_000.0;
+
 type Opening = Pin<Box<dyn Future<Output = Result<OpenedDevice, DisplayError>>>>;
 
 pub async fn open_device(
@@ -33,6 +36,7 @@ pub async fn open_device(
 pub struct DeviceRecovery {
     recovery: Recovery,
     opening: Option<Opening>,
+    waited_ms: f32,
 }
 
 impl fmt::Debug for DeviceRecovery {
@@ -40,6 +44,7 @@ impl fmt::Debug for DeviceRecovery {
         f.debug_struct("DeviceRecovery")
             .field("recovery", &self.recovery)
             .field("opening", &self.opening.is_some())
+            .field("waited_ms", &self.waited_ms)
             .finish()
     }
 }
@@ -67,15 +72,62 @@ impl DeviceRecovery {
                 return None;
             }
             self.opening = open();
+            self.waited_ms = 0.0;
         }
         let opening = self.opening.as_mut()?;
         let Poll::Ready(result) = opening
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
         else {
-            return None;
+            self.waited_ms += elapsed_ms.clamp(0.0, LONGEST_STEP_MS);
+            if self.waited_ms < LONGEST_OPENING_MS {
+                return None;
+            }
+            self.opening = None;
+            return Some(Err(DisplayError::Unanswered));
         };
         self.opening = None;
         Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting() -> Opening {
+        Box::pin(core::future::pending())
+    }
+
+    #[test]
+    fn an_opening_without_an_answer_is_given_up_and_started_again() {
+        let mut recovery = DeviceRecovery::default();
+        let mut openings = 0;
+        for _ in 0..2 {
+            let mut steps = 0;
+            let answer = loop {
+                let answer = recovery.progress(500.0, || {
+                    openings += 1;
+                    Some(waiting())
+                });
+                steps += 1;
+                if let Some(answer) = answer {
+                    break answer.err();
+                }
+                assert!(steps < 100);
+            };
+            assert_eq!(answer, Some(DisplayError::Unanswered));
+            assert_eq!(steps, 20);
+        }
+        assert_eq!(openings, 2);
+    }
+
+    #[test]
+    fn a_long_pause_does_not_end_an_opening() {
+        let mut recovery = DeviceRecovery::default();
+        for _ in 0..9 {
+            assert!(recovery.progress(3_600_000.0, || Some(waiting())).is_none());
+        }
+        assert!(recovery.progress(3_600_000.0, || Some(waiting())).is_some());
     }
 }

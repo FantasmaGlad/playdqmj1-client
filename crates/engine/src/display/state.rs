@@ -9,6 +9,7 @@ pub enum DisplayError {
     Surface(String),
     Context(String),
     Unsupported(&'static str),
+    Unanswered,
 }
 
 impl fmt::Display for DisplayError {
@@ -17,6 +18,7 @@ impl fmt::Display for DisplayError {
             Self::Surface(err) => write!(f, "surface creation failed: {err}"),
             Self::Context(err) => write!(f, "{err}"),
             Self::Unsupported(what) => f.write_str(what),
+            Self::Unanswered => f.write_str("the adapter did not answer"),
         }
     }
 }
