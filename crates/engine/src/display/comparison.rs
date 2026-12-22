@@ -100,6 +100,10 @@ impl Display {
         self.comparisons.stopwatch = Some(stopwatch);
     }
 
+    pub fn now_ms(&self) -> Option<f64> {
+        self.comparisons.stopwatch.as_ref().map(Stopwatch::now_ms)
+    }
+
     pub fn compare(&mut self, wanted: Option<SettingKind>) {
         self.comparisons.wanted = wanted.filter(|kind| SettingKind::COMPARED.contains(kind));
     }

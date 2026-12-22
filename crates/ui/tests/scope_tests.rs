@@ -1,0 +1,108 @@
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::pin::pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
+use playdqmj1_engine::{Display, DisplayConfig, PlatformReport, Session, Stopwatch, SurfaceSource};
+use playdqmj1_gfx::{Acquired, AdapterChoice, Swapchain, SwapchainFrame, wgpu};
+use playdqmj1_ui::Frontend;
+
+const ACQUISITION_MS: f64 = 100.0;
+const WORK_MS: f64 = 7.0;
+
+#[derive(Debug, Default)]
+struct Slow {
+    clock: Rc<Cell<f64>>,
+    texture: RefCell<Option<wgpu::Texture>>,
+}
+
+impl Swapchain for Slow {
+    fn window_surface(&self) -> Option<&wgpu::Surface<'static>> {
+        None
+    }
+
+    fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
+        wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Rgba8Unorm],
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            ..wgpu::SurfaceCapabilities::default()
+        }
+    }
+
+    fn configure(&self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("slow_swapchain"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.format,
+            usage: config.usage,
+            view_formats: &config.view_formats,
+            texture_binding_view_dimension: None,
+        });
+        self.texture.replace(Some(texture));
+    }
+
+    fn acquire(&self) -> Acquired {
+        self.clock.set(self.clock.get() + ACQUISITION_MS);
+        let texture = self.texture.borrow();
+        texture.as_ref().map_or(Acquired::Invalid, |texture| {
+            Acquired::Frame(SwapchainFrame::offscreen(texture.clone()))
+        })
+    }
+}
+
+fn finish<T>(future: impl Future<Output = T>) -> T {
+    let mut future = pin!(future);
+    loop {
+        let mut context = Context::from_waker(Waker::noop());
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_cpu_time_is_the_work_of_the_image_without_its_waits() -> Result<(), String> {
+    let clock = Rc::new(Cell::new(0.0));
+    let screen = Rc::clone(&clock);
+    let source = SurfaceSource::new(move |_| {
+        Ok(Box::new(Slow {
+            clock: Rc::clone(&screen),
+            texture: RefCell::default(),
+        }))
+    });
+    let mut ui = Frontend::new(Session::new(0));
+    ui.flags.visible = true;
+    let config = DisplayConfig {
+        adapter: AdapterChoice::Software,
+        unlocked: false,
+    };
+    let opened = finish(Display::create(source, (64, 48), config, ui.atlas()));
+    let mut display = opened.map_err(|err| err.to_string())?;
+    let now = Rc::clone(&clock);
+    display.set_stopwatch(Stopwatch::new(move || now.get()));
+    for _ in 0..3 {
+        display.acquire_timed(300.0, || clock.get());
+        let waited = display.acquire_wait_ms();
+        assert_eq!(waited, Some(ACQUISITION_MS as f32));
+        ui.frame(&mut display, 300.0, waited, |_| {
+            clock.set(clock.get() + WORK_MS);
+            PlatformReport::new("native", "tick_frame")
+        });
+        clock.set(clock.get() + ACQUISITION_MS);
+        display.present();
+    }
+    assert_eq!(ui.session.cpu_ms, Ok(WORK_MS as f32));
+    Ok(())
+}

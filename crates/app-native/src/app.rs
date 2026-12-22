@@ -14,7 +14,7 @@ use playdqmj1_engine::{
     Stopwatch, SurfaceSource, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::{FrameTiming, Frontend};
+use playdqmj1_ui::Frontend;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
@@ -63,7 +63,6 @@ pub struct NativeApp {
     last_frame: Option<Instant>,
     last_acquire: Instant,
     acquire_ms: f32,
-    cpu_ms: f32,
     failed: Option<String>,
 }
 
@@ -96,7 +95,6 @@ impl NativeApp {
             last_frame: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
-            cpu_ms: 0.0,
             failed: None,
         };
         if let Some(path) = rom.or(last_rom) {
@@ -203,16 +201,11 @@ impl NativeApp {
             return;
         };
         let window = Arc::clone(&windows.main);
-        let timing = FrameTiming {
-            dt_ms,
-            cpu_ms: self.cpu_ms,
-            acquire_ms: Some(core::mem::take(&mut self.acquire_ms)),
-        };
+        let acquire_ms = Some(core::mem::take(&mut self.acquire_ms));
         self.frontend
-            .frame(&mut windows.display, timing, |display| {
+            .frame(&mut windows.display, dt_ms, acquire_ms, |display| {
                 platform_report(display, &window)
             });
-        self.cpu_ms = milliseconds(start.elapsed()) as f32;
         let start = Instant::now();
         windows
             .display

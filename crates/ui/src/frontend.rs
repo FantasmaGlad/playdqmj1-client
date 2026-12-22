@@ -35,6 +35,7 @@ pub struct Frontend {
     chord: F3Chord,
     overlay: Overlay,
     tool: ToolScene,
+    cpu_ms: f32,
 }
 
 impl Frontend {
@@ -47,6 +48,7 @@ impl Frontend {
             chord: F3Chord::default(),
             overlay: Overlay::new(),
             tool: ToolScene::default(),
+            cpu_ms: f32::NAN,
         }
     }
 
@@ -171,9 +173,16 @@ impl Frontend {
     pub fn frame(
         &mut self,
         display: &mut Display,
-        timing: FrameTiming,
+        dt_ms: f32,
+        acquire_ms: Option<f32>,
         platform: impl FnOnce(&Display) -> PlatformReport,
     ) -> FrameStats {
+        let start = display.now_ms();
+        let timing = FrameTiming {
+            dt_ms,
+            cpu_ms: self.cpu_ms,
+            acquire_ms,
+        };
         let presented = display.present_wait_ms().ok_or(cause::NO_FRAME);
         self.session.present_wait_ms = presented.and_then(measured_ms);
         let size = display.size(Window::Main).unwrap_or((1, 1));
@@ -199,6 +208,8 @@ impl Frontend {
             acquire_ms: timing.acquire_ms.ok_or(cause::NOT_REPORTED),
         };
         self.end_frame(size, frame);
+        let elapsed = display.now_ms().zip(start);
+        self.cpu_ms = elapsed.map_or(f32::NAN, |(end, start)| (end - start) as f32);
         stats
     }
 

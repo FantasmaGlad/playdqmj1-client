@@ -13,7 +13,7 @@ use playdqmj1_engine::{
     Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
+use playdqmj1_ui::{Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::rom_source::JsRomSource;
@@ -198,13 +198,13 @@ impl PlayDqmj1Session {
         }
     }
 
-    pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32) -> bool {
+    pub fn tick_frame(&mut self, dt_ms: f32) -> bool {
         let Some(dt_ms) = self.due_after(dt_ms) else {
             return false;
         };
         let surface = self.surface_stats();
         let Some(display) = self.display.as_mut() else {
-            self.frontend.session.advance(dt_ms, cpu_ms);
+            self.frontend.session.advance(dt_ms, f32::NAN);
             return false;
         };
         if self.canvas.as_ref().is_some_and(WatchedCanvas::is_lost) {
@@ -215,14 +215,10 @@ impl PlayDqmj1Session {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
             None => display.acquire(dt_ms),
         }
-        let timing = FrameTiming {
-            dt_ms,
-            cpu_ms,
-            acquire_ms: display.acquire_wait_ms(),
-        };
+        let acquire_ms = display.acquire_wait_ms();
         let stats = self
             .frontend
-            .frame(display, timing, |d| platform_report(d, surface));
+            .frame(display, dt_ms, acquire_ms, |d| platform_report(d, surface));
         match clock.as_ref() {
             Some(clock) => display.present_timed(|| clock.now()),
             None => display.present(),
