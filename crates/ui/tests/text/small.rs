@@ -58,6 +58,7 @@ fn menu(selected: usize, settings: Settings, size: (u32, u32)) -> (Vec<OverlayQu
         costs: &costs,
         periods: &FramePeriods::default(),
         resolution: &refused_doubles(),
+        rate: Ok(2_000.0),
         picture: Some(PICTURE),
         unlocked_gap: Some(FIFO_ONLY),
         rom: Some("eur AJRP"),
@@ -124,7 +125,7 @@ fn the_menu_reads_whole_at_240_by_160() {
     let (quads, panel) = menu(5, paced, SMALLEST);
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> Max FPS"), "> Max FPS < Unlimited  >");
-    assert_eq!(line(&quads, "Reached"), "Reached: not measured");
+    assert_eq!(line(&quads, "Reached"), "Reached: 2000.00 FPS");
     assert_eq!(line(&quads, "VSync follows"), "VSync follows the screen");
     let (quads, panel) = menu(4, unlocked, SMALLEST);
     assert_readable(&quads, panel);

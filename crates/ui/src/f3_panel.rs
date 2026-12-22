@@ -76,7 +76,7 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 }
 
 fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
-    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&fps.instant)))
+    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&fps.mean)))
         .item(TEXT, format_args!("min {:.0}", fps.min));
     tail_low(flow, "1%", fps.one_percent_low, ONE_PERCENT_SAMPLES);
     tail_low(

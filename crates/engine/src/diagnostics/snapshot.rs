@@ -230,6 +230,7 @@ impl DebugSnapshot {
         .number("frame_pauses", Ok(self.frame_pauses))
         .string("gpu_backend", gpu.map(|g| g.backend.as_str()))
         .string("gpu_adapter", gpu.and_then(|g| g.adapter()))
+        .fixed("fps_mean", fps.and_then(|f| f.mean), 2)
         .fixed("fps_instant", fps.and_then(|f| f.instant), 2)
         .fixed("fps_min", fps.map(|f| f.min), 2)
         .fixed(

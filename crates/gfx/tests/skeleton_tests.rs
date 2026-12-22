@@ -1,3 +1,4 @@
+use playdqmj1_core::formats::g3d::model::InverseBind;
 use playdqmj1_core::formats::g3d::sbc::BlendTerm;
 use playdqmj1_gfx::{Joint, Mat4, MeshError, Palette, SkeletonBuilder};
 
@@ -151,4 +152,22 @@ fn a_scale_moves_the_vertices_and_never_turns_the_normals() -> Result<(), MeshEr
     );
     assert_eq!(matrices.normals, [turned, turned * turned]);
     Ok(())
+}
+
+#[test]
+fn a_bind_keeps_its_own_turn_for_the_normals() {
+    const ONE: i32 = 1 << 12;
+    let bind = Joint::of_bind(&InverseBind {
+        position: [2, 0, 0, 0, 3, 0, 0, 0, 5, 7, 8, 9].map(|v| v * ONE),
+        normal: [0, 1, 0, -1, 0, 0, 0, 0, 1].map(|v| v * ONE),
+    });
+    let scaled = Mat4::translation(7.0, 8.0, 9.0) * Mat4::axis_scale(2.0, 3.0, 5.0);
+    assert_eq!(bind.position, scaled);
+    let turned = Mat4([
+        [0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    assert_eq!(bind.normal, turned);
 }

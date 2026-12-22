@@ -127,6 +127,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
 }
 
 const FULL_FPS: FpsStats = FpsStats {
+    mean: Ok(48.0),
     instant: Ok(50.0),
     min: 20.0,
     one_percent_low: Some(40.0),
@@ -182,6 +183,7 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"shown_width\":1280",
         "\"shown_height\":720",
         "\"render_percent\":200",
+        "\"fps_mean\":48.00",
         "\"auto_target_ms\":16.680",
         "\"render_resolution\":\"auto\"",
         "\"draw_calls\":1",
@@ -249,6 +251,7 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
         "\"wasm_memory_bytes\":null",
         "\"camera_target\":null",
         "{\"field\":\"gpu_ms\",\"cause\":\"unsupported\"}",
+        "\"fps_mean\":null",
         "{\"field\":\"render_percent\",\"cause\":\"console_picture\"}",
         "{\"field\":\"auto_target_ms\",\"cause\":\"fixed_resolution\"}",
         "{\"field\":\"cpu_ms\",\"cause\":\"not_finite\"}",

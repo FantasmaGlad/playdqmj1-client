@@ -506,3 +506,34 @@ fn dropped_ds_frames_are_summed_once() {
     let total = total(&session.history, Metric::DroppedFrames);
     assert!((total.sum - dropped as f32).abs() < f32::EPSILON);
 }
+
+#[test]
+fn the_mean_rate_counts_the_images_of_half_a_second() {
+    let mean = |frames: &[(f32, bool)]| {
+        let mut times = FrameTimes::default();
+        for (ms, is_presented) in frames {
+            times.present(*ms, *is_presented);
+        }
+        times.mean_rate()
+    };
+    let near = |found: Result<f32, &str>, wanted: f32| {
+        found.is_ok_and(|found| (found / wanted - 1.0).abs() < 0.02)
+    };
+    let uneven = [(0.25, true), (1.75, true)].repeat(1_000);
+    assert!(near(mean(&uneven), 1_000.0), "{:?}", mean(&uneven));
+    let skipped = [(5.0, true), (5.0, false)].repeat(200);
+    assert!(near(mean(&skipped), 100.0), "{:?}", mean(&skipped));
+    let faster = [vec![(20.0, true); 100], vec![(2.0, true); 280]].concat();
+    assert!(near(mean(&faster), 500.0), "{:?}", mean(&faster));
+    assert!(near(mean(&[(400.0, true); 3]), 2.5));
+    let hitch = [vec![(400.0, true)], vec![(2.0, true); 50]].concat();
+    assert!(near(mean(&hitch), 102.0), "{:?}", mean(&hitch));
+    assert_eq!(mean(&[(10.0, true); 40]), Err("not_enough_frames"));
+    assert_eq!(mean(&[(10.0, false); 100]), Err("not_presented"));
+    let mut times = FrameTimes::default();
+    for _ in 0..100 {
+        times.present(10.0, true);
+    }
+    times.pause(2_000.0);
+    assert_eq!(times.mean_rate(), Err("not_enough_frames"));
+}

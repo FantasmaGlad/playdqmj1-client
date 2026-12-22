@@ -86,6 +86,7 @@
             "measured_frame",
             "gpu_backend",
             "gpu_adapter",
+            "fps_mean",
             "fps_instant",
             "fps_min",
             "fps_one_percent_low",
@@ -281,6 +282,13 @@
             "string",
             "null"
           ]
+        },
+        "fps_mean": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "fps_instant": {
           "type": [
@@ -813,6 +821,7 @@
         "frame_pauses",
         "gpu_backend",
         "gpu_adapter",
+        "fps_mean",
         "fps_instant",
         "fps_min",
         "fps_one_percent_low",

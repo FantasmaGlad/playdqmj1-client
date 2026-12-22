@@ -40,7 +40,8 @@ fn panel(snapshot: &DebugSnapshot) -> String {
 fn every_measure_is_printed_under_its_own_name() {
     let mut snapshot = Session::new(0).snapshot(report());
     snapshot.fps = Ok(FpsStats {
-        instant: Ok(60.0),
+        mean: Ok(60.0),
+        instant: Ok(613.0),
         min: 21.0,
         one_percent_low: Some(43.0),
         point_one_percent_low: Some(32.0),

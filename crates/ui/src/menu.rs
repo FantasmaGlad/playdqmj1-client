@@ -1,6 +1,6 @@
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Words};
+use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Reading, Words};
 use playdqmj1_engine::{
     DrawnPicture, Key, KeyPress, ResolutionReport, SettingChange, SettingKind, Settings, VsyncMode,
 };
@@ -56,6 +56,7 @@ pub struct MenuView<'a> {
     pub costs: &'a Costs,
     pub periods: &'a FramePeriods,
     pub resolution: &'a ResolutionReport,
+    pub rate: Reading,
     pub picture: Option<DrawnPicture>,
     pub unlocked_gap: Option<&'static str>,
     pub rom: Option<&'a str>,

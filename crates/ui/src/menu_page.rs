@@ -227,12 +227,9 @@ impl Page<'_> {
             format_args!("{LIMIT_NOTE}"),
         );
         let line = self.layout.cost_line() + 1;
-        match view.periods.get(view.settings.vsync) {
-            Some(ms) if ms > 0.0 => {
-                let rate = Hundredths(1_000.0 / ms);
-                self.print(line, 0, MUTED, format_args!("Reached: {rate} FPS"));
-            }
-            _ => self.print(line, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
+        match view.rate.map(Hundredths) {
+            Ok(rate) => self.print(line, 0, MUTED, format_args!("Reached: {rate} FPS")),
+            Err(_) => self.print(line, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
         }
         if view.settings.vsync == VsyncMode::Auto {
             self.print(

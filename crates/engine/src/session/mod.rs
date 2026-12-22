@@ -277,6 +277,8 @@ impl Session {
     }
 
     fn record_history(&mut self, period: Reading, dropped: u64) {
+        let is_presented = self.last_frame.stats.overlay_triangles.is_some();
+        self.frame_times.present(self.elapsed_ms, is_presented);
         match period {
             Ok(ms) => self.frame_times.push(ms),
             Err(cause) => self.frame_times.miss(cause),

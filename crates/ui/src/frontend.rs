@@ -261,8 +261,8 @@ impl Frontend {
     pub fn end_frame(&mut self, size: (u32, u32), frame: RenderedFrame) {
         let session = &mut self.session;
         session.record_frame(frame);
-        let paced = [Some(SettingKind::Vsync), Some(SettingKind::Limit)];
-        if !paced.contains(&self.menu.selected_setting()) || session.is_loading() {
+        let is_shown = self.menu.selected_setting() == Some(SettingKind::Vsync);
+        if !is_shown || session.is_loading() {
             return;
         }
         let settings = *session.settings();

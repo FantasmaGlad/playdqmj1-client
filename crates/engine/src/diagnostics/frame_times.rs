@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use crate::diagnostics::measure::{Reading, cause, measured_ms};
 
 const SLICES: usize = 6;
@@ -8,11 +10,14 @@ const FINE_CLASS_MS: f32 = 0.02;
 const FINE_LIMIT_MS: f32 = FINE_CLASSES as f32 * FINE_CLASS_MS;
 const COARSE_CLASSES: usize = 961;
 const CLASSES: usize = FINE_CLASSES + COARSE_CLASSES;
+const MEAN_MS: f32 = 500.0;
+const MEAN_PART_MS: f32 = 50.0;
 pub const ONE_PERCENT_SAMPLES: usize = 100;
 pub const POINT_ONE_PERCENT_SAMPLES: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FpsStats {
+    pub mean: Reading,
     pub instant: Reading,
     pub min: f32,
     pub one_percent_low: Option<f32>,
@@ -47,6 +52,7 @@ pub struct FrameTimes {
     current: usize,
     elapsed_ms: f32,
     last_ms: Reading,
+    presented: PresentedRate,
 }
 
 impl Default for FrameTimes {
@@ -56,11 +62,60 @@ impl Default for FrameTimes {
             current: 0,
             elapsed_ms: 0.0,
             last_ms: Err(cause::NO_FRAME),
+            presented: PresentedRate::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct PresentedRate {
+    parts: VecDeque<(u32, f32)>,
+}
+
+impl PresentedRate {
+    fn add(&mut self, elapsed_ms: f32, is_presented: bool) {
+        match self.parts.back_mut() {
+            Some((count, ms)) if *ms < MEAN_PART_MS => {
+                *count += u32::from(is_presented);
+                *ms += elapsed_ms;
+            }
+            _ => self.parts.push_back((u32::from(is_presented), elapsed_ms)),
+        }
+        let mut total_ms = self.elapsed_ms();
+        while let Some((_, oldest_ms)) = self.parts.front()
+            && total_ms - oldest_ms >= MEAN_MS
+        {
+            total_ms -= oldest_ms;
+            self.parts.pop_front();
+        }
+    }
+
+    fn elapsed_ms(&self) -> f32 {
+        self.parts.iter().map(|(_, ms)| ms).sum()
+    }
+
+    fn mean(&self) -> Reading {
+        let elapsed_ms = self.elapsed_ms();
+        let count: u32 = self.parts.iter().map(|(count, _)| count).sum();
+        if elapsed_ms < MEAN_MS {
+            Err(cause::NOT_ENOUGH_FRAMES)
+        } else if count == 0 {
+            Err(cause::NOT_PRESENTED)
+        } else {
+            Ok(count as f32 * 1_000.0 / elapsed_ms)
         }
     }
 }
 
 impl FrameTimes {
+    pub fn mean_rate(&self) -> Reading {
+        self.presented.mean()
+    }
+
+    pub fn present(&mut self, elapsed_ms: f32, is_presented: bool) {
+        self.presented.add(elapsed_ms, is_presented);
+    }
+
     pub fn push(&mut self, frame_ms: f32) {
         self.elapse(frame_ms);
         let change = self.last_ms.map(|last| (frame_ms - last).abs());
@@ -81,6 +136,7 @@ impl FrameTimes {
     pub fn pause(&mut self, pause_ms: f32) {
         self.elapse(pause_ms.min(WINDOW_MS));
         self.last_ms = Err(cause::AFTER_PAUSE);
+        self.presented = PresentedRate::default();
     }
 
     pub const fn miss(&mut self, cause: &'static str) {
@@ -101,6 +157,7 @@ impl FrameTimes {
             (samples >= required).then(|| 1000.0 / self.slower_than_all_but(samples, per_mille))
         };
         Some(FpsStats {
+            mean: self.mean_rate(),
             instant: self.last_ms.map(|ms| 1000.0 / ms),
             min: 1000.0 / longest,
             one_percent_low: low(10, ONE_PERCENT_SAMPLES),
