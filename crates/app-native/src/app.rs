@@ -12,7 +12,7 @@ use playdqmj1_gfx::{GpuContext, wgpu};
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -30,6 +30,7 @@ const CPU_SCOPE: &str = "frame_with_present_wait";
 #[derive(Debug)]
 pub enum AppEvent {
     Rom(Ticket, RomEvent),
+    Chosen(Option<PathBuf>),
 }
 
 #[derive(Debug)]
@@ -48,6 +49,7 @@ pub struct NativeApp {
     fullscreen: bool,
     events: EventLoopProxy<AppEvent>,
     reader: RomReader,
+    choosing: bool,
     last_frame: Option<Instant>,
     cpu_ms: f32,
     failed: Option<String>,
@@ -71,6 +73,7 @@ impl NativeApp {
             fullscreen,
             events,
             reader: RomReader::default(),
+            choosing: false,
             last_frame: None,
             cpu_ms: 0.0,
             failed: None,
@@ -191,10 +194,19 @@ impl NativeApp {
         if event.repeat && key == playdqmj1_engine::Key::F3 {
             return;
         }
-        if self.frontend.key_down(key) == Some(UiEvent::CopySnapshot) {
-            let snapshot = self.snapshot_json();
-            println!("{snapshot}");
-            self.frontend.session.log.push("snapshot written to stdout");
+        let event = self.frontend.key_down(key);
+        self.act(event);
+    }
+
+    fn act(&mut self, event: Option<UiEvent>) {
+        match event {
+            Some(UiEvent::OpenRom) => self.choose_rom(),
+            Some(UiEvent::CopySnapshot) => {
+                let snapshot = self.snapshot_json();
+                println!("{snapshot}");
+                self.frontend.session.log.push("snapshot written to stdout");
+            }
+            Some(UiEvent::SettingChanged(_)) | None => {}
         }
     }
 
@@ -236,6 +248,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
     fn user_event(&mut self, _: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Rom(ticket, event) => self.receive_rom(ticket, event),
+            AppEvent::Chosen(path) => self.receive_choice(path),
         }
     }
 
@@ -255,6 +268,11 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(&event),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if screen == Screen::Main => self.act(self.frontend.pointer_down()),
             WindowEvent::DroppedFile(path) => self.open_rom(path),
             WindowEvent::RedrawRequested if screen == Screen::Main => self.redraw(),
             _ => {}

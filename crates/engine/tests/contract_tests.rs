@@ -1,5 +1,7 @@
 use playdqmj1_audio::AudioPlayer;
-use playdqmj1_engine::contract::{copy_snapshot_json, setting_changed_json, settings_json};
+use playdqmj1_engine::contract::{
+    copy_snapshot_json, open_rom_json, setting_changed_json, settings_json,
+};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
     AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure,
@@ -284,6 +286,8 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
         let settings = Settings::default().with(*change);
         assert_valid("settings", &settings_json(&settings))?;
     }
+    assert_valid("ui_event", &open_rom_json())?;
+    assert_eq!(open_rom_json(), "{\"event\":\"open_rom\"}");
     let event = setting_changed_json(SettingChange::Display(DisplayMode::DualWindow));
     assert_eq!(
         event,

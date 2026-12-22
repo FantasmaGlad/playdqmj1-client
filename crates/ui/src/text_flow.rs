@@ -79,3 +79,27 @@ impl<'a> TextFlow<'a> {
         self.column += length.unwrap_or(SEPARATOR.len());
     }
 }
+
+pub fn wrapped(text: &str, columns: usize) -> impl Iterator<Item = &str> {
+    let mut rest = text.trim();
+    core::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let limit = rest
+            .char_indices()
+            .nth(columns)
+            .map_or(rest.len(), |(index, _)| index);
+        let end = if limit == rest.len() || rest[limit..].starts_with(' ') {
+            limit
+        } else {
+            rest[..limit]
+                .rfind(' ')
+                .filter(|end| *end > 0)
+                .unwrap_or(limit)
+        };
+        let (line, left) = rest.split_at(end);
+        rest = left.trim_start();
+        Some(line.trim_end())
+    })
+}

@@ -6,11 +6,13 @@ use playdqmj1_gfx::overlay::OverlayQuad;
 use playdqmj1_gfx::{MaskImage, SurfaceError};
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
+use crate::home::HomeView;
 use crate::menu::{EscMenu, MenuAction};
 use crate::overlay::{Overlay, OverlayState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiEvent {
+    OpenRom,
     CopySnapshot,
     SettingChanged(SettingChange),
 }
@@ -55,11 +57,13 @@ impl Frontend {
             return self.shortcut(shortcut);
         }
         if key == Key::Escape {
-            self.menu.open = !self.menu.open;
+            if self.menu.open || !self.session.dismiss_refusal() {
+                self.menu.open = !self.menu.open;
+            }
             return None;
         }
         if !self.menu.open {
-            return None;
+            return (key == Key::Enter).then(|| self.pointer_down()).flatten();
         }
         match self.menu.handle(key, *self.session.settings())? {
             MenuAction::Setting(change) => {
@@ -88,6 +92,10 @@ impl Frontend {
             self.flags.visible = !self.flags.visible;
             self.overlay.invalidate();
         }
+    }
+
+    pub fn pointer_down(&self) -> Option<UiEvent> {
+        HomeView::is_shown(&self.session, &self.menu).then_some(UiEvent::OpenRom)
     }
 
     fn shortcut(&mut self, shortcut: F3Shortcut) -> Option<UiEvent> {

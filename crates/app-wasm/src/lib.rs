@@ -198,10 +198,12 @@ impl PlayDqmj1Session {
 
     pub fn key_down(&mut self, code: &str) -> Option<String> {
         let event = self.frontend.key_down(Key::from_code(code)?)?;
-        Some(match event {
-            UiEvent::CopySnapshot => contract::copy_snapshot_json(&self.debug_snapshot_json()),
-            UiEvent::SettingChanged(change) => contract::setting_changed_json(change),
-        })
+        Some(self.event_json(event))
+    }
+
+    pub fn pointer_down(&self) -> Option<String> {
+        let event = self.frontend.pointer_down()?;
+        Some(self.event_json(event))
     }
 
     pub fn key_up(&mut self, code: &str) {
@@ -280,6 +282,14 @@ impl PlayDqmj1Session {
 impl PlayDqmj1Session {
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
+    }
+
+    fn event_json(&self, event: UiEvent) -> String {
+        match event {
+            UiEvent::OpenRom => contract::open_rom_json(),
+            UiEvent::CopySnapshot => contract::copy_snapshot_json(&self.debug_snapshot_json()),
+            UiEvent::SettingChanged(change) => contract::setting_changed_json(change),
+        }
     }
 
     const fn surface_stats(&self) -> Option<SurfaceStats> {

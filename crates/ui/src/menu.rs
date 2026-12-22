@@ -90,8 +90,8 @@ impl EscMenu {
     }
 
     pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, layout: &MenuLayout) {
-        painter.scale = layout.scale;
-        painter.rect(layout.panel, PANEL);
+        painter.scale = layout.grid.scale;
+        painter.rect(layout.grid.panel, PANEL);
         let mut page = Page { painter, layout };
         page.print(TITLE_LINE, 0, TEXT, format_args!("Settings"));
         for (index, row) in ROWS.into_iter().enumerate() {
@@ -116,9 +116,9 @@ struct Page<'a> {
 
 impl Page<'_> {
     fn print(&mut self, line: usize, column: usize, color: Rgba, text: fmt::Arguments<'_>) {
-        let columns = self.layout.columns() - column;
+        let grid = &self.layout.grid;
         self.painter
-            .print(self.layout.cell(line, column), columns, color, text);
+            .print(grid.cell(line, column), grid.columns - column, color, text);
     }
 
     fn setting(&mut self, line: usize, row: MenuRow, view: MenuView<'_>, selected: bool) {

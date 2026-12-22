@@ -12,8 +12,29 @@ use playdqmj1_ui::{
     GLYPH_SIZE, MenuAction, MenuLayout, MenuRow, MenuView, Painter, UiEvent,
 };
 
+fn cartridge() -> Vec<u8> {
+    let mut rom = vec![0; 0x209];
+    for (offset, bytes) in [
+        (0x00C, &b"AJRP"[..]),
+        (0x040, &[0x00, 0x02, 0x00, 0x00, 0x09]),
+        (0x15C, &[0x55, 0xE1, 0xD8, 0xDC]),
+        (0x200, &[0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]),
+    ] {
+        rom[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+    rom
+}
+
+fn insert(ui: &mut Frontend) {
+    let loaded = ui.session.load_rom(Box::new(cartridge()));
+    assert!(loaded.is_ok(), "{loaded:?}");
+    assert!(ui.session.finish_loading());
+}
+
 fn frontend() -> Frontend {
-    Frontend::new(Session::new(0))
+    let mut ui = Frontend::new(Session::new(0));
+    insert(&mut ui);
+    ui
 }
 
 fn report() -> PlatformReport {
@@ -423,7 +444,7 @@ const HALF_VOLUME: MasterVolume = match MasterVolume::from_step(10) {
 
 fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
     let layout = MenuLayout::for_surface(size);
-    let panel = layout.panel;
+    let panel = layout.grid.panel;
     let mut painter = Painter::new(FontAtlas::embedded());
     menu.draw(&mut painter, view, &layout);
     let edges = [
@@ -481,7 +502,9 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
     let costs = CostTable::default();
     for size in SURFACES {
         let layout = MenuLayout::for_surface(size);
-        let (arrow, top) = layout.cell(VOLUME_LINE, VALUE_COLUMN + layout.value_columns + 1);
+        let (arrow, top) = layout
+            .grid
+            .cell(VOLUME_LINE, VALUE_COLUMN + layout.value_columns + 1);
         let glyphs = |volume| {
             let mut painter = Painter::new(FontAtlas::embedded());
             let view = MenuView {

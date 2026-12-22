@@ -20,6 +20,10 @@ pub fn setting_changed_json(change: SettingChange) -> String {
         .finish()
 }
 
+pub fn open_rom_json() -> String {
+    JsonObject::new().string("event", "open_rom").finish()
+}
+
 pub fn copy_snapshot_json(snapshot_json: &str) -> String {
     JsonObject::new()
         .string("event", "copy_snapshot")

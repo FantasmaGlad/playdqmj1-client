@@ -1,7 +1,7 @@
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, MEMORY_NOT_SAMPLED, ONE_PERCENT_SAMPLES, cause,
 };
-use playdqmj1_engine::{PlatformReport, Session, VsyncMode};
+use playdqmj1_engine::{PlatformReport, RomStage, Session, VsyncMode};
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
 
@@ -10,10 +10,12 @@ use crate::chart::layout::ChartsLayout;
 use crate::debug_f3::DebugFlags;
 use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
+use crate::home::{self, HomeView};
 use crate::menu::{EscMenu, MenuView};
 use crate::menu_layout::MenuLayout;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{PANEL, TEXT};
+use crate::panel_grid::PanelGrid;
 
 pub const REFRESH_MS: f32 = 200.0;
 pub const BANNER_MS: f32 = 5_000.0;
@@ -27,6 +29,7 @@ struct SurfaceLayout {
     size: (u32, u32),
     charts: ChartsLayout,
     menu: MenuLayout,
+    home: PanelGrid,
 }
 
 impl SurfaceLayout {
@@ -36,6 +39,7 @@ impl SurfaceLayout {
             size,
             charts: ChartsLayout::for_surface(size, pixels(scale).max(1)),
             menu: MenuLayout::for_surface(size),
+            home: home::layout(size),
         }
     }
 }
@@ -62,6 +66,7 @@ pub struct Overlay {
     cpu_scope: &'static str,
     log_revision: u64,
     banner_ms: f32,
+    home: bool,
 }
 
 impl Overlay {
@@ -79,6 +84,7 @@ impl Overlay {
             cpu_scope: "",
             log_revision: 0,
             banner_ms: 0.0,
+            home: false,
         }
     }
 
@@ -100,12 +106,15 @@ impl Overlay {
         state: OverlayState<'_>,
         platform: impl FnOnce() -> PlatformReport,
     ) {
+        let home = HomeView::is_shown(session, state.menu);
+        self.stale |= home != self.home;
+        self.home = home;
         let banner = self.follow_log(session, state) && !state.flags.visible;
         let open = state.flags.visible || state.menu.open;
         if !open {
             forget_memory(session);
         }
-        if !open && !banner {
+        if !open && !banner && !home {
             self.painter.truncate(0);
             self.stale = true;
             return;
@@ -118,6 +127,9 @@ impl Overlay {
             self.stale = false;
             self.since_refresh_ms = 0.0;
             self.painter.truncate(0);
+            if home {
+                HomeView::of(session).draw(&mut self.painter, &layout.home);
+            }
             if banner {
                 self.draw_banner(session, &layout);
             }
@@ -129,6 +141,16 @@ impl Overlay {
             return;
         }
         self.painter.truncate(self.text_quads);
+        self.draw_live(session, state, graphs, &layout);
+    }
+
+    fn draw_live(
+        &mut self,
+        session: &Session,
+        state: OverlayState<'_>,
+        graphs: bool,
+        layout: &SurfaceLayout,
+    ) {
         if graphs {
             self.charts_head = session.history.head();
             let period = self.display_period_ms;
@@ -148,6 +170,12 @@ impl Overlay {
             self.log_revision = session.log.revision();
             self.banner_ms = BANNER_MS;
             self.stale |= !state.flags.visible;
+        }
+        if let RomStage::Refused(reason) = session.rom_stage()
+            && self.home
+            && session.log.lines().next_back() == Some(reason)
+        {
+            self.banner_ms = 0.0;
         }
         let banner = self.banner_ms > 0.0 && !session.log.is_empty();
         self.stale |= banner != shown && !state.flags.visible;
