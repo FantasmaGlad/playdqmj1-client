@@ -3,9 +3,9 @@ mod rehearsal;
 mod targets;
 
 use playdqmj1_gfx::{
-    DrawStats, DsPipeline, FilterMode, GpuContext, GpuTimer, MaskImage, Mat4, ModelCache, ModelId,
-    OverlayLayer, OverlayPipeline, OverlayQuad, PaletteBuffer, PresentPipeline, SwapchainFrame,
-    TimingState, WindowSurface, supports_multisampling, wgpu,
+    DrawStats, DsPipeline, FilterMode, GpuContext, GpuTimer, MaskImage, ModelCache, ModelId,
+    OverlayLayer, OverlayPipeline, OverlayQuad, Palette, PaletteBuffer, PresentPipeline,
+    SwapchainFrame, TimingState, WindowSurface, supports_multisampling, wgpu,
 };
 
 use self::passes::Picture;
@@ -88,7 +88,7 @@ pub struct Renderer {
     refused: Option<&'static str>,
     models: ModelCache,
     palettes: PaletteBuffer,
-    matrices: Vec<Mat4>,
+    palette: Palette,
     timer: GpuTimer,
     rehearsal: Option<Rehearsal>,
 }
@@ -106,7 +106,7 @@ impl Renderer {
             overlay,
             models: ModelCache::new(&ctx),
             palettes: PaletteBuffer::default(),
-            matrices: Vec::new(),
+            palette: Palette::default(),
             timer: GpuTimer::new(&ctx.device, &ctx.queue),
             rehearsal: None,
             ctx,
@@ -155,12 +155,12 @@ impl Renderer {
                 continue;
             }
             if let Some(model) = self.models.get(id) {
-                self.matrices.clear();
+                self.palette.clear();
                 let pose = instance.pose.as_deref().unwrap_or_default();
                 model
                     .skeleton
-                    .palette(pose, instance.transform, &mut self.matrices);
-                self.palettes.write(&self.ctx.queue, index, &self.matrices);
+                    .palette(pose, instance.transform, &mut self.palette);
+                self.palettes.write(&self.ctx.queue, index, &self.palette);
             }
         }
         if filter == FilterMode::Detailed {

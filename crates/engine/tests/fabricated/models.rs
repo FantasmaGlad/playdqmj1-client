@@ -29,6 +29,28 @@ fn counts(render_commands: &[u8], display_list: &[u8]) -> Result<[usize; 2], Str
 }
 
 #[test]
+fn a_shape_facing_the_camera_keeps_the_matrix_it_stores() -> Result<(), String> {
+    let facing = [0x27, 0, 5];
+    let commands = [&[POSITION_SCALE], &facing[..], &LOAD_MATRIX, &shapes(1)].concat();
+    let one = 0x1000_1000;
+    let list = [
+        vec![RESTORE_MATRIX, BEGIN_TRIANGLES, VERTEX_XY, VERTEX_XY],
+        words(&[5, 0, one, one]),
+        vec![VERTEX_XY, 0, 0, 0],
+        words(&[one]),
+    ]
+    .concat();
+    let mut model = model(&commands, &list);
+    model[0x1C..0x20].copy_from_slice(&(3i32 << 12).to_le_bytes());
+    let bytes = file(&model);
+    let file = Nsbmd::parse(&bytes).map_err(|err| err.to_string())?;
+    let mesh = build_model_mesh(&file.models()[0]).map_err(|err| err.to_string())?;
+    let bounds = mesh.bounds.ok_or("no bounds")?;
+    assert_eq!(bounds.max, [3.0, 3.0, 0.0]);
+    Ok(())
+}
+
+#[test]
 fn a_repeated_shape_stops_at_the_vertices_the_console_can_hold() {
     let list = display_list(VERTEX_XY, 96);
     let most = MAX_MODEL_VERTICES / 96;

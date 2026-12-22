@@ -4,7 +4,7 @@ use playdqmj1_engine::{
     Display, DisplayMode, FrameStats, Instance, Overlays, QualityPreset, Scene, SettingChange,
     Settings, Window, WindowState,
 };
-use playdqmj1_gfx::{DrawStats, Mat4, ModelId, OverlayQuad};
+use playdqmj1_gfx::{DrawStats, Joint, Mat4, ModelId, OverlayQuad};
 
 use crate::models::{Quad, RED, WHITE, camera, model, scene};
 use crate::support::{Screen, display, picture, source};
@@ -70,7 +70,10 @@ fn a_pose_moves_one_instance_and_not_the_other() -> Result<(), String> {
     );
     let mut raised = still.clone();
     raised.transform = Mat4::translation(1.0, 0.0, 0.0) * Mat4::uniform_scale(0.3);
-    raised.pose = Some(vec![Mat4::translation(0.0, 3.0, 0.0)]);
+    raised.pose = Some(vec![Joint {
+        position: Mat4::translation(0.0, 3.0, 0.0),
+        ..Joint::IDENTITY
+    }]);
     scene.instances.extend([still, raised]);
     frame(&mut display, &scene, DisplayMode::Adaptive);
     let picture = picture(&display, &screen)?;

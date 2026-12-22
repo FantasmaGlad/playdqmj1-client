@@ -35,6 +35,9 @@ var<uniform> material: Material;
 @group(2) @binding(0)
 var<uniform> palette: Palette;
 
+@group(2) @binding(1)
+var<uniform> normal_palette: Palette;
+
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -71,7 +74,7 @@ fn vs_main(input: VertexIn) -> VertexOut {
     out.uv = input.uv;
     out.color = input.color;
     if input.flags.x != 0u {
-        let direction = (matrix * vec4<f32>(input.normal, 0.0)).xyz;
+        let direction = (normal_palette.matrices[input.flags.y] * vec4<f32>(input.normal, 0.0)).xyz;
         let normal = direction / max(length(direction), 0.0001);
         out.color = vec4<f32>(ds_lighting(normal), input.color.a);
     }

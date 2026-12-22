@@ -3,7 +3,7 @@ use std::sync::Arc;
 use playdqmj1_core::formats::g3d::texture::Rgba8Image;
 use playdqmj1_engine::{Cameras, Light, LoadedModel, Scene, SceneParams};
 use playdqmj1_gfx::{
-    AddressMode, Camera, CullMode, Draw, Mat4, MaterialState, MaterialTexture, MaterialTextures,
+    AddressMode, Camera, CullMode, Draw, Joint, MaterialState, MaterialTexture, MaterialTextures,
     ModelMesh, SkeletonBuilder, TextureId, Vec3, Vertex,
 };
 
@@ -90,7 +90,11 @@ pub fn texture(id: usize, width: u16, pixels: &[u8]) -> MaterialTexture {
 }
 
 pub fn model(quads: &[Quad]) -> Result<LoadedModel, String> {
-    let mut skeleton = SkeletonBuilder::new(vec![Mat4::IDENTITY], Vec::new());
+    jointed(quads, Joint::IDENTITY)
+}
+
+pub fn jointed(quads: &[Quad], joint: Joint) -> Result<LoadedModel, String> {
+    let mut skeleton = SkeletonBuilder::new(vec![joint], Vec::new());
     skeleton.node(0).map_err(|err| err.to_string())?;
     skeleton.begin_shape();
     assert_eq!(skeleton.shape_matrix(), Ok(0));
