@@ -33,3 +33,19 @@ updates:
     groups:
       rust-toolchain:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /packaging/linux
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: debian
+        update-types: ["version-update:semver-major"]
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker:
+        patterns: ["*"]

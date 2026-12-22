@@ -1,0 +1,45 @@
+name: packaging
+
+on:
+  pull_request:
+    branches: [main]
+    paths: [".github/**", "packaging/**"]
+
+permissions: {}
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: installer (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x86_64
+            runner: windows-2025
+          - target: windows-aarch64
+            runner: windows-11-arm
+          - target: macos-x86_64
+            runner: macos-26-intel
+          - target: macos-aarch64
+            runner: macos-26
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the installer
+        run: .github/scripts/build-release.sh . "$RUNNER_TEMP/target" "$TARGET" "$RUNNER_TEMP/dist"
+      - name: Install, try and remove it
+        run: .github/scripts/try-build.sh "$RUNNER_TEMP/dist" "$TARGET"
