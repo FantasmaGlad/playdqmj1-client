@@ -1,0 +1,25 @@
+pkgname = playdqmj1
+pkgbase = playdqmj1
+xdata = pkgtype=pkg
+pkgver = @VERSION@-1
+pkgdesc = Client for Dragon Quest Monsters: Joker
+url = https://play.dqmj1.wiki
+builddate = @DATE@
+packager = FantasmaGlad <193235053+FantasmaGlad@users.noreply.github.com>
+size = @BYTES@
+arch = @ARCHITECTURE@
+license = MIT
+depend = alsa-lib
+depend = glibc
+depend = libgcc
+depend = libx11
+depend = libxcursor
+depend = libxi
+depend = libxkbcommon
+depend = libxkbcommon-x11
+depend = vulkan-driver
+depend = vulkan-icd-loader
+depend = wayland
+optdepend = dbus: open a ROM through the desktop portal
+optdepend = xdg-desktop-portal: open a ROM through the desktop portal
+optdepend = zenity: open a ROM without a desktop portal
