@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -308,5 +309,46 @@ fn a_device_that_never_returns_is_abandoned_until_a_window_is_resized() -> Resul
     screens[0].refused_openings.set(0);
     display.resize(Window::Main, 64, 48);
     assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_context_the_platform_restores_ends_the_wait_of_the_recovery() -> Result<(), String> {
+    let config = DisplayConfig {
+        adapter: AdapterChoice::Software,
+        unlocked: false,
+    };
+    for (wait_ms, failed) in [
+        (5_000.0, DisplayState::DeviceAbandoned),
+        (400.0, DisplayState::DeviceRecovering),
+    ] {
+        let (screen, restored) = (Rc::new(Screen::default()), Rc::new(Cell::new(false)));
+        let source = source(&screen).restored_by(Rc::clone(&restored));
+        let opened = finish(Display::create(source, (64, 48), config, &atlas()));
+        let mut display = opened.map_err(|err| err.to_string())?;
+        screen.refused_openings.set(u32::MAX);
+        display.lose_device("context lost");
+        for _ in 0..20 {
+            display.acquire(wait_ms);
+        }
+        assert_eq!(display.state(), failed);
+        let openings = screen.openings.get();
+        for _ in 0..3 {
+            display.acquire(0.0);
+        }
+        assert_eq!(screen.openings.get(), openings);
+        screen.refused_openings.set(0);
+        restored.set(true);
+        display.acquire(0.0);
+        assert_eq!(screen.openings.get(), openings + 1);
+        let mut frames = 0;
+        while display.state() != DisplayState::Ready {
+            display.acquire(0.0);
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert!(!restored.get());
+    }
     Ok(())
 }

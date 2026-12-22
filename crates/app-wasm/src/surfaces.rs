@@ -21,21 +21,27 @@ pub fn canvas_source(canvas: HtmlCanvasElement) -> SurfaceSource {
 pub struct WatchedCanvas {
     canvas: HtmlCanvasElement,
     lost: Rc<Cell<bool>>,
+    restored: Rc<Cell<bool>>,
 }
 
 impl WatchedCanvas {
     pub fn new(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
-        let lost = Rc::new(Cell::new(false));
+        let (lost, restored) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         for (name, state) in [("webglcontextlost", true), ("webglcontextrestored", false)] {
-            let lost = Rc::clone(&lost);
+            let (lost, restored) = (Rc::clone(&lost), Rc::clone(&restored));
             let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
                 event.prevent_default();
                 lost.set(state);
+                restored.set(!state);
             });
             let listener = listener.into_js_value();
             canvas.add_event_listener_with_callback(name, listener.unchecked_ref())?;
         }
-        Ok(Self { canvas, lost })
+        Ok(Self {
+            canvas,
+            lost,
+            restored,
+        })
     }
 
     pub fn is_lost(&self) -> bool {
@@ -51,6 +57,7 @@ impl WatchedCanvas {
             }
             canvas.open(instance).map_err(|err| err.to_string())
         })
+        .restored_by(Rc::clone(&self.restored))
     }
 }
 

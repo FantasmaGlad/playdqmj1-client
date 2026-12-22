@@ -13,6 +13,9 @@ impl Display {
     }
 
     pub(super) fn watch_device(&mut self, elapsed_ms: f32) {
+        if self.main.take_restored() {
+            self.device.reset();
+        }
         if self
             .renderer
             .as_ref()
@@ -48,7 +51,7 @@ impl Display {
     fn fail_device(&mut self, cause: &str) {
         self.device.fail();
         let next = if self.device.is_exhausted() {
-            "abandoned until a window is resized"
+            "abandoned until a window is resized or restored"
         } else {
             "retrying"
         };

@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::fmt;
 use std::rc::Rc;
 
@@ -13,6 +14,7 @@ type OpenSwapchain = dyn Fn(&wgpu::Instance) -> Result<Box<dyn Swapchain>, Strin
 pub struct SurfaceSource {
     open: Rc<OpenSwapchain>,
     display: Option<Rc<dyn Fn() -> SystemDisplay>>,
+    restored: Option<Rc<Cell<bool>>>,
 }
 
 impl fmt::Debug for SurfaceSource {
@@ -28,6 +30,7 @@ impl SurfaceSource {
         Self {
             open: Rc::new(open),
             display: None,
+            restored: None,
         }
     }
 
@@ -35,6 +38,14 @@ impl SurfaceSource {
     pub fn on_display(self, display: impl wgpu::wgt::WgpuHasDisplayHandle + Clone) -> Self {
         Self {
             display: Some(Rc::new(move || Box::new(display.clone()))),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn restored_by(self, signal: Rc<Cell<bool>>) -> Self {
+        Self {
+            restored: Some(signal),
             ..self
         }
     }
@@ -131,6 +142,18 @@ impl WindowSlot {
         } else if attached.recovery.is_exhausted() {
             attached.recovery.reset();
         }
+    }
+
+    pub fn take_restored(&mut self) -> bool {
+        let Some(attached) = self.0.as_mut() else {
+            return false;
+        };
+        let signal = attached.source.restored.as_ref();
+        let restored = signal.is_some_and(|signal| signal.take());
+        if restored {
+            attached.recovery.reset();
+        }
+        restored
     }
 
     pub fn acquire(
