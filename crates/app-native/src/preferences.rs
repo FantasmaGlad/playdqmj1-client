@@ -106,13 +106,15 @@ impl Preferences {
 
 #[cfg(test)]
 mod tests {
-    use playdqmj1_engine::{MasterVolume, SettingChange, Settings};
+    use playdqmj1_engine::Settings;
 
     use super::*;
 
     #[cfg(unix)]
     #[test]
     fn the_settings_the_window_and_the_rom_come_back() {
+        use playdqmj1_engine::{MasterVolume, SettingChange};
+
         let mut session = Session::new(0);
         session.apply(SettingChange::Volume(MasterVolume::MUTE));
         let mut saved = Preferences {

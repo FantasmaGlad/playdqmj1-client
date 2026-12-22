@@ -1,9 +1,12 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app;
 mod audio_out;
 mod cli;
 mod clipboard;
 mod config_dir;
 mod keys;
+mod message;
 mod pacer;
 mod preferences;
 mod probe;
@@ -14,7 +17,6 @@ mod scratch;
 mod window;
 
 use std::env;
-use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,6 +25,7 @@ use winit::event_loop::EventLoop;
 
 use crate::app::{AppEvent, NativeApp};
 use crate::cli::Command;
+use crate::message::{fail, print};
 
 const USAGE_FAILURE: u8 = 2;
 
@@ -35,10 +38,6 @@ fn run_window(rom: Option<PathBuf>, fullscreen: bool) -> Result<(), String> {
         .run_app(&mut app)
         .map_err(|err| format!("event loop stopped: {err}"))?;
     app.into_failure().map_or(Ok(()), Err)
-}
-
-fn print(text: &str) -> Result<(), String> {
-    writeln!(io::stdout(), "{text}").map_err(|err| format!("output failed: {err}"))
 }
 
 fn run(command: Command) -> Result<(), String> {
@@ -54,14 +53,15 @@ fn main() -> ExitCode {
     let command = match cli::parse(env::args_os().skip(1)) {
         Ok(command) => command,
         Err(err) => {
-            eprintln!("error: {err}\n\n{}", cli::HELP);
+            fail(&format!("{err}\n\n{}", cli::HELP), false);
             return ExitCode::from(USAGE_FAILURE);
         }
     };
+    let windowed = matches!(command, Command::Play { .. });
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("error: {message}");
+            fail(&message, windowed);
             ExitCode::FAILURE
         }
     }
