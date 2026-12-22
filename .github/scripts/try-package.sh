@@ -29,7 +29,8 @@ check_libraries() {
   known=$(ldconfig -p)
   while read -r library; do
     grep -qF "$library " <<< "$known" || { echo "ERROR: the package does not bring $library" >&2; exit 1; }
-  done < <(grep -aoE 'lib[A-Za-z0-9_+-]+\.so\.[0-9]+' "$prefix/bin/playdqmj1" | sort -u | grep -vxF libdbus-1.so.3)
+  done < <(grep -aoE 'lib[A-Za-z0-9_+-]+\.so\.[0-9]+' "$prefix/bin/playdqmj1" | sed 's/.*lib/lib/' | sort -u \
+    | grep -vxF libdbus-1.so.3)
 }
 
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
