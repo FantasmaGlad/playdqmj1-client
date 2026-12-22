@@ -7,7 +7,9 @@ use crate::volume::MasterVolume;
 const REJECTED_COMMANDS_AT: usize = 9;
 const MASTER_VOLUME_AT: usize = 15;
 const OUTPUT_AT: usize = 18;
-pub const REPORT_WORDS: usize = OUTPUT_AT + OUTPUT_WORDS;
+const VOICES_AT: usize = OUTPUT_AT + OUTPUT_WORDS;
+const VOICE_WORDS: usize = 3;
+pub const REPORT_WORDS: usize = VOICES_AT + VOICE_WORDS;
 pub const OUTPUT_CHANNELS: u8 = 2;
 pub const OUTPUT_BITS: u8 = 32;
 const NO_ID: u32 = u32::MAX;
@@ -63,6 +65,9 @@ pub struct AudioMetrics {
     pub rejected_instruments: u32,
     pub missed_notes: u32,
     pub missing_waves: u32,
+    pub lost_notes: u32,
+    pub stolen_voices: u32,
+    pub sequence_players: u32,
     pub frames_rendered: u64,
     pub source_bits: u64,
     pub output_channels: u8,
@@ -104,10 +109,11 @@ impl PlayerReport {
         let mut words = [0; REPORT_WORDS];
         if let Some(metrics) = &self.metrics {
             words[..OUTPUT_AT].copy_from_slice(&metrics_words(metrics));
+            words[VOICES_AT..].copy_from_slice(&voice_words(metrics));
         }
         words[REJECTED_COMMANDS_AT] = self.rejected_commands;
         words[MASTER_VOLUME_AT] = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
-        words[OUTPUT_AT..].copy_from_slice(&self.output.to_words());
+        words[OUTPUT_AT..VOICES_AT].copy_from_slice(&self.output.to_words());
         words
     }
 
@@ -156,6 +162,10 @@ fn metrics_words(m: &AudioMetrics) -> [u32; OUTPUT_AT] {
     ]
 }
 
+const fn voice_words(m: &AudioMetrics) -> [u32; VOICE_WORDS] {
+    [m.lost_notes, m.stolen_voices, m.sequence_players]
+}
+
 fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
     Some(AudioMetrics {
         active_sseq_id: word_id(words[1]).ok()?,
@@ -167,6 +177,9 @@ fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
         rejected_instruments: words[7],
         missed_notes: words[8],
         missing_waves: words[10],
+        lost_notes: words[VOICES_AT],
+        stolen_voices: words[VOICES_AT + 1],
+        sequence_players: words[VOICES_AT + 2],
         frames_rendered: words_counter(words[11], words[12]),
         source_bits: words_counter(words[13], words[14]),
         output_channels: u8::try_from(words[16]).ok()?,

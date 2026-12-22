@@ -6,13 +6,12 @@ use playdqmj1_core::formats::audio::wave::PcmWave;
 
 use super::wave::{WAVE_LEN, Wave};
 use super::{count, short_count, word};
+use crate::driver::{LOUDEST, SEQUENCE_PLAYERS};
 
 const MAGIC: [u8; 4] = *b"SEQ1";
 const HEADER_LEN: usize = 32;
 const PROGRAM_LEN: usize = 4;
 const REGION_LEN: usize = 12;
-const LOUDEST: u8 = 127;
-const PLAYERS: u8 = 32;
 pub const PSG_KIND: u8 = 2;
 pub const NOISE_KIND: u8 = 3;
 pub const NO_WAVE: u16 = 0xFFFF;
@@ -122,7 +121,7 @@ impl Summary {
     }
 
     const fn is_in_range(&self) -> bool {
-        self.volume <= LOUDEST && self.player < PLAYERS
+        self.volume <= LOUDEST && self.player < SEQUENCE_PLAYERS
     }
 }
 

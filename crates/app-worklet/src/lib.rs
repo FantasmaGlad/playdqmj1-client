@@ -27,7 +27,10 @@ impl WorkletPlayer {
             self.malformed = self.malformed.saturating_add(1);
             return false;
         };
-        self.player.apply(command);
+        let mut retired = self.player.apply(command);
+        while retired.is_some() {
+            retired = self.player.take_retired();
+        }
         true
     }
 

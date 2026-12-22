@@ -155,12 +155,14 @@ fn a_sequence_without_a_voice_is_handed_back_at_once() -> Result<(), ExtractErro
 
 #[test]
 fn damaged_payloads_are_refused_or_play_without_a_panic() -> Result<(), ExtractError> {
-    let bytes = small()?.into_bytes();
-    let samples = bytes.len() - 40;
+    let sequence = small()?;
+    let samples = sequence.byte_len() - sequence.samples().len() * 2;
+    let bytes = sequence.into_bytes();
     for len in 0..samples {
         assert_eq!(PreparedSequence::from_bytes(bytes[..len].to_vec()), None);
     }
     let mut refused = 0;
+    let mut player = AudioPlayer::new(SAMPLE_RATE);
     for at in 0..samples {
         for value in [0, 0x7F, 0x80, 0xFF] {
             let mut damaged = bytes.clone();
@@ -169,9 +171,9 @@ fn damaged_payloads_are_refused_or_play_without_a_panic() -> Result<(), ExtractE
                 refused += 1;
                 continue;
             };
-            let mut player = AudioPlayer::new(SAMPLE_RATE);
+            player.apply(AudioCommand::StopAll);
             player.apply(AudioCommand::Play(Arc::new(sequence)));
-            let pcm = render(&mut player, 1_100);
+            let pcm = render(&mut player, 1_600);
             assert!(pcm.iter().all(|s| (-1.0..=1.0).contains(s)), "{at}");
         }
     }

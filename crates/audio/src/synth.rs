@@ -67,6 +67,22 @@ impl Synth {
         Ok(())
     }
 
+    pub fn stop(&mut self, player: u8, frames: u16) {
+        self.control.stop(&mut self.driver, player, frames);
+    }
+
+    pub fn pause(&mut self, player: u8, paused: bool) {
+        self.control.pause(&mut self.driver, player, paused);
+    }
+
+    pub fn fade(&mut self, player: u8, volume: u8, frames: u16) {
+        self.control.fade(player, volume, frames);
+    }
+
+    pub const fn halted_sequences(&self) -> u32 {
+        self.driver.tally().halted_sequences
+    }
+
     pub fn stop_all(&mut self) {
         self.control.stop_all(&mut self.driver);
         self.before = self.driver.tally();
@@ -138,6 +154,9 @@ impl Synth {
             rejected_instruments: shown.rejected_instruments,
             missed_notes: now.missed_notes - before.missed_notes,
             missing_waves: now.missing_waves - before.missing_waves,
+            lost_notes: now.lost_notes - before.lost_notes,
+            stolen_voices: now.stolen_voices - before.stolen_voices,
+            sequence_players: self.control.playing(),
             frames_rendered: self.frames_rendered,
             source_bits: self.source_bits,
             output_channels: OUTPUT_CHANNELS,

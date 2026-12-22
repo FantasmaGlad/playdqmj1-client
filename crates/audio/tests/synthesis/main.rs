@@ -3,6 +3,7 @@ mod driver;
 mod extract;
 mod mixing;
 mod report;
+mod requests;
 mod spectrum;
 mod trace;
 

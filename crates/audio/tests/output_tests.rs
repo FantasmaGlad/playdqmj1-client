@@ -102,29 +102,35 @@ fn a_live_stream_without_progress_is_stalled() {
     assert!(recovery.is_stalled(480, ms(3_900)));
 }
 
-fn silence(sequence_id: u8) -> Option<Arc<PreparedSequence>> {
+fn silence(sequence_id: u8, player: u8) -> Result<Arc<PreparedSequence>, String> {
     let mut bytes = b"SEQ1".to_vec();
-    bytes.push(sequence_id);
     bytes.resize(32, 0);
-    PreparedSequence::from_bytes(bytes).map(Arc::new)
+    bytes[4] = sequence_id;
+    bytes[15] = player;
+    let sequence = PreparedSequence::from_bytes(bytes);
+    sequence.map(Arc::new).ok_or(String::from("refused header"))
+}
+
+fn replayed(commands: &[AudioCommand]) -> Vec<AudioCommand> {
+    let mut memory = CommandMemory::default();
+    assert_eq!(memory.replay().count(), 0);
+    for command in commands {
+        memory.remember(command);
+    }
+    memory.replay().collect()
 }
 
 #[test]
 fn a_replay_restores_the_last_settings_before_the_sequence() -> Result<(), String> {
-    let mut memory = CommandMemory::default();
-    assert_eq!(memory.replay().count(), 0);
-    let first = silence(3).ok_or("an empty sequence is valid")?;
-    let last = silence(5).ok_or("an empty sequence is valid")?;
-    for command in [
-        AudioCommand::Play(first),
+    let last = silence(5, 0)?;
+    let replay = replayed(&[
+        AudioCommand::Play(silence(3, 0)?),
         AudioCommand::SetMasterVolume(MasterVolume::MUTE),
         AudioCommand::SetQuality(AudioQuality::High),
+        AudioCommand::StopAll,
         AudioCommand::Play(Arc::clone(&last)),
         AudioCommand::SetQuality(AudioQuality::Classic),
-    ] {
-        memory.remember(&command);
-    }
-    let replay: Vec<AudioCommand> = memory.replay().collect();
+    ]);
     assert_eq!(
         replay,
         [
@@ -133,6 +139,43 @@ fn a_replay_restores_the_last_settings_before_the_sequence() -> Result<(), Strin
             AudioCommand::Play(last),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_replay_restores_each_music_with_its_volume_and_pause_and_one_effect() -> Result<(), String> {
+    let play = AudioCommand::Play;
+    let [jingle, theme, effect] = [silence(1, 0)?, silence(2, 1)?, silence(4, 9)?];
+    let pause = |player, paused| AudioCommand::Pause { player, paused };
+    let fade = |player, volume, frames| AudioCommand::Fade {
+        player,
+        volume,
+        frames,
+    };
+    let stop = |player| AudioCommand::Stop { player, frames: 10 };
+    let requests = [
+        play(Arc::clone(&theme)),
+        fade(1, 60, 32),
+        pause(1, true),
+        play(silence(3, 4)?),
+        play(Arc::clone(&jingle)),
+        pause(4, true),
+        play(Arc::clone(&effect)),
+        stop(4),
+        fade(7, 1, 1),
+    ];
+    let paused = [
+        play(Arc::clone(&jingle)),
+        play(Arc::clone(&theme)),
+        fade(1, 60, 0),
+        pause(1, true),
+        play(effect),
+    ];
+    assert_eq!(replayed(&requests), paused);
+    let ended = [&requests[..], &[stop(0), stop(9), pause(1, false)]].concat();
+    assert_eq!(replayed(&ended), [play(theme), fade(1, 60, 0)]);
+    let all = [&requests[..], &[AudioCommand::StopAll]].concat();
+    assert_eq!(replayed(&all), []);
     Ok(())
 }
 

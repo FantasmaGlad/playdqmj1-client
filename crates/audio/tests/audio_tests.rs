@@ -76,18 +76,86 @@ fn a_player_without_a_sequence_is_silent_and_accepts_quality() {
 #[test]
 fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
     let commands = [
-        AudioCommand::SetQuality(AudioQuality::Classic),
-        AudioCommand::SetQuality(AudioQuality::Ultra),
+        (3, AudioCommand::SetQuality(AudioQuality::Classic)),
+        (3, AudioCommand::SetQuality(AudioQuality::Ultra)),
+        (5, AudioCommand::StopAll),
+        (
+            6,
+            AudioCommand::Stop {
+                player: 31,
+                frames: 0x0140,
+            },
+        ),
+        (
+            7,
+            AudioCommand::Pause {
+                player: 1,
+                paused: true,
+            },
+        ),
+        (
+            8,
+            AudioCommand::Fade {
+                player: 0,
+                volume: 127,
+                frames: u16::MAX,
+            },
+        ),
     ];
-    for command in commands {
+    for (expected, command) in commands {
         let (tag, payload) = command.clone().into_parts();
+        assert_eq!(tag, expected);
         assert_eq!(AudioCommand::from_parts(tag, payload), Some(command));
     }
-    assert_eq!(AudioCommand::from_parts(0, Vec::new()), None);
-    assert_eq!(AudioCommand::from_parts(1, b"SDAT".to_vec()), None);
-    assert_eq!(AudioCommand::from_parts(2, vec![0, 0, 0]), None);
-    assert_eq!(AudioCommand::from_parts(3, vec![7]), None);
-    assert_eq!(AudioCommand::from_parts(3, Vec::new()), None);
+    for (tag, payload) in [
+        (0, &[][..]),
+        (1, b"SDAT"),
+        (2, &[0, 0, 0]),
+        (3, &[7]),
+        (3, &[]),
+        (5, &[0]),
+        (6, &[32, 0, 0]),
+        (6, &[0, 0]),
+        (7, &[32, 0]),
+        (7, &[0, 2]),
+        (8, &[32, 0, 0, 0]),
+        (8, &[0, 128, 0, 0]),
+        (8, &[0, 0, 0]),
+        (9, &[]),
+        (u8::MAX, &[0]),
+    ] {
+        let refused = AudioCommand::from_parts(tag, payload.to_vec());
+        assert_eq!(refused, None, "{tag} {payload:?}");
+    }
+}
+
+#[test]
+fn a_command_out_of_range_is_refused_and_counted() {
+    let mut player = AudioPlayer::new(48_000);
+    let out_of_range = [
+        AudioCommand::Stop {
+            player: 32,
+            frames: 0,
+        },
+        AudioCommand::Pause {
+            player: u8::MAX,
+            paused: false,
+        },
+        AudioCommand::Fade {
+            player: 0,
+            volume: 128,
+            frames: 1,
+        },
+    ];
+    for (refused, command) in (1..).zip(out_of_range) {
+        player.apply(command);
+        assert_eq!(player.report().rejected_commands, refused);
+    }
+    player.apply(AudioCommand::Stop {
+        player: 31,
+        frames: 9,
+    });
+    assert_eq!(player.report().rejected_commands, 3);
 }
 
 #[test]

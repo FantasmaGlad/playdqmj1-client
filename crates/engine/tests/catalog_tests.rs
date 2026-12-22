@@ -115,8 +115,15 @@ fn a_selected_sequence_reads_only_its_own_sound_data() -> Result<(), String> {
     assert_eq!(read.get(), before);
     let commands = session.drain_audio_commands();
     assert!(read.get() - before < 1 << 20);
-    let Some((AudioCommand::Play(sequence), settings)) = commands.split_last() else {
-        return Err(String::from("the selected sequence must be played last"));
+    let [
+        settings @ ..,
+        AudioCommand::StopAll,
+        AudioCommand::Play(sequence),
+    ] = &commands[..]
+    else {
+        return Err(String::from(
+            "the selected sequence must be played alone and last",
+        ));
     };
     assert_eq!(
         usize::from(sequence.sequence_id()),

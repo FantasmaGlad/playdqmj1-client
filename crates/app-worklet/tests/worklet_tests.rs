@@ -26,6 +26,29 @@ fn a_volume_above_the_scale_is_refused_and_counted() {
 }
 
 #[test]
+fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() {
+    let mut player = WorkletPlayer::new(48_000);
+    let mut empty = b"SEQ1".to_vec();
+    empty.resize(32, 0);
+    for (tag, payload) in [
+        (2, empty.clone()),
+        (2, empty),
+        (5, vec![]),
+        (6, vec![0, 10, 0]),
+        (7, vec![0, 1]),
+        (8, vec![0, 64, 16, 0]),
+    ] {
+        assert!(player.apply(tag, payload.clone()), "{tag} {payload:?}");
+        player.render(128);
+    }
+    for (tag, payload) in [(1, vec![0; 64]), (6, vec![32, 0, 0]), (9, vec![0])] {
+        assert!(!player.apply(tag, payload));
+    }
+    let report = PlayerReport::from_words(&player.report());
+    assert_eq!(report.map(|r| r.rejected_commands), Some(3));
+}
+
+#[test]
 fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() {
     let mut player = WorkletPlayer::new(48_000);
     for _ in 0..4 {

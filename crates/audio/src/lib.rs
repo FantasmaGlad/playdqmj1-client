@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod command;
 pub mod driver;
 pub mod extract;
 pub mod memory;
@@ -17,13 +18,14 @@ pub mod synth;
 pub mod timeline;
 pub mod volume;
 
+pub use command::AudioCommand;
 pub use extract::{ExtractError, extract_sequence};
 pub use memory::CommandMemory;
 pub use output::{
     LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport, OutputState, Recovery,
     SynthesisLoad, spread_stereo,
 };
-pub use player::{AudioCommand, AudioPlayer};
+pub use player::AudioPlayer;
 pub use prepared::PreparedSequence;
 pub use quality::AudioQuality;
 pub use report::{

@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use playdqmj1_audio::PreparedSequence;
 use playdqmj1_audio::driver::clock::TICK_CYCLES;
-use playdqmj1_audio::driver::{Driver, RegisterWrite, Setup};
+use playdqmj1_audio::driver::{Control, Driver, RegisterWrite, Setup};
 use playdqmj1_audio::render::{Clock, ConsoleMixer};
 use playdqmj1_audio::sounds::Sounds;
 use playdqmj1_core::nds::digest::sha256;
 
-use crate::archive::{Wave, pack, sbnk_of, sseq, swar};
+use crate::archive::{Place, Wave, pack, sbnk_of, sseq, swar};
 use crate::extract;
 
 const RECORD_LEN: usize = 12;
@@ -16,6 +16,15 @@ const RECORD_LEN: usize = 12;
 pub struct Trace {
     pub writes: usize,
     pub digest: String,
+}
+
+impl Trace {
+    pub fn read(words: &mut Words<'_>) -> Result<Self, String> {
+        Ok(Self {
+            writes: number(words)?,
+            digest: words.next().unwrap_or_default().to_owned(),
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -97,6 +106,17 @@ impl Bench {
         &mut self.driver
     }
 
+    pub fn request(&mut self, control: &mut Control, sequence: PreparedSequence) -> bool {
+        for slot in 0..33 {
+            if !self.driver.uses(slot) {
+                self.sounds.remove(slot);
+            }
+        }
+        let sequence = Arc::new(sequence);
+        let slot = self.sounds.insert(Arc::clone(&sequence));
+        slot.is_some_and(|slot| control.play(&mut self.driver, slot, &sequence))
+    }
+
     pub fn trace(&self) -> Trace {
         Trace {
             writes: self.records.len() / RECORD_LEN,
@@ -110,7 +130,9 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("{:016x}", u64::from_be_bytes(start))
 }
 
-fn number<T: core::str::FromStr>(words: &mut core::str::SplitWhitespace<'_>) -> Result<T, String> {
+pub type Words<'a> = core::str::SplitWhitespace<'a>;
+
+pub fn number<T: core::str::FromStr>(words: &mut Words<'_>) -> Result<T, String> {
     let word = words.next().ok_or("a number is missing")?;
     word.parse().map_err(|_| format!("{word} is not a number"))
 }
@@ -170,18 +192,13 @@ impl Piece {
             "stop" => driver.stop(number(&mut words)?),
             "pause" => driver.pause(number(&mut words)?, number::<u8>(&mut words)? != 0),
             "attenuate" => driver.attenuate(number(&mut words)?, number(&mut words)?),
-            "expect" | "stream" => {
-                return Ok(Some(Trace {
-                    writes: number(&mut words)?,
-                    digest: words.next().unwrap_or_default().to_owned(),
-                }));
-            }
+            "expect" | "stream" => return Trace::read(&mut words).map(Some),
             other => return Err(format!("unknown step {other}")),
         }
         Ok(None)
     }
 
-    fn add_wave(&mut self, words: &mut core::str::SplitWhitespace<'_>) -> Result<(), String> {
+    fn add_wave(&mut self, words: &mut Words<'_>) -> Result<(), String> {
         let encoding = number(words)?;
         let loops = number::<u8>(words)? != 0;
         let (timer, loop_start) = (number(words)?, number(words)?);
@@ -198,7 +215,7 @@ impl Piece {
         Ok(())
     }
 
-    fn play(&mut self, words: &mut core::str::SplitWhitespace<'_>) -> Result<(), String> {
+    fn play(&mut self, words: &mut Words<'_>) -> Result<(), String> {
         let player = number(words)?;
         let setup = Setup {
             slot: 0,
@@ -206,9 +223,17 @@ impl Piece {
             priority: number(words)?,
         };
         let attenuation = number(words)?;
-        let bytecode = hexadecimal(&words.collect::<String>())?;
-        let archive = pack(&[sseq(&bytecode), sbnk_of(&self.bank), swar(&self.waves)]);
-        let sequence = extract(&archive, 0).map_err(|e| e.to_string())?;
+        let sequence = self.sequence(words, Place::default())?;
         self.bench.play(player, sequence, setup, attenuation)
+    }
+
+    pub fn sequence(
+        &self,
+        words: &mut Words<'_>,
+        place: Place,
+    ) -> Result<PreparedSequence, String> {
+        let bytecode = hexadecimal(&words.collect::<String>())?;
+        let files = [sseq(&bytecode), sbnk_of(&self.bank), swar(&self.waves)];
+        extract(&pack(&files, place), 0).map_err(|e| e.to_string())
     }
 }

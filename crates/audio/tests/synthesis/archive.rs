@@ -103,20 +103,45 @@ pub fn swar(waves: &[Wave]) -> Vec<u8> {
     out
 }
 
-fn info_block() -> Vec<u8> {
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    pub volume: u8,
+    pub voice_priority: u8,
+    pub player_priority: u8,
+    pub player: u8,
+    pub voices: u16,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            volume: 127,
+            voice_priority: 64,
+            player_priority: 64,
+            player: 0,
+            voices: 0,
+        }
+    }
+}
+
+fn info_block(place: Place) -> Vec<u8> {
     let sequences = 0x40;
     let banks = sequences + 8 + 12;
     let archives = banks + 8 + 12;
-    let empty = archives + 8 + 4;
+    let players = archives + 8 + 4;
+    let record = players + 4 + (usize::from(place.player) + 1) * 4;
+    let empty = record + 8;
     let mut body = block_header(*b"INFO", empty + 4);
     for list in [
-        sequences, empty, banks, archives, empty, empty, empty, empty,
+        sequences, empty, banks, archives, players, empty, empty, empty,
     ] {
         body.extend(u32_bytes(list));
     }
     body.resize(sequences, 0);
     body.extend([u32_bytes(1), u32_bytes(sequences + 8)].concat());
-    body.extend([0, 0, 0, 0, 0, 0, 127, 64, 64, 0, 0, 0]);
+    body.extend([0; 6]);
+    body.extend([place.volume, place.voice_priority]);
+    body.extend([place.player_priority, place.player, 0, 0]);
     body.extend([u32_bytes(1), u32_bytes(banks + 8)].concat());
     body.extend([1, 0, 0, 0, 0, 0]);
     for _ in 0..3 {
@@ -124,7 +149,12 @@ fn info_block() -> Vec<u8> {
     }
     body.extend([u32_bytes(1), u32_bytes(archives + 8)].concat());
     body.extend([2, 0, 0, 0]);
-    body.extend([0; 4]);
+    body.extend(u32_bytes(usize::from(place.player) + 1));
+    body.resize(record - 4, 0);
+    body.extend(u32_bytes(record));
+    body.extend([1, 0]);
+    body.extend(place.voices.to_le_bytes());
+    body.resize(empty + 4, 0);
     body
 }
 
@@ -134,11 +164,14 @@ pub fn sdat(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> Vec<u8> {
 }
 
 pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]) -> Vec<u8> {
-    pack(&[sseq(bytecode), sbnk(records), swar(waves)])
+    pack(
+        &[sseq(bytecode), sbnk(records), swar(waves)],
+        Place::default(),
+    )
 }
 
-pub fn pack(files: &[Vec<u8>; 3]) -> Vec<u8> {
-    let info = info_block();
+pub fn pack(files: &[Vec<u8>; 3], place: Place) -> Vec<u8> {
+    let info = info_block(place);
     let fat_offset = HEADER_LEN + info.len();
     let fat_len = 12 + files.len() * 16;
     let mut fat = block_header(*b"FAT ", fat_len);

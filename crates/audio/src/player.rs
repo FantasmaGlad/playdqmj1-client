@@ -1,47 +1,11 @@
 use alloc::sync::Arc;
-use alloc::vec;
-use alloc::vec::Vec;
 
+use crate::command::AudioCommand;
 use crate::output::OutputReport;
 use crate::prepared::PreparedSequence;
-use crate::quality::AudioQuality;
-use crate::report::{PlayerReport, quality_code, quality_of};
+use crate::report::PlayerReport;
 use crate::synth::Synth;
 use crate::volume::{MasterVolume, VolumeRamp};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AudioCommand {
-    Play(Arc<PreparedSequence>),
-    SetQuality(AudioQuality),
-    SetMasterVolume(MasterVolume),
-}
-
-const TAG_PLAY: u8 = 2;
-const TAG_SET_QUALITY: u8 = 3;
-const TAG_SET_MASTER_VOLUME: u8 = 4;
-
-impl AudioCommand {
-    pub fn into_parts(self) -> (u8, Vec<u8>) {
-        match self {
-            Self::Play(sequence) => (TAG_PLAY, Arc::unwrap_or_clone(sequence).into_bytes()),
-            Self::SetQuality(quality) => (TAG_SET_QUALITY, vec![quality_code(quality)]),
-            Self::SetMasterVolume(volume) => (TAG_SET_MASTER_VOLUME, vec![volume.step()]),
-        }
-    }
-
-    pub fn from_parts(tag: u8, payload: Vec<u8>) -> Option<Self> {
-        match (tag, payload.as_slice()) {
-            (TAG_PLAY, _) => PreparedSequence::from_bytes(payload)
-                .map(Arc::new)
-                .map(Self::Play),
-            (TAG_SET_QUALITY, &[code]) => quality_of(u32::from(code)).map(Self::SetQuality),
-            (TAG_SET_MASTER_VOLUME, &[step]) => {
-                MasterVolume::from_step(step).map(Self::SetMasterVolume)
-            }
-            _ => None,
-        }
-    }
-}
 
 #[derive(Debug)]
 pub struct AudioPlayer {
@@ -67,10 +31,13 @@ impl AudioPlayer {
     }
 
     pub fn apply(&mut self, command: AudioCommand) -> Option<Arc<PreparedSequence>> {
+        if !command.is_in_range() {
+            self.refused = self.refused.saturating_add(1);
+            return None;
+        }
         match command {
             AudioCommand::Play(sequence) => {
                 self.started = true;
-                self.synth.stop_all();
                 if let Err(refused) = self.synth.play(sequence) {
                     self.refused = self.refused.saturating_add(1);
                     return Some(refused);
@@ -78,7 +45,19 @@ impl AudioPlayer {
             }
             AudioCommand::SetQuality(quality) => self.synth.set_quality(quality),
             AudioCommand::SetMasterVolume(volume) => self.set_volume(volume),
+            AudioCommand::StopAll => self.synth.stop_all(),
+            AudioCommand::Stop { player, frames } => self.synth.stop(player, frames),
+            AudioCommand::Pause { player, paused } => self.synth.pause(player, paused),
+            AudioCommand::Fade {
+                player,
+                volume,
+                frames,
+            } => self.synth.fade(player, volume, frames),
         }
+        self.take_retired()
+    }
+
+    pub fn take_retired(&mut self) -> Option<Arc<PreparedSequence>> {
         self.synth.take_retired()
     }
 
@@ -99,7 +78,7 @@ impl AudioPlayer {
         PlayerReport {
             metrics: Some(self.synth.metrics()),
             master_volume: Some(self.volume.volume()),
-            rejected_commands: self.refused,
+            rejected_commands: self.refused.saturating_add(self.synth.halted_sequences()),
             output: OutputReport::default(),
         }
     }

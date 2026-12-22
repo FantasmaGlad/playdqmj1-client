@@ -15,7 +15,8 @@ mod track;
 mod voice;
 mod voices;
 
-pub use control::Control;
+pub use control::{Control, SEQUENCE_PLAYERS};
+pub use fade::LOUDEST;
 pub use player::{PLAYERS, Setup};
 pub use registers::{CHANNELS, Channel, Format, RegisterWrite, Registers};
 pub use sequencer::{FETCHES_PER_TICK, Tally};

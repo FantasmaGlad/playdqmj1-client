@@ -78,7 +78,11 @@ impl Session {
         let &(id, _) = self.rom.sequences.get(self.sequence_index?)?;
         let store = self.rom.store.as_ref()?;
         match SoundArchive::open(store).and_then(|archive| archive.sequence(id)) {
-            Ok(sequence) => Some(AudioCommand::Play(Arc::new(sequence))),
+            Ok(sequence) => {
+                let play = AudioCommand::Play(Arc::new(sequence));
+                self.audio_outbox.push(play);
+                Some(AudioCommand::StopAll)
+            }
             Err(err) => {
                 self.log.push(format!("sequence {id} rejected: {err}"));
                 None

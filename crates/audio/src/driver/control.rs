@@ -5,6 +5,8 @@ use super::slots::SlotList;
 use super::tables::{LINEAR_DB, SILENCE_DB};
 use crate::prepared::{PreparedSequence, Summary};
 
+pub const SEQUENCE_PLAYERS: u8 = 32;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Handle {
     player: u8,
