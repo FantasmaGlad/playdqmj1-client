@@ -1,10 +1,12 @@
 use std::rc::Rc;
 
-use playdqmj1_engine::{Display, Instance, Overlays, Scene, Settings, Window};
-use playdqmj1_gfx::{Mat4, ModelId};
+use playdqmj1_engine::{
+    Display, DisplayMode, Instance, Overlays, Scene, SettingChange, Settings, Window,
+};
+use playdqmj1_gfx::{Mat4, ModelId, TimingState};
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
-use crate::support::{Fault, Picture, Screen, display, picture};
+use crate::support::{Fault, Picture, Screen, display, picture, source};
 
 const SIZE: (u32, u32) = (64, 48);
 const FRAMES: usize = 12;
@@ -81,6 +83,48 @@ fn an_image_that_is_not_shown_loses_no_texture() -> Result<(), String> {
             assert_eq!(undrawn, missed, "{incident:?} at {at}");
             assert!(shown.pixels == expected.pixels, "{incident:?} at {at}");
             assert_eq!(kept, textures, "{incident:?} at {at}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn an_image_that_is_not_shown_starts_no_trial_again() -> Result<(), String> {
+    for dual in [false, true] {
+        let screens = [Rc::new(Screen::default()), Rc::new(Screen::default())];
+        let mut display = display(&screens[0], (16, 12))?;
+        let mut settings = Settings::default();
+        if dual {
+            display
+                .attach(Window::Secondary, source(&screens[1]), (16, 12))
+                .map_err(|err| err.to_string())?;
+            settings = settings.with(SettingChange::Display(DisplayMode::DualWindow));
+        }
+        let mut scene = textured(&mut display)?;
+        scene.cameras.bottom = scene.cameras.top;
+        let shown = |display: &mut Display| {
+            display.acquire(16.0);
+            let stats = display.render(&scene, settings, Overlays::default());
+            std::thread::yield_now();
+            stats.scene.map_or(0, |scene| scene.triangles)
+        };
+        let all = if dual { 16 } else { 8 };
+        assert_eq!(shown(&mut display), all);
+        let mut frames = 0;
+        while display.gpu_timing() != Some(TimingState::Idle) {
+            shown(&mut display);
+            frames += 1;
+            assert!(frames < 5_000, "{:?}", display.gpu_ms());
+        }
+        let settled = (display.output(), display.gpu_samples());
+        for skipped in &screens[..=usize::from(dual)] {
+            skipped.faults.borrow_mut().push_back(Fault::Skipped);
+            assert!(shown(&mut display) < all);
+            for _ in 0..20 {
+                assert_eq!(shown(&mut display), all);
+                assert_eq!((display.output(), display.gpu_samples()), settled);
+            }
         }
     }
     Ok(())

@@ -165,10 +165,11 @@ impl Display {
         }
     }
 
-    pub(super) const fn load(&self) -> Load {
+    pub(super) fn load(&self) -> Load {
+        let drawn = self.drawn_triangles.into_iter().flatten();
         Load {
             sizes: self.sizes(),
-            triangles: self.drawn_triangles,
+            triangles: drawn.reduce(u32::saturating_add),
         }
     }
 

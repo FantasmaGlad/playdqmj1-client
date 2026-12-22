@@ -41,7 +41,7 @@ pub struct Display {
     output: Option<OutputMode>,
     supersampling: Supersampling,
     multisampling_reported: bool,
-    drawn_triangles: Option<u32>,
+    drawn_triangles: [Option<u32>; 2],
     comparisons: Comparisons,
 }
 
@@ -74,7 +74,7 @@ impl Display {
             output: None,
             supersampling: Supersampling::default(),
             multisampling_reported: false,
-            drawn_triangles: None,
+            drawn_triangles: [None; 2],
             comparisons: Comparisons::default(),
         })
     }
@@ -153,6 +153,7 @@ impl Display {
 
     pub fn detach(&mut self, window: Window) {
         self.slot_mut(window).detach();
+        self.drawn_triangles[window.index()] = None;
     }
 
     pub fn window_state(&self, window: Window) -> WindowState {
@@ -193,7 +194,7 @@ impl Display {
             self.set_unlocked(unlocked);
         }
         if settings.display != DisplayMode::DualWindow {
-            self.secondary.detach();
+            self.detach(Window::Secondary);
         }
     }
 
@@ -245,7 +246,6 @@ impl Display {
             self.drawn = renderer.submit(encoded);
         }
         let stats = self.count_drawn(drawn);
-        self.drawn_triangles = stats.scene.map(|scene| scene.triangles);
         self.continue_comparison(scene, settings);
         stats
     }
@@ -256,6 +256,7 @@ impl Display {
             let Some(drawn) = drawn else { continue };
             self.slot_mut(window).presented();
             self.device.reset();
+            self.drawn_triangles[window.index()] = drawn.scene.map(|scene| scene.triangles);
             stats = stats.merged(drawn);
         }
         stats
