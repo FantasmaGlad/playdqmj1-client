@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use playdqmj1_audio::prepared::{SequenceParts, Summary};
 use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality, PreparedSequence};
 
 use crate::archive::{Place, pack, sbnk, sseq, swar};
@@ -73,6 +74,45 @@ fn every_sequence_is_handed_back_once_and_none_is_refused_for_want_of_room() -> 
         );
         assert!(render(&mut output, 256).iter().all(|v| *v == 0.0));
     }
+    Ok(())
+}
+
+fn numbered(id: u16, player: u8, bytecode: &[u8]) -> Result<AudioCommand, String> {
+    let parts = SequenceParts {
+        summary: Summary {
+            sequence_id: id,
+            bank_id: id + 100,
+            player,
+            volume: 127,
+            ..Summary::default()
+        },
+        bytecode,
+        ..SequenceParts::default()
+    };
+    let sequence = PreparedSequence::encode(&parts).ok_or("the sequence is out of range")?;
+    Ok(AudioCommand::Play(Arc::new(sequence)))
+}
+
+#[test]
+fn the_report_names_the_newest_sequence_that_still_plays() -> Result<(), String> {
+    const SHORT: &[u8] = &[0x80, 4, 0xFF];
+    const LONG: &[u8] = &[0x80, 0xFF, 0x7F, 0xFF];
+    let mut output = AudioPlayer::new(SAMPLE_RATE);
+    let named = |output: &AudioPlayer| {
+        let metrics = output.report().metrics;
+        metrics.map(|m| (m.active_sseq_id, m.active_sbnk_id))
+    };
+    assert_eq!(named(&output), Some((None, None)));
+    output.apply(numbered(8, 0, LONG)?);
+    output.apply(numbered(9, 9, SHORT)?);
+    assert_eq!(named(&output), Some((Some(9), Some(109))));
+    render(&mut output, SAMPLE_RATE as usize);
+    assert_eq!(named(&output), Some((Some(8), Some(108))));
+    output.apply(AudioCommand::StopAll);
+    assert_eq!(named(&output), Some((None, None)));
+    output.apply(numbered(7, 0, SHORT)?);
+    render(&mut output, SAMPLE_RATE as usize);
+    assert_eq!(named(&output), Some((None, None)));
     Ok(())
 }
 

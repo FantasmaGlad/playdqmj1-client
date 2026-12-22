@@ -9,6 +9,7 @@ pub const SEQUENCE_PLAYERS: u8 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Handle {
+    order: u32,
     player: u8,
     priority: u8,
     volume: u8,
@@ -20,8 +21,9 @@ struct Handle {
 }
 
 impl Handle {
-    const fn new(summary: &Summary) -> Self {
+    const fn new(summary: &Summary, order: u32) -> Self {
         Self {
+            order,
             player: summary.player,
             priority: summary.player_priority,
             volume: summary.volume,
@@ -44,6 +46,7 @@ pub struct Control {
     handles: [Option<Handle>; PLAYERS],
     free: SlotList,
     by_priority: SlotList,
+    played: u32,
 }
 
 impl Default for Control {
@@ -62,7 +65,17 @@ impl Control {
             handles: [None; PLAYERS],
             free,
             by_priority: SlotList::new(),
+            played: 0,
         }
+    }
+
+    pub fn newest(&self, driver: &Driver) -> Option<u8> {
+        let handles = self.handles.iter().enumerate();
+        let playing = handles.filter_map(|(rank, handle)| {
+            let order = handle.as_ref()?.order;
+            Some((order, driver.slot(rank)?))
+        });
+        playing.max().map(|(_, slot)| slot)
     }
 
     pub fn playing(&self) -> u32 {
@@ -92,7 +105,8 @@ impl Control {
         let Some(rank) = self.take_rank(driver, priority) else {
             return false;
         };
-        self.handles[rank] = Some(Handle::new(&summary));
+        self.played = self.played.wrapping_add(1);
+        self.handles[rank] = Some(Handle::new(&summary, self.played));
         self.enlist(rank);
         let setup = Setup {
             slot,

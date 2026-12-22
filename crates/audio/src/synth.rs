@@ -29,7 +29,6 @@ pub struct Synth {
     followed: u32,
     frames_rendered: u64,
     source_bits: u64,
-    shown: Option<Summary>,
     before: Tally,
 }
 
@@ -48,7 +47,6 @@ impl Synth {
             followed: 0,
             frames_rendered: 0,
             source_bits: 0,
-            shown: None,
             before: Tally::default(),
         }
     }
@@ -62,7 +60,6 @@ impl Synth {
     }
 
     pub fn play(&mut self, sequence: Arc<PreparedSequence>) -> Result<(), Arc<PreparedSequence>> {
-        let summary = sequence.summary();
         let slot = self
             .sounds
             .insert(Arc::clone(&sequence))
@@ -71,7 +68,6 @@ impl Synth {
             self.sounds.take_sequence_unless(|other| other != slot);
             return Err(sequence);
         }
-        self.shown = Some(summary);
         Ok(())
     }
 
@@ -173,13 +169,19 @@ impl Synth {
         }
     }
 
+    fn newest_sequence(&self) -> Option<Summary> {
+        let slot = self.control.newest(&self.driver)?;
+        self.sounds.sequence(slot).map(PreparedSequence::summary)
+    }
+
     pub fn metrics(&self) -> AudioMetrics {
-        let shown = self.shown.unwrap_or_default();
+        let newest = self.newest_sequence();
+        let shown = newest.unwrap_or_default();
         let (now, before) = (self.driver.tally(), self.before);
         let channels = self.driver.registers().channels();
         AudioMetrics {
-            active_sseq_id: self.shown.map(|summary| summary.sequence_id),
-            active_sbnk_id: self.shown.map(|summary| summary.bank_id),
+            active_sseq_id: newest.map(|summary| summary.sequence_id),
+            active_sbnk_id: newest.map(|summary| summary.bank_id),
             active_channels: channels.iter().filter(|channel| channel.is_busy()).count(),
             sample_rate: self.sample_rate,
             quality: self.renderer.quality(),

@@ -71,7 +71,12 @@ impl Driver {
     }
 
     pub fn is_active(&self, player: usize) -> bool {
-        self.players.get(player).is_some_and(|player| player.active)
+        self.slot(player).is_some()
+    }
+
+    pub fn slot(&self, player: usize) -> Option<u8> {
+        let player = self.players.get(player)?;
+        player.active.then_some(player.slot)
     }
 
     pub fn prepare(&mut self, player: usize, setup: Setup, sequence: &PreparedSequence) {
