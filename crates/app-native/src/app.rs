@@ -155,7 +155,9 @@ impl NativeApp {
             return;
         };
         if !dual {
-            windows.secondary = None;
+            if windows.secondary.take().is_some() {
+                windows.display.detach(Screen::Secondary);
+            }
             return;
         }
         if windows.secondary.is_some() {
