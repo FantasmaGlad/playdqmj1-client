@@ -2,6 +2,7 @@ mod fidelity;
 mod models;
 mod quality;
 mod recovery;
+mod reference;
 mod scene;
 mod support;
 mod surface;
