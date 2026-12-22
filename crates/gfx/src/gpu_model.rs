@@ -1,14 +1,16 @@
-use playdqmj1_core::formats::g3d::texture::Rgba8Image;
-use wgpu::util::DeviceExt;
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::context::GpuContext;
-use crate::model::{AddressMode, CullMode, IndexData, ModelMesh};
+use crate::draw_order::{GpuDraw, SortedDraws};
+use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey, UpscaledKey};
+use crate::model::{AddressMode, MaterialState, MaterialTexture, ModelMesh, Skeleton};
 use crate::pipeline::{
-    COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT, DsPipeline, FilterMode, PipelineKey, SamplerKey,
+    COLOR_TEXEL_BYTES, DsPipeline, FilterMode, MATERIAL_STRIDE, MaterialUniforms, SamplerKey,
 };
+use crate::upscale::UpscaledSize;
 
-const OPAQUE_ALPHA: u8 = 31;
-const WHITE_TEXEL: [u8; 4] = [0xFF; 4];
+const MIN_UPSCALE_COST: u64 = 1 << 15;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DrawStats {
@@ -16,211 +18,295 @@ pub struct DrawStats {
     pub triangles: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpscaleBudget {
+    pub cost: u64,
+    pub bytes: u64,
+    pub may_grow: bool,
+}
+
 #[derive(Debug)]
-struct GpuDraw {
-    key: PipelineKey,
-    bind_group: usize,
-    indices: core::ops::Range<u32>,
+enum Detail {
+    Waiting,
+    Upscaled(Rc<GpuTexture>),
+    OverBudget,
+}
+
+#[derive(Debug)]
+struct GpuMaterial {
+    key: Option<TextureKey>,
+    texture: Rc<GpuTexture>,
+    detail: Detail,
+    address_s: AddressMode,
+    address_t: AddressMode,
+}
+
+impl GpuMaterial {
+    fn new(
+        material: Option<&MaterialState>,
+        key: Option<TextureKey>,
+        texture: Rc<GpuTexture>,
+    ) -> Self {
+        Self {
+            key,
+            texture,
+            detail: Detail::Waiting,
+            address_s: material.map_or(AddressMode::Clamp, |m| m.address_s),
+            address_t: material.map_or(AddressMode::Clamp, |m| m.address_t),
+        }
+    }
+
+    fn waiting(&self) -> Option<UpscaledKey> {
+        let key = self.key?;
+        matches!(self.detail, Detail::Waiting).then_some((key, self.address_s, self.address_t))
+    }
 }
 
 #[derive(Debug)]
 pub struct GpuModel {
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_format: wgpu::IndexFormat,
-    bind_groups: Vec<wgpu::BindGroup>,
-    draws: Vec<GpuDraw>,
-    pub texture_bytes: u64,
-    pub texture_count: u32,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    uniforms: wgpu::Buffer,
+    materials: Vec<GpuMaterial>,
+    groups: [Vec<wgpu::BindGroup>; FilterMode::ALL.len()],
+    pub opaque: Vec<GpuDraw>,
+    pub translucent: Vec<GpuDraw>,
+    pub skeleton: Skeleton,
 }
 
 impl GpuModel {
     pub fn upload(
         ctx: &GpuContext,
-        pipeline: &mut DsPipeline,
+        cache: &mut TextureCache,
+        rom: u32,
         mesh: &ModelMesh,
-        textures: &[Option<Rgba8Image>],
-        filter: FilterMode,
+        textures: &[Option<MaterialTexture>],
     ) -> Option<Self> {
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return None;
         }
-        let mut model = Self::with_buffers(ctx, mesh);
-        let default_group = model.bind_texture(
-            ctx,
-            pipeline,
-            &Rgba8Image {
-                width: 1,
-                height: 1,
-                pixels: WHITE_TEXEL.to_vec(),
-            },
-            SamplerKey {
-                address_s: AddressMode::Clamp,
-                address_t: AddressMode::Clamp,
-                filter,
-            },
-        );
-        let material_groups: Vec<Option<usize>> = mesh
-            .materials
-            .iter()
-            .zip(textures)
-            .map(|(material, image)| {
-                let key = SamplerKey {
-                    address_s: material.address_s,
-                    address_t: material.address_t,
-                    filter,
-                };
-                image
-                    .as_ref()
-                    .map(|img| model.bind_texture(ctx, pipeline, img, key))
-            })
-            .collect();
-        model.draws = gpu_draws(mesh, &material_groups, default_group);
-        model.draws.sort_by_key(|draw| draw.key.translucent);
-        Some(model)
+        let buffer = |label, contents: &[u8], usage| {
+            let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: contents.len() as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            ctx.queue.write_buffer(&buffer, 0, contents);
+            buffer
+        };
+        let materials = gpu_materials(ctx, cache, rom, mesh, textures);
+        let mut draws = SortedDraws::new(mesh, textures);
+        let indices = draws.pack(&mesh.indices);
+        Some(Self {
+            vertices: buffer(
+                "ds_vertices",
+                bytemuck::cast_slice(&mesh.vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "ds_indices",
+                &padded(bytemuck::cast_slice(&indices).to_vec()),
+                wgpu::BufferUsages::INDEX,
+            ),
+            uniforms: buffer(
+                "ds_materials",
+                &material_bytes(mesh),
+                wgpu::BufferUsages::UNIFORM,
+            ),
+            materials,
+            groups: [const { Vec::new() }; FilterMode::ALL.len()],
+            opaque: draws.opaque,
+            translucent: draws.translucent,
+            skeleton: mesh.skeleton.clone(),
+        })
     }
 
-    fn with_buffers(ctx: &GpuContext, mesh: &ModelMesh) -> Self {
-        let vertex_buffer = ctx
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ds_vertices"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index_buffer = ctx
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ds_indices"),
-                contents: &padded(mesh.indices.as_bytes()),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-        let index_format = match mesh.indices {
-            IndexData::U16(_) => wgpu::IndexFormat::Uint16,
-            IndexData::U32(_) => wgpu::IndexFormat::Uint32,
-        };
-        Self {
-            vertex_buffer,
-            index_buffer,
-            index_format,
-            bind_groups: Vec::new(),
-            draws: Vec::new(),
-            texture_bytes: 0,
-            texture_count: 0,
+    pub const fn has_filter(&self, filter: FilterMode) -> bool {
+        !self.groups[filter.index()].is_empty()
+    }
+
+    pub fn add_filter(&mut self, ctx: &GpuContext, pipeline: &mut DsPipeline, filter: FilterMode) {
+        if self.has_filter(filter) {
+            return;
+        }
+        let groups = (0..self.materials.len())
+            .map(|index| self.bind(ctx, pipeline, index, filter))
+            .collect();
+        self.groups[filter.index()] = groups;
+    }
+
+    pub fn drop_filter(&mut self, filter: FilterMode) {
+        self.groups[filter.index()] = Vec::new();
+        if filter == FilterMode::Detailed {
+            for material in &mut self.materials {
+                material.detail = Detail::Waiting;
+            }
         }
     }
 
-    fn bind_texture(
-        &mut self,
+    pub fn is_detailed(&self) -> bool {
+        self.has_filter(FilterMode::Detailed)
+            && self
+                .materials
+                .iter()
+                .all(|material| material.waiting().is_none())
+    }
+
+    pub fn over_budget(&self) -> usize {
+        let materials = self.materials.iter();
+        materials
+            .filter(|material| matches!(material.detail, Detail::OverBudget))
+            .count()
+    }
+
+    pub fn missing_bytes(&self, cache: &TextureCache) -> u64 {
+        let mut counted = HashSet::new();
+        let missing = self.materials.iter().filter(|material| {
+            let key = material.waiting();
+            key.is_some_and(|key| cache.upscaled(key).is_none() && counted.insert(key))
+        });
+        missing
+            .map(|material| UpscaledSize::of(&material.texture).bytes())
+            .sum()
+    }
+
+    fn bind(
+        &self,
         ctx: &GpuContext,
         pipeline: &mut DsPipeline,
-        image: &Rgba8Image,
-        key: SamplerKey,
-    ) -> usize {
-        let size = wgpu::Extent3d {
-            width: u32::from(image.width),
-            height: u32::from(image.height),
-            depth_or_array_layers: 1,
+        index: usize,
+        filter: FilterMode,
+    ) -> wgpu::BindGroup {
+        let material = &self.materials[index];
+        let (texture, filter) = match (filter, &material.detail) {
+            (FilterMode::Detailed, Detail::Upscaled(upscaled)) => (upscaled, filter),
+            (FilterMode::Detailed, _) => (&material.texture, FilterMode::LinearSmooth),
+            _ => (&material.texture, filter),
         };
-        let texture = ctx.device.create_texture_with_data(
-            &ctx.queue,
-            &wgpu::TextureDescriptor {
-                label: Some("ds_texture"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: COLOR_TEXTURE_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
+        let sampler = pipeline.sampler(
+            &ctx.device,
+            SamplerKey {
+                address_s: material.address_s,
+                address_t: material.address_t,
+                filter,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &image.pixels,
         );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = pipeline.sampler(&ctx.device, key);
-        let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ds_texture_bg"),
-            layout: &pipeline.texture_layout,
+        ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ds_material_bg"),
+            layout: &pipeline.material_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&texture.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.uniforms,
+                        offset: (index * MATERIAL_STRIDE) as u64,
+                        size: wgpu::BufferSize::new(size_of::<MaterialUniforms>() as u64),
+                    }),
+                },
             ],
-        });
-        self.texture_bytes += u64::from(size.width) * u64::from(size.height) * COLOR_TEXEL_BYTES;
-        self.texture_count += 1;
-        self.bind_groups.push(group);
-        self.bind_groups.len() - 1
+        })
+    }
+
+    pub fn upscale_textures(
+        &mut self,
+        ctx: &GpuContext,
+        (pipeline, cache): (&mut DsPipeline, &mut TextureCache),
+        encoder: &mut wgpu::CommandEncoder,
+        budget: &mut UpscaleBudget,
+    ) {
+        if !self.has_filter(FilterMode::Detailed) {
+            return;
+        }
+        for index in 0..self.materials.len() {
+            let Some(key) = self.materials[index].waiting() else {
+                continue;
+            };
+            if budget.cost == 0 {
+                return;
+            }
+            let source = Rc::clone(&self.materials[index].texture);
+            let upscaled = if let Some(known) = cache.upscaled(key) {
+                known
+            } else {
+                let bytes = UpscaledSize::of(&source).bytes();
+                if bytes > budget.bytes {
+                    if budget.may_grow {
+                        return;
+                    }
+                    self.materials[index].detail = Detail::OverBudget;
+                    continue;
+                }
+                budget.bytes -= bytes;
+                let texels = source.bytes / COLOR_TEXEL_BYTES;
+                budget.cost = budget.cost.saturating_sub(texels.max(MIN_UPSCALE_COST));
+                let sampler = SamplerKey {
+                    address_s: key.1,
+                    address_t: key.2,
+                    filter: FilterMode::NearestDs,
+                };
+                let sampler = pipeline.sampler(&ctx.device, sampler);
+                let copy = pipeline.upscaler.upscale(ctx, encoder, &source, &sampler);
+                cache.insert_upscaled(key, copy)
+            };
+            self.materials[index].detail = Detail::Upscaled(upscaled);
+            let group = self.bind(ctx, pipeline, index, FilterMode::Detailed);
+            self.groups[FilterMode::Detailed.index()][index] = group;
+        }
     }
 
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertex_buffer.size() + self.index_buffer.size()
+        self.vertices.size() + self.indices.size() + self.uniforms.size()
     }
 
-    pub fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &DsPipeline,
-        view: &wgpu::BindGroup,
-    ) -> DrawStats {
-        let mut stats = DrawStats::default();
-        pass.set_bind_group(0, view, &[]);
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_index_buffer(self.index_buffer.slice(..), self.index_format);
-        for draw in &self.draws {
-            let (Some(render), Some(group)) = (
-                pipeline.pipeline(draw.key),
-                self.bind_groups.get(draw.bind_group),
-            ) else {
-                continue;
-            };
-            pass.set_pipeline(render);
-            pass.set_bind_group(1, group, &[]);
-            pass.draw_indexed(draw.indices.clone(), 0, 0..1);
-            stats.draw_calls += 1;
-            stats.triangles += (draw.indices.end - draw.indices.start) / 3;
-        }
-        stats
+    pub fn bind_geometry(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+    }
+
+    pub fn material_group(&self, material: usize, filter: FilterMode) -> Option<&wgpu::BindGroup> {
+        self.groups[filter.index()].get(material)
     }
 }
 
-fn gpu_draws(
+fn material_bytes(mesh: &ModelMesh) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((mesh.materials.len() + 1) * MATERIAL_STRIDE);
+    for material in mesh.materials.iter().map(Some).chain([None]) {
+        bytes.extend_from_slice(bytemuck::bytes_of(&MaterialUniforms::new(material)));
+        bytes.resize(bytes.len().next_multiple_of(MATERIAL_STRIDE), 0);
+    }
+    bytes
+}
+
+fn gpu_materials(
+    ctx: &GpuContext,
+    cache: &mut TextureCache,
+    rom: u32,
     mesh: &ModelMesh,
-    material_groups: &[Option<usize>],
-    default_group: usize,
-) -> Vec<GpuDraw> {
-    mesh.draws
-        .iter()
-        .filter_map(|draw| {
-            let material = draw
-                .material
-                .and_then(|m| mesh.materials.get(usize::from(m)));
-            let cull = material.map_or(CullMode::None, |m| m.cull);
-            let group = draw
-                .material
-                .and_then(|m| material_groups.get(usize::from(m)).copied().flatten())
-                .unwrap_or(default_group);
-            (cull != CullMode::All).then(|| GpuDraw {
-                key: PipelineKey {
-                    cull,
-                    translucent: material.is_some_and(|m| m.alpha < OPAQUE_ALPHA),
-                },
-                bind_group: group,
-                indices: draw.indices.clone(),
-            })
+    textures: &[Option<MaterialTexture>],
+) -> Vec<GpuMaterial> {
+    let texture_of = |index: usize| textures.get(index).and_then(Option::as_ref);
+    (0..=mesh.materials.len())
+        .map(|index| {
+            let texture = cache.get(ctx, rom, texture_of(index));
+            let key = texture_of(index).map(|texture| TextureKey {
+                rom,
+                id: texture.id,
+            });
+            GpuMaterial::new(mesh.materials.get(index), key, texture)
         })
         .collect()
 }
 
-fn padded(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    out.resize(bytes.len().next_multiple_of(4), 0);
-    out
+fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes
 }

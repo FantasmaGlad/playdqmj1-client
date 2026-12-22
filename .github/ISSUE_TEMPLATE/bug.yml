@@ -9,7 +9,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The version shown by F3.
+      description: The version shown by F3, or the output of `playdqmj1 --version`.
     validations:
       required: true
   - type: dropdown

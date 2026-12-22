@@ -1,18 +1,23 @@
 mod rom_source;
 mod surfaces;
 
-use playdqmj1_audio::{PlayerReport, TAG_LOAD_SDAT};
+use core::time::Duration;
+use std::collections::VecDeque;
+
+use playdqmj1_audio::{AudioCommand, CommandMemory, PlayerReport};
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
+use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayMode, Key, PlatformReport, QualityPreset, Session,
-    SettingChange, VsyncMode, Window,
+    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session, SettingChange,
+    Stopwatch, VsyncMode, Window,
 };
-use playdqmj1_gfx::GpuContext;
+use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::rom_source::JsRomSource;
+use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
 
 const TARGET: &str = "wasm32";
 const CPU_SCOPE: &str = "tick_frame";
@@ -21,8 +26,10 @@ const CPU_SCOPE: &str = "tick_frame";
 #[derive(Debug)]
 pub struct PlayDqmj1Session {
     frontend: Frontend,
+    sounds: CommandMemory,
+    replayed: VecDeque<AudioCommand>,
     display: Option<Display>,
-    canvas: Option<web_sys::HtmlCanvasElement>,
+    canvas: Option<WatchedCanvas>,
     width: u32,
     height: u32,
     dpi_scale: f32,
@@ -33,22 +40,12 @@ pub struct PlayDqmj1Session {
 pub struct AudioMessage {
     tag: u8,
     payload: Vec<u8>,
-    rom_start: usize,
-    rom_end: usize,
 }
 
 #[wasm_bindgen]
 impl AudioMessage {
     pub fn tag(&self) -> u8 {
         self.tag
-    }
-
-    pub fn rom_start(&self) -> usize {
-        self.rom_start
-    }
-
-    pub fn rom_end(&self) -> usize {
-        self.rom_end
     }
 
     pub fn take_payload(&mut self) -> Vec<u8> {
@@ -65,7 +62,9 @@ impl PlayDqmj1Session {
     #[wasm_bindgen(constructor)]
     pub fn new(instance_id: u8) -> Self {
         Self {
-            frontend: Frontend::new(Session::new(instance_id)),
+            frontend: Frontend::in_page(Session::new(instance_id)),
+            sounds: CommandMemory::default(),
+            replayed: VecDeque::new(),
             display: None,
             canvas: None,
             width: 1280,
@@ -81,7 +80,12 @@ impl PlayDqmj1Session {
     pub fn load_rom(&mut self, rom: js_sys::Uint8Array) -> Result<String, JsValue> {
         let source = Box::new(JsRomSource::new(rom));
         let summary = self.session().load_rom(source).map_err(js_error)?;
+        self.frontend.menu.open = false;
         Ok(summary.to_json())
+    }
+
+    pub fn max_rom_bytes() -> u32 {
+        u32::try_from(MAX_ROM_BYTES).unwrap_or(u32::MAX)
     }
 
     pub fn is_rom_ready(&self) -> bool {
@@ -126,27 +130,21 @@ impl PlayDqmj1Session {
     }
 
     pub fn next_audio_command(&mut self) -> Option<AudioMessage> {
-        if let Some(range) = self.session().take_sdat_range() {
-            return Some(AudioMessage {
-                tag: TAG_LOAD_SDAT,
-                payload: Vec::new(),
-                rom_start: range.start,
-                rom_end: range.end,
-            });
-        }
-        let (tag, payload) = self.session().next_audio_command()?.into_parts();
-        Some(AudioMessage {
-            tag,
-            payload,
-            rom_start: 0,
-            rom_end: 0,
-        })
+        let command = self.replayed.pop_front().or_else(|| self.new_command())?;
+        let (tag, payload) = command.into_parts();
+        Some(AudioMessage { tag, payload })
     }
 
-    pub fn report_audio(&mut self, words: &[u32]) -> bool {
-        let Some(report) = PlayerReport::from_words(words) else {
+    pub fn replay_audio(&mut self) {
+        self.replayed = self.sounds.replay().collect();
+    }
+
+    pub fn report_audio(&mut self, words: &[u32], latency_seconds: Option<f64>) -> bool {
+        let Some(mut report) = PlayerReport::from_words(words) else {
             return false;
         };
+        let latency = latency_seconds.map(Duration::try_from_secs_f64);
+        report.output.set_latency(latency.and_then(Result::ok));
         self.session().report_audio(report, None);
         true
     }
@@ -155,20 +153,24 @@ impl PlayDqmj1Session {
         self.session().report_audio(PlayerReport::default(), None);
     }
 
-    pub fn set_display_mode(&mut self, mode: &str) -> bool {
-        self.apply(DisplayMode::from_id(mode).map(SettingChange::Display))
-    }
-
-    pub fn set_quality(&mut self, preset: &str) -> bool {
-        self.apply(QualityPreset::from_id(preset).map(SettingChange::Quality))
-    }
-
-    pub fn set_vsync(&mut self, mode: &str) -> bool {
-        self.apply(VsyncMode::from_id(mode).map(SettingChange::Vsync))
+    pub fn set_setting(&mut self, setting: &str, value: &str) -> bool {
+        let Some(change) = SettingChange::from_ids(setting, value) else {
+            return false;
+        };
+        self.session().apply(change);
+        true
     }
 
     pub fn settings_json(&self) -> String {
         contract::settings_json(self.frontend.session.settings())
+    }
+
+    pub fn preferences(&self) -> String {
+        self.frontend.session.preferences()
+    }
+
+    pub fn restore_preferences(&mut self, text: &str) {
+        self.session().restore_preferences(text);
     }
 
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) {
@@ -192,36 +194,46 @@ impl PlayDqmj1Session {
             self.frontend.session.advance(dt_ms, cpu_ms);
             return false;
         };
-        let timing = FrameTiming { dt_ms, cpu_ms };
-        let result = self
+        if self.canvas.as_ref().is_some_and(WatchedCanvas::is_lost) {
+            display.lose_device(CONTEXT_LOST);
+        }
+        let clock = web_sys::window().and_then(|window| window.performance());
+        match clock.as_ref() {
+            Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
+            None => display.acquire(dt_ms),
+        }
+        let timing = FrameTiming {
+            dt_ms,
+            cpu_ms,
+            acquire_ms: display.acquire_wait_ms(),
+        };
+        let stats = self
             .frontend
             .frame(display, timing, |d| platform_report(d, surface));
-        match result {
-            Ok(frame) => {
-                if frame.lost == Some(Window::Main) {
-                    self.recreate_main();
-                }
-                frame.stats.scene.is_some()
-            }
-            Err(err) => {
-                self.frontend.session.log.push(err.to_string());
-                false
-            }
+        match clock.as_ref() {
+            Some(clock) => display.present_timed(|| clock.now()),
+            None => display.present(),
         }
+        stats.scene.is_some()
     }
 
-    pub fn key_down(&mut self, code: &str) -> Option<String> {
-        let event = self.frontend.key_down(Key::from_code(code)?)?;
-        Some(match event {
-            UiEvent::CopySnapshot => contract::copy_snapshot_json(&self.debug_snapshot_json()),
-            UiEvent::SettingChanged(change) => contract::setting_changed_json(change),
-        })
+    pub fn key_down(&mut self, code: &str, repeat: bool, command: bool) -> Option<String> {
+        let event = self.frontend.key_down(KeyPress {
+            key: Key::from_code(code)?,
+            repeat,
+            command,
+        })?;
+        Some(self.event_json(event))
     }
 
     pub fn key_up(&mut self, code: &str) {
         if let Some(key) = Key::from_code(code) {
             self.frontend.key_up(key);
         }
+    }
+
+    pub fn focus_lost(&mut self) {
+        self.frontend.focus_lost();
     }
 
     pub fn is_f3_visible(&self) -> bool {
@@ -245,20 +257,26 @@ impl PlayDqmj1Session {
         &mut self,
         canvas: web_sys::HtmlCanvasElement,
     ) -> Result<String, JsValue> {
-        let instance = GpuContext::new_instance();
-        let surface = surfaces::canvas_surface(&instance, &canvas).map_err(js_error)?;
-        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
-        let display = Display::create(
-            instance,
-            surface,
+        let config = DisplayConfig {
+            adapter: AdapterChoice::Fastest,
+            unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
+        };
+        let canvas = WatchedCanvas::new(canvas)?;
+        let mut display = Display::create(
+            canvas.source(),
             (self.width, self.height),
-            unlocked,
+            config,
             self.frontend.atlas(),
         )
         .await
         .map_err(js_error)?;
-        let summary = &display.renderer.ctx.summary;
-        let json = gpu_json(&summary.backend, &summary.name);
+        let json = display
+            .adapter()
+            .map(|summary| gpu_json(&summary.backend, &summary.name))
+            .ok_or_else(|| js_error("gpu not initialized"))?;
+        if let Some(clock) = web_sys::window().and_then(|window| window.performance()) {
+            display.set_stopwatch(Stopwatch::new(move || clock.now()));
+        }
         self.display = Some(display);
         self.canvas = Some(canvas);
         Ok(json)
@@ -272,12 +290,10 @@ impl PlayDqmj1Session {
             .display
             .as_mut()
             .ok_or_else(|| js_error("gpu not initialized"))?;
-        let surface =
-            surfaces::canvas_surface(&display.renderer.ctx.instance, canvas).map_err(js_error)?;
         display
             .attach(
                 Window::Secondary,
-                surface,
+                surfaces::canvas_source(canvas.clone()),
                 (canvas.width(), canvas.height()),
             )
             .map_err(js_error)?;
@@ -296,12 +312,18 @@ impl PlayDqmj1Session {
         &mut self.frontend.session
     }
 
-    fn apply(&mut self, change: Option<SettingChange>) -> bool {
-        let Some(change) = change else {
-            return false;
-        };
-        self.session().apply(change);
-        true
+    fn new_command(&mut self) -> Option<AudioCommand> {
+        let command = self.session().next_audio_command()?;
+        self.sounds.remember(&command);
+        Some(command)
+    }
+
+    fn event_json(&self, event: UiEvent) -> String {
+        match event {
+            UiEvent::OpenRom => contract::open_rom_json(),
+            UiEvent::CopySnapshot => contract::copy_snapshot_json(&self.debug_snapshot_json()),
+            UiEvent::SettingChanged(change) => contract::setting_changed_json(change),
+        }
     }
 
     const fn surface_stats(&self) -> Option<SurfaceStats> {
@@ -314,37 +336,16 @@ impl PlayDqmj1Session {
             dpi_scale: self.dpi_scale,
         })
     }
-
-    fn recreate_main(&mut self) {
-        let (Some(display), Some(canvas)) = (self.display.as_mut(), self.canvas.as_ref()) else {
-            return;
-        };
-        let attached = surfaces::canvas_surface(&display.renderer.ctx.instance, canvas)
-            .map_err(|err| err.to_string())
-            .and_then(|surface| {
-                display
-                    .attach(Window::Main, surface, (self.width, self.height))
-                    .map_err(|err| err.to_string())
-            });
-        if let Err(err) = attached {
-            self.frontend.session.log.push(err);
-        }
-    }
 }
 
 fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        gpu: Some(display.report()),
-        ..platform_report_without_display(surface)
-    }
+    platform_report_without_display(surface).with_display(display)
 }
 
 fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
     PlatformReport {
-        target: TARGET,
-        cpu_scope: CPU_SCOPE,
-        gpu: None,
         surface,
         memory_bytes: surfaces::module_memory_bytes(),
+        ..PlatformReport::new(TARGET, CPU_SCOPE)
     }
 }

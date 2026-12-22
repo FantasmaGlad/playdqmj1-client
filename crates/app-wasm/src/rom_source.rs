@@ -27,8 +27,12 @@ impl RomSource for JsRomSource {
         }
         let start = u32::try_from(range.start).ok()?;
         let end = u32::try_from(range.end).ok()?;
+        let bytes = self.bytes.subarray(start, end);
+        if bytes.length() as usize != range.len() {
+            return None;
+        }
         let mut out = vec![0u8; range.len()];
-        self.bytes.subarray(start, end).copy_to(&mut out);
+        bytes.copy_to(&mut out);
         Some(Cow::Owned(out))
     }
 }

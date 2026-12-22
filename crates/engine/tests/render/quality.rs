@@ -1,0 +1,236 @@
+use std::rc::Rc;
+
+use playdqmj1_engine::{
+    Display, DisplayMode, DrawnPicture, Instance, Load, OutputLimits, OutputMode, Overlays,
+    QualityPreset, Scene, SettingChange, Settings, Supersampling, effective_quality, output_mode,
+};
+use playdqmj1_gfx::{Mat4, ModelId};
+
+use crate::models::{Quad, RED, WHITE, camera, model, scene};
+use crate::support::{Picture, Screen, display, picture};
+
+const ID: ModelId = ModelId { rom: 1, index: 0 };
+const LIMITS: OutputLimits = OutputLimits {
+    multisampling: true,
+    max_texture_size: 8_192,
+};
+
+#[test]
+fn each_quality_has_its_own_output() {
+    let mode = |quality, limits, double| output_mode(quality, limits, double);
+    let window = |samples, scale| OutputMode::Window { samples, scale };
+    let plain = OutputLimits {
+        multisampling: false,
+        ..LIMITS
+    };
+    assert_eq!(
+        mode(QualityPreset::Classic, LIMITS, true),
+        OutputMode::Classic
+    );
+    assert_eq!(mode(QualityPreset::High, LIMITS, true), window(1, 1));
+    assert_eq!(mode(QualityPreset::Ultra, LIMITS, false), window(4, 1));
+    assert_eq!(mode(QualityPreset::Ultra, LIMITS, true), window(4, 2));
+    assert_eq!(mode(QualityPreset::Ultra, plain, false), window(1, 1));
+    let classic_screens = Settings::default().with(SettingChange::Display(DisplayMode::ClassicDs));
+    assert_eq!(effective_quality(classic_screens), QualityPreset::Classic);
+}
+
+#[test]
+fn a_drawn_picture_tells_its_size_its_samples_and_its_scaling() {
+    let picture = |drawn, samples, shown| DrawnPicture {
+        drawn,
+        samples,
+        shown,
+    };
+    for (picture, text) in [
+        (
+            picture((256, 192), 1, (768, 576)),
+            "256x192, enlarged to 768x576",
+        ),
+        (picture((1_280, 720), 1, (1_280, 720)), "1280x720"),
+        (picture((1_280, 720), 4, (1_280, 720)), "1280x720x4"),
+        (
+            picture((2_560, 1_440), 4, (1_280, 720)),
+            "2560x1440x4, reduced to 1280x720",
+        ),
+    ] {
+        assert_eq!(picture.to_string(), text);
+    }
+}
+
+#[test]
+fn supersampling_is_bounded_by_the_picture_and_the_texture_size() {
+    assert!(LIMITS.allows_supersampling((1_920, 1_080)));
+    assert!(!LIMITS.allows_supersampling((2_560, 1_440)));
+    let small = OutputLimits {
+        max_texture_size: 2_048,
+        ..LIMITS
+    };
+    assert!(small.allows_supersampling((1_024, 768)));
+    assert!(!small.allows_supersampling((1_280, 720)));
+}
+
+fn trial(costs: [f32; 2]) -> (bool, u64) {
+    let load = Load {
+        sizes: [Some((1_280, 720)), None],
+        triangles: Some(700),
+    };
+    let mut trial = Supersampling::default();
+    let mut samples = 0;
+    trial.observe(load, samples, None);
+    while trial.is_measuring() {
+        samples += 1;
+        assert!(samples < 1_000);
+        trial.observe(load, samples, Some(costs[usize::from(trial.is_on())]));
+        trial.observe(load, samples, Some(f32::MAX));
+    }
+    let settled = trial.is_on();
+    let heavier = Load {
+        triangles: Some(1_000),
+        ..load
+    };
+    trial.observe(heavier, samples, None);
+    assert!(!trial.is_measuring());
+    trial.observe(
+        Load {
+            triangles: Some(1_100),
+            ..load
+        },
+        samples,
+        None,
+    );
+    assert!(trial.is_measuring() && !trial.is_on());
+    (settled, samples)
+}
+
+#[test]
+fn supersampling_stays_only_when_the_gpu_keeps_its_budget() {
+    assert_eq!(trial([1.0, 3.5]), (true, 82));
+    assert_eq!(trial([1.0, 4.5]), (false, 82));
+    assert_eq!(trial([2.5, 1.0]), (false, 41));
+}
+
+#[test]
+fn another_picture_size_is_another_load() {
+    let load = |main, second| Load {
+        sizes: [Some(main), second],
+        triangles: Some(700),
+    };
+    let settled = load((1_280, 720), None);
+    let mut trial = Supersampling::default();
+    trial.observe(settled, 0, None);
+    assert!(trial.is_trying(settled));
+    for other in [
+        load((1_280, 721), None),
+        load((1_281, 720), None),
+        load((1_280, 720), Some((256, 192))),
+    ] {
+        assert!(!trial.is_trying(other), "{other:?}");
+    }
+}
+
+#[test]
+fn a_trial_ends_when_as_many_readings_fail_as_it_needs() {
+    let load = Load {
+        sizes: [Some((1_280, 720)), None],
+        triangles: Some(700),
+    };
+    let run = |reading: fn(u64) -> Option<f32>| {
+        let mut trial = Supersampling::default();
+        let mut readings = 0;
+        trial.observe(load, readings, None);
+        while trial.is_measuring() && readings < 1_000 {
+            readings += 1;
+            trial.observe(load, readings, reading(readings));
+            trial.observe(load, readings, None);
+        }
+        (readings, trial.is_on(), trial.has_failed())
+    };
+    assert_eq!(run(|_| None), (31, false, true));
+    assert_eq!(run(|n| (n > 60).then_some(1.0)), (31, false, true));
+    assert_eq!(run(|n| (n % 4 != 0).then_some(1.0)), (109, true, false));
+}
+
+fn frames(display: &mut Display, scene: &Scene, quality: QualityPreset, count: u32) {
+    let settings = Settings::default().with(SettingChange::Quality(quality));
+    for _ in 0..count {
+        display.acquire(16.0);
+        display.render(scene, settings, Overlays::default());
+    }
+}
+
+fn slanted(quality: QualityPreset, size: (u32, u32)) -> Result<(Display, Picture), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, size)?;
+    display.insert_model(ID, &model(&[Quad::plain(RED, 31)])?);
+    let mut scene = scene(Some(camera(4.0)), None);
+    let (sin, cos) = 0.4f32.sin_cos();
+    let turned = Mat4([
+        [cos, sin, 0.0, 0.0],
+        [-sin, cos, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    scene.instances.push(Instance::new(ID, turned));
+    frames(&mut display, &scene, quality, 1);
+    let picture = picture(&display, &screen)?;
+    Ok((display, picture))
+}
+
+fn shades(picture: &Picture) -> usize {
+    let mut reds: Vec<u8> = picture.pixels.iter().map(|[red, ..]| *red).collect();
+    reds.sort_unstable();
+    reds.dedup();
+    reds.len()
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn classic_draws_256_by_192_pixels_and_repeats_them() -> Result<(), String> {
+    let (_, native) = slanted(QualityPreset::Classic, (256, 192))?;
+    let (_, large) = slanted(QualityPreset::Classic, (600, 400))?;
+    assert_eq!(shades(&native), 2);
+    for y in 0..384 {
+        for x in 0..512 {
+            let (small, big) = (native.at(x / 2, y / 2), large.at(44 + x, 8 + y));
+            assert_eq!(small, big, "{x} {y}");
+        }
+    }
+    assert_eq!(large.at(43, 200), [0, 0, 0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn ultra_smooths_the_edges_that_high_leaves_sharp() -> Result<(), String> {
+    let (_, high) = slanted(QualityPreset::High, (256, 192))?;
+    let (display, ultra) = slanted(QualityPreset::Ultra, (256, 192))?;
+    assert_eq!(shades(&high), 2);
+    assert_eq!(shades(&ultra), 5);
+    assert_eq!(
+        display.output(),
+        Some(OutputMode::Window {
+            samples: 4,
+            scale: 1
+        })
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_quality_change_keeps_the_model_loaded() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (256, 192))?;
+    let quad = Quad::plain(WHITE, 31).textured(0, &[[255; 4]; 4]);
+    display.insert_model(ID, &model(&[quad])?);
+    let mut scene = scene(Some(camera(1.0)), None);
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    for quality in QualityPreset::ALL {
+        frames(&mut display, &scene, quality, 2);
+        assert!(display.has_model(ID));
+        assert_eq!(picture(&display, &screen)?.at(128, 96), [255; 3]);
+    }
+    assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok(())
+}

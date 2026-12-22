@@ -1,30 +1,35 @@
-use playdqmj1_gfx::OverlayVertex;
+use core::fmt::{self, Write};
 
-use crate::font::{FontAtlas, GLYPH_SIZE, GlyphUv};
+use playdqmj1_gfx::overlay::OverlayQuad;
+
+use crate::font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
 
 pub type Rgba = [u8; 4];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+pub const GLYPH_ADVANCE: i32 = GLYPH_SIZE.cast_signed();
+pub const LINE_ADVANCE: i32 = GLYPH_ADVANCE + 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Debug, Clone)]
 pub struct Painter {
     atlas: FontAtlas,
-    vertices: Vec<OverlayVertex>,
-    pub scale: f32,
+    quads: Vec<OverlayQuad>,
+    pub scale: i32,
 }
 
 impl Painter {
     pub fn new(atlas: FontAtlas) -> Self {
         Self {
             atlas,
-            vertices: Vec::new(),
-            scale: 1.0,
+            quads: Vec::new(),
+            scale: 1,
         }
     }
 
@@ -32,58 +37,117 @@ impl Painter {
         &self.atlas
     }
 
-    pub fn clear(&mut self) {
-        self.vertices.clear();
+    pub fn truncate(&mut self, quads: usize) {
+        self.quads.truncate(quads);
     }
 
-    pub fn vertices(&self) -> &[OverlayVertex] {
-        &self.vertices
+    pub fn quads(&self) -> &[OverlayQuad] {
+        &self.quads
     }
 
-    pub fn line_height(&self) -> f32 {
-        (GLYPH_SIZE as f32 + 2.0) * self.scale
+    pub const fn line_height(&self) -> i32 {
+        LINE_ADVANCE * self.scale
     }
 
-    pub fn text_width(&self, text: &str) -> f32 {
-        text.chars().count() as f32 * GLYPH_SIZE as f32 * self.scale
+    pub const fn advance(&self) -> i32 {
+        GLYPH_ADVANCE * self.scale
     }
 
     pub fn rect(&mut self, rect: Rect, color: Rgba) {
-        let uv = self.atlas.solid();
-        self.quad(rect, uv, color);
+        self.quad(rect, FontAtlas::solid(), color);
     }
 
-    pub fn text(&mut self, x: f32, y: f32, text: &str, color: Rgba) -> f32 {
-        let advance = GLYPH_SIZE as f32 * self.scale;
-        let mut pen = x;
-        for ch in text.chars() {
+    pub fn print(
+        &mut self,
+        (x, y): (i32, i32),
+        columns: usize,
+        color: Rgba,
+        text: fmt::Arguments<'_>,
+    ) -> usize {
+        let mut line = GlyphLine {
+            pen: x,
+            y,
+            color,
+            left: columns,
+            painter: self,
+        };
+        let _ = line.write_fmt(text);
+        columns - line.left
+    }
+
+    pub fn place(&mut self, index: usize, rect: Rect) {
+        if let Some(quad) = self.quads.get_mut(index) {
+            quad.rect = packed(rect);
+        }
+    }
+
+    fn quad(&mut self, rect: Rect, texels: GlyphTexels, color: Rgba) {
+        self.quads.push(OverlayQuad {
+            rect: packed(rect),
+            texels,
+            color,
+        });
+    }
+}
+
+struct GlyphLine<'a> {
+    painter: &'a mut Painter,
+    pen: i32,
+    y: i32,
+    color: Rgba,
+    left: usize,
+}
+
+impl Write for GlyphLine<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let advance = self.painter.advance();
+        for ch in text.chars().take(self.left) {
             if ch != ' ' {
-                let uv = self.atlas.glyph(ch);
-                let rect = Rect {
-                    x: pen,
-                    y,
+                let cell = Rect {
+                    x: self.pen,
+                    y: self.y,
                     width: advance,
                     height: advance,
                 };
-                self.quad(rect, uv, color);
+                self.painter.quad(cell, FontAtlas::glyph(ch), self.color);
             }
-            pen += advance;
+            self.pen += advance;
+            self.left -= 1;
         }
-        pen - x
+        Ok(())
     }
+}
 
-    fn quad(&mut self, rect: Rect, uv: GlyphUv, color: Rgba) {
-        let (x0, y0) = (rect.x, rect.y);
-        let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
-        let corner = |x: f32, y: f32, u: f32, v: f32| OverlayVertex {
-            position: [x, y],
-            uv: [u, v],
-            color,
-        };
-        let a = corner(x0, y0, uv.min[0], uv.min[1]);
-        let b = corner(x1, y0, uv.max[0], uv.min[1]);
-        let c = corner(x1, y1, uv.max[0], uv.max[1]);
-        let d = corner(x0, y1, uv.min[0], uv.max[1]);
-        self.vertices.extend_from_slice(&[a, b, c, a, c, d]);
+struct Columns(usize);
+
+impl Write for Columns {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 += text.chars().count();
+        Ok(())
     }
+}
+
+pub fn columns_of(text: fmt::Arguments<'_>) -> usize {
+    let mut columns = Columns(0);
+    let _ = columns.write_fmt(text);
+    columns.0
+}
+
+pub fn pixels(count: impl TryInto<i32>) -> i32 {
+    let limit = i32::from(i16::MAX);
+    count.try_into().unwrap_or(limit).min(limit)
+}
+
+fn packed(rect: Rect) -> [i16; 4] {
+    [
+        saturated(rect.x),
+        saturated(rect.y),
+        saturated(rect.width),
+        saturated(rect.height),
+    ]
+}
+
+#[inline]
+fn saturated(value: i32) -> i16 {
+    value.max(i32::from(i16::MIN)).min(i32::from(i16::MAX)) as i16
 }

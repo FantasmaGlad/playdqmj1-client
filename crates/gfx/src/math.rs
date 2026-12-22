@@ -75,7 +75,8 @@ impl core::ops::Sub for Vec3 {
 }
 
 #[must_use]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Mat4(pub [[f32; 4]; 4]);
 
 impl Mat4 {
@@ -129,6 +130,15 @@ impl Mat4 {
             [0.0, y, 0.0, 0.0],
             [0.0, 0.0, z, 0.0],
             [0.0, 0.0, 0.0, 1.0],
+        ])
+    }
+
+    pub const fn translation(x: f32, y: f32, z: f32) -> Self {
+        Self([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [x, y, z, 1.0],
         ])
     }
 

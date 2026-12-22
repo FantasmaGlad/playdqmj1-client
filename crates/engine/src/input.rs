@@ -10,7 +10,31 @@ pub enum Key {
     Letter(u8),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyPress {
+    pub key: Key,
+    pub repeat: bool,
+    pub command: bool,
+}
+
+impl From<Key> for KeyPress {
+    fn from(key: Key) -> Self {
+        Self {
+            key,
+            repeat: false,
+            command: false,
+        }
+    }
+}
+
 impl Key {
+    pub const fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Up | Self::Down | Self::Left | Self::Right | Self::Enter
+        )
+    }
+
     pub fn from_code(code: &str) -> Option<Self> {
         match code {
             "Escape" => Some(Self::Escape),

@@ -12,11 +12,9 @@ const CELLS: u32 = SOLID_CELL + 1;
 const ROWS: u32 = CELLS.div_ceil(COLUMNS);
 const REPLACEMENT: char = '?';
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlyphUv {
-    pub min: [f32; 2],
-    pub max: [f32; 2],
-}
+pub type GlyphTexels = [u8; 4];
+
+const _: () = assert!(COLUMNS * GLYPH_SIZE <= 256 && ROWS * GLYPH_SIZE <= 256);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontAtlas {
@@ -54,32 +52,17 @@ impl FontAtlas {
         &self.image
     }
 
-    pub fn glyph(&self, ch: char) -> GlyphUv {
+    pub fn glyph(ch: char) -> GlyphTexels {
         let cell = glyph_cell(ch)
             .or_else(|| glyph_cell(REPLACEMENT))
             .unwrap_or(0);
-        self.cell_uv(cell)
-    }
-
-    pub fn solid(&self) -> GlyphUv {
-        let uv = self.cell_uv(SOLID_CELL);
-        let center = [
-            f32::midpoint(uv.min[0], uv.max[0]),
-            f32::midpoint(uv.min[1], uv.max[1]),
-        ];
-        GlyphUv {
-            min: center,
-            max: center,
-        }
-    }
-
-    fn cell_uv(&self, cell: u32) -> GlyphUv {
         let (x, y) = cell_origin(cell);
-        let (w, h) = (self.image.width as f32, self.image.height as f32);
-        GlyphUv {
-            min: [x as f32 / w, y as f32 / h],
-            max: [(x + GLYPH_SIZE) as f32 / w, (y + GLYPH_SIZE) as f32 / h],
-        }
+        [x as u8, y as u8, GLYPH_SIZE as u8, GLYPH_SIZE as u8]
+    }
+
+    pub const fn solid() -> GlyphTexels {
+        let (x, y) = cell_origin(SOLID_CELL);
+        [(x + GLYPH_SIZE / 2) as u8, (y + GLYPH_SIZE / 2) as u8, 0, 0]
     }
 }
 

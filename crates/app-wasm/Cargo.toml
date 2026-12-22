@@ -17,7 +17,7 @@ playdqmj1-ui = { version = "0.1.0", path = "../ui" }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["Event"] }
 
 [lints]
 workspace = true

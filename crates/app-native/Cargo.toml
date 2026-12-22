@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[[bin]]
+name = "playdqmj1"
+path = "src/main.rs"
+
 [dependencies]
 playdqmj1-core.workspace = true
 playdqmj1-engine = { version = "0.1.0", path = "../engine" }
@@ -15,6 +19,8 @@ playdqmj1-ui = { version = "0.1.0", path = "../ui" }
 pollster.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 cpal = "0.18.2"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 
 [lints]
 workspace = true

@@ -18,10 +18,19 @@ impl F3Shortcut {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DebugFlags {
     pub visible: bool,
     pub show_graphs: bool,
+}
+
+impl Default for DebugFlags {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            show_graphs: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

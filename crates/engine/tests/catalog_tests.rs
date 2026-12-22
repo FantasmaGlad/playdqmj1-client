@@ -1,13 +1,18 @@
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::ops::Range;
-use std::path::Path;
 use std::rc::Rc;
 
 use playdqmj1_audio::AudioCommand;
 use playdqmj1_engine::{CatalogScan, ModelCatalog, RomSource, RomStore, Session};
+use playdqmj1_gfx::MAX_MODEL_TEXELS;
 
-const ROM: &str = "../../../roms/eur/dqmj1-eur.nds";
+fn rom() -> Result<Vec<u8>, String> {
+    let path =
+        std::env::var("PLAYDQMJ1_ROM_EUR").map_err(|err| format!("PLAYDQMJ1_ROM_EUR: {err}"))?;
+    std::fs::read(&path).map_err(|err| format!("{path}: {err}"))
+}
 
 #[derive(Debug)]
 struct CopyingSource(Vec<u8>);
@@ -27,12 +32,9 @@ fn model_labels(catalog: &ModelCatalog) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn bounded_scan_over_a_copying_source_matches_the_full_scan() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let bytes = rom()?;
     let full = ModelCatalog::scan(&RomStore::load(bytes.clone()).map_err(|e| e.to_string())?);
     let store = RomStore::open(Box::new(CopyingSource(bytes))).map_err(|e| e.to_string())?;
     let mut scan = CatalogScan::default();
@@ -50,18 +52,16 @@ fn bounded_scan_over_a_copying_source_matches_the_full_scan() -> Result<(), Stri
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let bytes = rom()?;
     let store = RomStore::load(bytes).map_err(|e| e.to_string())?;
     let catalog = ModelCatalog::scan(&store);
     assert_eq!(catalog.rejected_blobs, 0);
     assert_eq!(catalog.models().len(), 1_069);
     let mut bound = 0usize;
     let mut decoded = 0usize;
+    let mut most_texels = 0usize;
     for index in 0..catalog.models().len() {
         let model = catalog.load(&store, index).map_err(|e| e.to_string())?;
         assert_eq!(model.textures.failed, 0, "{}", model.label);
@@ -73,9 +73,16 @@ fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), Stri
             .filter(|m| m.texture.is_some())
             .count();
         decoded += model.textures.images.iter().flatten().count();
+        let mut counted = HashSet::new();
+        let images = model.textures.images.iter().flatten();
+        let distinct = images.filter(|texture| counted.insert(texture.id));
+        let texels = distinct.map(|texture| texture.image.pixels.len() / 4).sum();
+        most_texels = most_texels.max(texels);
     }
     assert_eq!(bound, decoded);
     assert_eq!(bound, 8_659);
+    assert_eq!(most_texels, 196_608);
+    assert!(most_texels < MAX_MODEL_TEXELS);
     Ok(())
 }
 
@@ -98,76 +105,45 @@ impl RomSource for CountingSource {
 }
 
 #[test]
-fn the_sound_archive_is_copied_only_when_audio_pulls_it() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
+fn a_selected_sequence_reads_only_its_own_sound_data() -> Result<(), String> {
+    let bytes = rom()?;
     let read = Rc::new(Cell::new(0));
     let mut session = Session::new(0);
-    let source = CountingSource {
-        bytes: bytes.clone(),
-        read: Rc::clone(&read),
-    };
-    session
-        .load_rom(Box::new(source))
-        .map_err(|e| e.to_string())?;
-    session
-        .load_rom(Box::new(CountingSource {
+    for bytes in [bytes.clone(), bytes] {
+        let source = CountingSource {
             bytes,
             read: Rc::clone(&read),
-        }))
-        .map_err(|e| e.to_string())?;
+        };
+        session
+            .load_rom(Box::new(source))
+            .map_err(|e| e.to_string())?;
+    }
     let before = read.get();
-    let Some(AudioCommand::LoadSdat(sdat)) = session.next_audio_command() else {
+    assert!(session.select_sequence(2));
+    assert!(session.select_sequence(1));
+    assert_eq!(read.get(), before);
+    let commands = session.drain_audio_commands();
+    assert!(read.get() - before < 1 << 20);
+    let [
+        settings @ ..,
+        AudioCommand::StopAll,
+        AudioCommand::Play(sequence),
+    ] = &commands[..]
+    else {
         return Err(String::from(
-            "the first audio command must load the sound archive",
+            "the selected sequence must be played alone and last",
         ));
     };
-    assert_eq!(read.get() - before, sdat.len());
-    let rest: Vec<AudioCommand> = core::iter::from_fn(|| session.next_audio_command()).collect();
-    let plays = rest
-        .iter()
-        .filter(|command| matches!(command, AudioCommand::Play(_)))
-        .count();
-    assert_eq!(plays, 1);
+    assert_eq!(
+        usize::from(sequence.sequence_id()),
+        session.sequences()[1].0
+    );
     assert!(
-        !rest
+        !settings
             .iter()
-            .any(|command| matches!(command, AudioCommand::LoadSdat(_)))
+            .any(|command| matches!(command, AudioCommand::Play(_)))
     );
     assert_eq!(session.drain_audio_commands().len(), 0);
-    Ok(())
-}
-
-#[test]
-fn the_sound_archive_range_replaces_its_copy_without_reading_it() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
-    let read = Rc::new(Cell::new(0));
-    let mut session = Session::new(0);
-    session
-        .load_rom(Box::new(CountingSource {
-            bytes: bytes.clone(),
-            read: Rc::clone(&read),
-        }))
-        .map_err(|e| e.to_string())?;
-    let before = read.get();
-    let range = session
-        .take_sdat_range()
-        .ok_or_else(|| String::from("the sound archive must be pending"))?;
-    assert_eq!(read.get(), before);
-    assert_eq!(&bytes[range.start..range.start + 4], b"SDAT");
-    assert_eq!(session.take_sdat_range(), None);
-    let commands = session.drain_audio_commands();
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(command, AudioCommand::LoadSdat(_)))
-    );
     Ok(())
 }

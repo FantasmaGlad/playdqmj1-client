@@ -1,19 +1,20 @@
-use playdqmj1_engine::diagnostics::DebugSnapshot;
+use playdqmj1_engine::diagnostics::{PeriodConditions, cause, measured_ms};
+use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
-    Display, DisplayFrame, Key, PlatformReport, Session, SettingChange, Window,
+    Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
+    SettingChange, SettingKind, ToolScene, Window,
 };
-use playdqmj1_gfx::{MaskImage, OverlayVertex, SurfaceError};
+use playdqmj1_gfx::MaskImage;
+use playdqmj1_gfx::overlay::OverlayQuad;
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-use crate::f3_panel::{draw_frame_graph, draw_panel, snapshot_lines};
-use crate::font::FontAtlas;
-use crate::menu::{EscMenu, MenuAction, MenuView};
-use crate::painter::Painter;
-
-const UI_SCALE_ROWS: u32 = 540;
+use crate::home::{HomeHost, HomeView};
+use crate::menu::{EscMenu, MenuAction};
+use crate::overlay::{Overlay, OverlayState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiEvent {
+    OpenRom,
     CopySnapshot,
     SettingChanged(SettingChange),
 }
@@ -22,6 +23,7 @@ pub enum UiEvent {
 pub struct FrameTiming {
     pub dt_ms: f32,
     pub cpu_ms: f32,
+    pub acquire_ms: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -29,8 +31,10 @@ pub struct Frontend {
     pub session: Session,
     pub flags: DebugFlags,
     pub menu: EscMenu,
+    host: HomeHost,
     chord: F3Chord,
-    painter: Painter,
+    overlay: Overlay,
+    tool: ToolScene,
 }
 
 impl Frontend {
@@ -39,16 +43,42 @@ impl Frontend {
             session,
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
+            host: HomeHost::Client,
             chord: F3Chord::default(),
-            painter: Painter::new(FontAtlas::embedded()),
+            overlay: Overlay::new(),
+            tool: ToolScene::default(),
+        }
+    }
+
+    pub fn in_page(session: Session) -> Self {
+        Self {
+            host: HomeHost::Page,
+            ..Self::new(session)
         }
     }
 
     pub const fn atlas(&self) -> &MaskImage {
-        self.painter.atlas().image()
+        self.overlay.atlas()
     }
 
-    pub fn key_down(&mut self, key: Key) -> Option<UiEvent> {
+    pub fn key_down(&mut self, press: impl Into<KeyPress>) -> Option<UiEvent> {
+        let KeyPress {
+            key,
+            repeat,
+            command,
+        } = press.into();
+        if repeat && !key.repeats() {
+            return None;
+        }
+        self.overlay.invalidate();
+        if command {
+            return (key == Key::Letter(b'O')).then_some(UiEvent::OpenRom);
+        }
+        let event = self.route(key)?;
+        (event != UiEvent::OpenRom || !repeat).then_some(event)
+    }
+
+    fn route(&mut self, key: Key) -> Option<UiEvent> {
         if key == Key::F3 {
             self.chord.press();
             return None;
@@ -57,17 +87,20 @@ impl Frontend {
             return self.shortcut(shortcut);
         }
         if key == Key::Escape {
-            self.menu.open = !self.menu.open;
+            if self.menu.open || !self.dismiss_refusal() {
+                self.menu.open = !self.menu.open;
+            }
             return None;
         }
         if !self.menu.open {
-            return None;
+            return (key == Key::Enter).then(|| self.pointer_down()).flatten();
         }
         match self.menu.handle(key, *self.session.settings())? {
             MenuAction::Setting(change) => {
                 self.session.apply(change);
                 Some(UiEvent::SettingChanged(change))
             }
+            MenuAction::OpenRom => Some(UiEvent::OpenRom),
             MenuAction::Model { forward } => {
                 let count = self.session.models().len();
                 let next = step(self.session.model_index(), count, forward)?;
@@ -88,7 +121,30 @@ impl Frontend {
     pub fn key_up(&mut self, key: Key) {
         if key == Key::F3 && self.chord.release() {
             self.flags.visible = !self.flags.visible;
+            self.overlay.invalidate();
         }
+    }
+
+    pub fn focus_lost(&mut self) {
+        self.chord = F3Chord::default();
+    }
+
+    pub fn rom_reading(&mut self, done: u64, total: u64) {
+        self.menu.open &= done > 0;
+        self.session.rom_reading(done, total);
+    }
+
+    pub fn refuse_rom(&mut self, reason: impl Into<String>) {
+        self.menu.open = false;
+        self.session.refuse_rom(reason);
+    }
+
+    pub fn pointer_down(&self) -> Option<UiEvent> {
+        HomeView::is_shown(&self.session, &self.menu, self.host).then_some(UiEvent::OpenRom)
+    }
+
+    fn dismiss_refusal(&mut self) -> bool {
+        self.host == HomeHost::Client && self.session.dismiss_refusal()
     }
 
     fn shortcut(&mut self, shortcut: F3Shortcut) -> Option<UiEvent> {
@@ -105,33 +161,8 @@ impl Frontend {
         }
     }
 
-    pub fn build_overlay(&mut self, snapshot: Option<&DebugSnapshot>, size: (u32, u32)) {
-        self.painter.clear();
-        self.painter.scale = (size.1 / UI_SCALE_ROWS).max(1) as f32;
-        if let Some(snapshot) = snapshot.filter(|_| self.flags.visible) {
-            let lines = snapshot_lines(snapshot);
-            let bottom = draw_panel(&mut self.painter, &lines, &self.session.log);
-            if self.flags.show_graphs {
-                draw_frame_graph(&mut self.painter, &self.session.ring, bottom);
-            }
-        }
-        if self.menu.open {
-            let session = &self.session;
-            let view = MenuView {
-                settings: *session.settings(),
-                costs: &session.costs,
-                model: session.model_summary().map(|m| m.label.as_str()),
-                music: session
-                    .sequence_index()
-                    .and_then(|i| session.sequences().get(i))
-                    .map(|(_, name)| name.as_str()),
-            };
-            self.menu.draw(&mut self.painter, view, size);
-        }
-    }
-
-    pub fn overlay(&self) -> &[OverlayVertex] {
-        self.painter.vertices()
+    pub fn overlay(&self) -> &[OverlayQuad] {
+        self.overlay.quads()
     }
 
     pub fn frame(
@@ -139,18 +170,75 @@ impl Frontend {
         display: &mut Display,
         timing: FrameTiming,
         platform: impl FnOnce(&Display) -> PlatformReport,
-    ) -> Result<DisplayFrame, SurfaceError> {
-        self.session.advance(timing.dt_ms, timing.cpu_ms);
+    ) -> FrameStats {
+        let presented = display.present_wait_ms().ok_or(cause::NO_FRAME);
+        self.session.present_wait_ms = presented.and_then(measured_ms);
         let size = display.size(Window::Main).unwrap_or((1, 1));
-        let snapshot = self
-            .flags
-            .visible
-            .then(|| self.session.snapshot(platform(display)));
-        self.build_overlay(snapshot.as_ref(), size);
-        let frame = display.render(&self.session, self.painter.vertices())?;
-        self.session
-            .record_frame(frame.stats, display.renderer.gpu_ms());
-        Ok(frame)
+        self.begin_frame(timing, size, || platform(display));
+        display.measure_gpu(self.flags.visible || self.menu.open);
+        let loading = self.session.is_loading();
+        display.compare(self.menu.selected_setting().filter(|_| !loading));
+        let overlays = Overlays {
+            main: self.overlay.quads(),
+            secondary: &[],
+        };
+        let stats = self.tool.render(display, &self.session, overlays);
+        if self.session.costs != *display.costs() {
+            self.session.costs = *display.costs();
+            self.overlay.invalidate();
+        }
+        for event in display.take_events() {
+            self.session.log.push(event);
+        }
+        let frame = RenderedFrame {
+            stats,
+            gpu_ms: display.gpu_ms(),
+            acquire_ms: timing.acquire_ms.ok_or(cause::NOT_REPORTED),
+        };
+        self.end_frame(size, frame);
+        stats
+    }
+
+    pub fn begin_frame(
+        &mut self,
+        timing: FrameTiming,
+        size: (u32, u32),
+        platform: impl FnOnce() -> PlatformReport,
+    ) {
+        self.session.advance(timing.dt_ms, timing.cpu_ms);
+        let state = OverlayState {
+            flags: self.flags,
+            menu: &self.menu,
+            host: self.host,
+            size,
+            elapsed_ms: self.session.elapsed_ms(),
+        };
+        self.overlay.prepare(&mut self.session, state, platform);
+    }
+
+    pub fn end_frame(&mut self, size: (u32, u32), frame: RenderedFrame) {
+        let session = &mut self.session;
+        session.record_frame(frame);
+        if self.menu.selected_setting() != Some(SettingKind::Vsync) || session.is_loading() {
+            return;
+        }
+        let settings = *session.settings();
+        let conditions = PeriodConditions {
+            rom: session.rom_generation(),
+            model: session.model_index(),
+            surface: size,
+            display: settings.display,
+            quality: settings.quality,
+            debug_text: self.flags.visible,
+            debug_graphs: self.flags.show_graphs,
+        };
+        let period_ms = match session.elapsed_ms() {
+            ms if ms >= PAUSE_MS => Err(cause::AFTER_PAUSE),
+            ms => measured_ms(ms),
+        };
+        session
+            .periods
+            .record(settings, conditions, session.frame_index, period_ms);
     }
 }
 

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=PlayDQMJ1
+GenericName=Dragon Quest Monsters: Joker client
+Comment=Play Dragon Quest Monsters: Joker from your own ROM
+Exec=playdqmj1 %f
+TryExec=playdqmj1
+Terminal=false
+Categories=Game;RolePlaying;
+MimeType=application/x-nintendo-ds-rom;
+StartupNotify=true
+StartupWMClass=wiki.dqmj1.PlayDQMJ1

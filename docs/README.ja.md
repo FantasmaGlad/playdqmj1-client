@@ -36,7 +36,7 @@
 cargo install --locked --git \
   https://github.com/FantasmaGlad/playdqmj1-client \
   playdqmj1-native
-playdqmj1-native --rom game.nds
+playdqmj1 game.nds
 ```
 
 Debian と Ubuntu では、先に `libasound2-dev` と `pkg-config` をインストールしてください。

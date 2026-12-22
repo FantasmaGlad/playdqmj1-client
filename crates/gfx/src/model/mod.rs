@@ -2,19 +2,31 @@ mod execute;
 mod material;
 mod primitive;
 mod skeleton;
+mod textures;
 
 use core::fmt;
 use core::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
 use playdqmj1_core::formats::FormatError;
+use playdqmj1_core::formats::g3d::model::FX_ONE;
 use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
-use playdqmj1_core::formats::g3d::nsbtx::Tex0;
-use playdqmj1_core::formats::g3d::texture::{Rgba8Image, decode_texture};
 
-pub use material::{AddressMode, CullMode, MaterialState};
+pub use material::{AddressMode, CullMode, MaterialState, OPAQUE_ALPHA};
+pub use skeleton::{Skeleton, SkeletonBuilder};
+pub use textures::{
+    MaterialTexture, MaterialTextures, TextureId, TextureSource, decode_material_textures,
+};
 
-pub const MATRIX_STACK_SLOTS: usize = 32;
+pub const MAX_MODEL_MATRICES: usize = 256;
+pub const MAX_MODEL_VERTICES: usize = 6_144;
+const FARTHEST_POSITION: f32 = (1u32 << 31) as f32 / FX_ONE as f32;
+pub const MAX_MODEL_COMMANDS: usize = 560_190;
+const MATRIX_STACK_SLOTS: usize = 32;
+pub const MAX_SKELETON_OPERATIONS: usize = MAX_MODEL_MATRICES * MATRIX_STACK_SLOTS;
+const TEXTURE_MEMORY_BYTES: usize = 512 << 10;
+const DENSEST_TEXEL_BITS: usize = 2;
+pub const MAX_MODEL_TEXELS: usize = TEXTURE_MEMORY_BYTES * 8 / DENSEST_TEXEL_BITS;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -23,40 +35,7 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub color: [u8; 4],
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndexData {
-    U16(Vec<u16>),
-    U32(Vec<u32>),
-}
-
-impl IndexData {
-    fn from_wide(indices: Vec<u32>, vertex_count: usize) -> Self {
-        if vertex_count <= usize::from(u16::MAX) + 1 {
-            Self::U16(indices.into_iter().map(|i| i as u16).collect())
-        } else {
-            Self::U32(indices)
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        match self {
-            Self::U16(v) => v.len(),
-            Self::U32(v) => v.len(),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::U16(v) => bytemuck::cast_slice(v),
-            Self::U32(v) => bytemuck::cast_slice(v),
-        }
-    }
+    pub flags: [u8; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,11 +53,22 @@ pub struct Bounds {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelMesh {
     pub vertices: Vec<Vertex>,
-    pub indices: IndexData,
+    pub indices: Vec<u16>,
     pub draws: Vec<Draw>,
     pub materials: Vec<MaterialState>,
     pub bounds: Option<Bounds>,
+    pub skeleton: Skeleton,
     pub ignored_commands: u32,
+}
+
+impl ModelMesh {
+    pub fn material(&self, draw: &Draw) -> Option<&MaterialState> {
+        self.materials.get(usize::from(draw.material?))
+    }
+
+    pub fn is_drawn(&self, draw: &Draw) -> bool {
+        self.material(draw).is_none_or(MaterialState::is_drawn)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +78,12 @@ pub enum MeshError {
     Polygon(u8),
     Material(u8),
     InverseBind(u8),
+    Matrices(usize),
+    Vertices(usize),
+    Commands(usize),
+    Skeleton(usize),
+    Position,
+    Texels(usize),
 }
 
 impl fmt::Display for MeshError {
@@ -97,6 +93,17 @@ impl fmt::Display for MeshError {
             Self::Node(node) => write!(f, "node {node} out of range"),
             Self::Polygon(polygon) => write!(f, "polygon {polygon} out of range"),
             Self::Material(material) => write!(f, "material {material} out of range"),
+            Self::Matrices(limit) => write!(f, "model needs more than {limit} matrices"),
+            Self::Vertices(limit) => write!(f, "model needs more than {limit} vertices"),
+            Self::Commands(limit) => write!(f, "model runs more than {limit} commands"),
+            Self::Skeleton(limit) => {
+                write!(f, "model needs more than {limit} matrix operations")
+            }
+            Self::Position => write!(
+                f,
+                "a vertex is not within {FARTHEST_POSITION} units of the model"
+            ),
+            Self::Texels(limit) => write!(f, "model needs more than {limit} texels"),
             Self::InverseBind(node) => write!(f, "missing inverse bind matrix for node {node}"),
         }
     }
@@ -112,40 +119,4 @@ impl From<FormatError> for MeshError {
 
 pub fn build_model_mesh(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
     execute::run(info)
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MaterialTextures {
-    pub images: Vec<Option<Rgba8Image>>,
-    pub missing: u32,
-    pub failed: u32,
-}
-
-pub fn decode_material_textures(
-    materials: &[MaterialState],
-    sources: &[&Tex0<'_>],
-) -> MaterialTextures {
-    let mut out = MaterialTextures::default();
-    for material in materials {
-        let Some(name) = material.texture.as_deref() else {
-            out.images.push(None);
-            continue;
-        };
-        let found = sources
-            .iter()
-            .find_map(|tex0| tex0.texture(name).map(|info| (*tex0, info)));
-        let Some((tex0, info)) = found else {
-            out.missing += 1;
-            out.images.push(None);
-            continue;
-        };
-        let palette = material.palette.as_deref().and_then(|palette| {
-            tex0.palette(palette)
-                .or_else(|| sources.iter().find_map(|other| other.palette(palette)))
-        });
-        let image = decode_texture(tex0, info, palette).ok();
-        out.failed += u32::from(image.is_none());
-        out.images.push(image);
-    }
-    out
 }

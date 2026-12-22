@@ -1,3 +1,5 @@
+use playdqmj1_audio::MasterVolume;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DisplayMode {
     #[default]
@@ -32,10 +34,6 @@ impl DisplayMode {
             Self::DualWindow => "Dual Window",
         }
     }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.id() == id)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,10 +62,6 @@ impl QualityPreset {
             Self::Ultra => "Ultra",
         }
     }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|preset| preset.id() == id)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -87,19 +81,11 @@ impl VsyncMode {
         }
     }
 
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.id() == id)
-    }
-
     pub const fn id(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Unlocked => "unlocked",
         }
-    }
-
-    pub const fn from_unlocked(unlocked: bool) -> Self {
-        if unlocked { Self::Unlocked } else { Self::Auto }
     }
 }
 
@@ -108,6 +94,7 @@ pub struct Settings {
     pub display: DisplayMode,
     pub quality: QualityPreset,
     pub vsync: VsyncMode,
+    pub volume: MasterVolume,
 }
 
 impl Settings {
@@ -122,16 +109,19 @@ pub enum SettingKind {
     Display,
     Quality,
     Vsync,
+    Volume,
 }
 
 impl SettingKind {
-    pub const ALL: [Self; 3] = [Self::Display, Self::Quality, Self::Vsync];
+    pub const ALL: [Self; 4] = [Self::Display, Self::Quality, Self::Vsync, Self::Volume];
+    pub const COMPARED: [Self; 2] = [Self::Display, Self::Quality];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::Display => "display_mode",
             Self::Quality => "quality_preset",
             Self::Vsync => "vsync_mode",
+            Self::Volume => "master_volume",
         }
     }
 
@@ -140,7 +130,21 @@ impl SettingKind {
             Self::Display => "Display",
             Self::Quality => "Quality",
             Self::Vsync => "VSync",
+            Self::Volume => "Volume",
         }
+    }
+
+    pub const fn changes(self) -> &'static [SettingChange] {
+        match self {
+            Self::Display => &DISPLAY_CHANGES,
+            Self::Quality => &QUALITY_CHANGES,
+            Self::Vsync => &VSYNC_CHANGES,
+            Self::Volume => &VOLUME_CHANGES,
+        }
+    }
+
+    const fn wraps(self) -> bool {
+        !matches!(self, Self::Volume)
     }
 }
 
@@ -149,6 +153,72 @@ pub enum SettingChange {
     Display(DisplayMode),
     Quality(QualityPreset),
     Vsync(VsyncMode),
+    Volume(MasterVolume),
+}
+
+const DISPLAY_CHANGES: [SettingChange; 4] = [
+    SettingChange::Display(DisplayMode::ALL[0]),
+    SettingChange::Display(DisplayMode::ALL[1]),
+    SettingChange::Display(DisplayMode::ALL[2]),
+    SettingChange::Display(DisplayMode::ALL[3]),
+];
+const QUALITY_CHANGES: [SettingChange; 3] = [
+    SettingChange::Quality(QualityPreset::ALL[0]),
+    SettingChange::Quality(QualityPreset::ALL[1]),
+    SettingChange::Quality(QualityPreset::ALL[2]),
+];
+const VSYNC_CHANGES: [SettingChange; 2] = [
+    SettingChange::Vsync(VsyncMode::ALL[0]),
+    SettingChange::Vsync(VsyncMode::ALL[1]),
+];
+const VOLUME_STEPS: usize = MasterVolume::MAX_STEP as usize + 1;
+const VOLUME_CHANGES: [SettingChange; VOLUME_STEPS] = {
+    let mut changes = [SettingChange::Volume(MasterVolume::MUTE); VOLUME_STEPS];
+    let mut step = 0;
+    while let Some(volume) = MasterVolume::from_step(step) {
+        changes[step as usize] = SettingChange::Volume(volume);
+        step += 1;
+    }
+    changes
+};
+
+impl SettingChange {
+    pub fn from_ids(setting: &str, value: &str) -> Option<Self> {
+        SettingKind::ALL
+            .into_iter()
+            .find(|kind| kind.id() == setting)?
+            .changes()
+            .iter()
+            .find(|change| change.value_id() == value)
+            .copied()
+    }
+
+    pub const fn kind(self) -> SettingKind {
+        match self {
+            Self::Display(_) => SettingKind::Display,
+            Self::Quality(_) => SettingKind::Quality,
+            Self::Vsync(_) => SettingKind::Vsync,
+            Self::Volume(_) => SettingKind::Volume,
+        }
+    }
+
+    pub const fn value_id(self) -> &'static str {
+        match self {
+            Self::Display(mode) => mode.id(),
+            Self::Quality(preset) => preset.id(),
+            Self::Vsync(mode) => mode.id(),
+            Self::Volume(volume) => volume.id(),
+        }
+    }
+
+    pub const fn value_label(self) -> &'static str {
+        match self {
+            Self::Display(mode) => mode.label(),
+            Self::Quality(preset) => preset.label(),
+            Self::Vsync(mode) => mode.label(),
+            Self::Volume(volume) => volume.id(),
+        }
+    }
 }
 
 impl Settings {
@@ -157,6 +227,7 @@ impl Settings {
             SettingKind::Display => self.display.id(),
             SettingKind::Quality => self.quality.id(),
             SettingKind::Vsync => self.vsync.id(),
+            SettingKind::Volume => self.volume.id(),
         }
     }
 
@@ -165,19 +236,31 @@ impl Settings {
             SettingKind::Display => self.display.label(),
             SettingKind::Quality => self.quality.label(),
             SettingKind::Vsync => self.vsync.label(),
+            SettingKind::Volume => self.volume.id(),
         }
     }
 
     pub fn cycled(&self, kind: SettingKind, forward: bool) -> SettingChange {
-        match kind {
-            SettingKind::Display => {
-                SettingChange::Display(cycle(&DisplayMode::ALL, self.display, forward))
-            }
-            SettingKind::Quality => {
-                SettingChange::Quality(cycle(&QualityPreset::ALL, self.quality, forward))
-            }
-            SettingKind::Vsync => SettingChange::Vsync(cycle(&VsyncMode::ALL, self.vsync, forward)),
-        }
+        let changes = kind.changes();
+        let last = changes.len() - 1;
+        let current = self.value_id(kind);
+        let index = changes
+            .iter()
+            .position(|change| change.value_id() == current)
+            .unwrap_or(0);
+        let next = match (forward, kind.wraps()) {
+            (true, true) if index == last => 0,
+            (true, _) => (index + 1).min(last),
+            (false, true) if index == 0 => last,
+            (false, _) => index.saturating_sub(1),
+        };
+        changes[next]
+    }
+
+    #[must_use]
+    pub const fn with(mut self, change: SettingChange) -> Self {
+        self.apply(change);
+        self
     }
 
     pub const fn apply(&mut self, change: SettingChange) {
@@ -185,17 +268,7 @@ impl Settings {
             SettingChange::Display(mode) => self.display = mode,
             SettingChange::Quality(preset) => self.quality = preset,
             SettingChange::Vsync(mode) => self.vsync = mode,
+            SettingChange::Volume(volume) => self.volume = volume,
         }
     }
-}
-
-fn cycle<T: Copy + PartialEq>(values: &[T], current: T, forward: bool) -> T {
-    let len = values.len();
-    let index = values.iter().position(|v| *v == current).unwrap_or(0);
-    let next = if forward {
-        (index + 1) % len
-    } else {
-        (index + len - 1) % len
-    };
-    values[next]
 }

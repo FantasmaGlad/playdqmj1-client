@@ -1,9 +1,9 @@
-use playdqmj1_audio::{AudioCommand, AudioQuality, PlayerReport};
+use playdqmj1_audio::{AudioCommand, AudioQuality, MeasureGap, OutputState, PlayerReport};
 use playdqmj1_worklet::{MAX_FRAMES, WorkletPlayer};
 
 #[test]
-fn malformed_commands_are_counted_and_rendering_is_bounded() {
-    let mut player = WorkletPlayer::new(48_000);
+fn malformed_commands_are_counted_and_rendering_is_bounded() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
     assert!(!player.apply(0xFF, Vec::new()));
     let (tag, payload) = AudioCommand::SetQuality(AudioQuality::High).into_parts();
     assert!(player.apply(tag, payload));
@@ -14,4 +14,80 @@ fn malformed_commands_are_counted_and_rendering_is_bounded() {
         report.and_then(|r| r.metrics).map(|m| m.quality),
         Some(AudioQuality::High)
     );
+    Ok(())
+}
+
+#[test]
+fn a_volume_above_the_scale_is_refused_and_counted() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
+    assert!(player.apply(4, vec![20]));
+    assert!(!player.apply(4, vec![21]));
+    let report = PlayerReport::from_words(&player.report());
+    assert_eq!(report.map(|r| r.rejected_commands), Some(1));
+    Ok(())
+}
+
+#[test]
+fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
+    let mut empty = b"SEQ1".to_vec();
+    empty.resize(32, 0);
+    let mut stream = b"STR1".to_vec();
+    stream.extend([0, 0, 224, 2, 127, 64, 0, 0, 12, 0xFF, 0, 0]);
+    stream.extend([1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    stream.resize(24 + 129 * 2, 0);
+    for (tag, payload) in [
+        (2, empty.clone()),
+        (2, empty),
+        (5, vec![]),
+        (6, vec![0, 10, 0]),
+        (7, vec![0, 1]),
+        (8, vec![0, 64, 16, 0]),
+        (9, stream.clone()),
+        (9, stream),
+        (10, vec![0, 10, 0]),
+        (11, vec![3, 64, 16, 0]),
+    ] {
+        assert!(player.apply(tag, payload.clone()), "{tag} {payload:?}");
+        player.render(128);
+    }
+    for (tag, payload) in [(1, vec![0; 64]), (6, vec![32, 0, 0]), (9, vec![0])] {
+        assert!(!player.apply(tag, payload));
+    }
+    let report = PlayerReport::from_words(&player.report());
+    assert_eq!(report.map(|r| r.rejected_commands), Some(3));
+    Ok(())
+}
+
+#[test]
+fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() -> Result<(), String> {
+    let mut player = WorkletPlayer::new(48_000)?;
+    for _ in 0..4 {
+        player.render(128);
+    }
+    let report = PlayerReport::from_words(&player.report());
+    let frames = report.and_then(|r| r.metrics).map(|m| m.frames_rendered);
+    assert_eq!(frames, Some(512));
+    let output = report.map(|r| r.output);
+    assert_eq!(output.map(|o| o.state), Some(OutputState::Live));
+    assert_eq!(
+        output.map(|o| o.load),
+        Some(Err(MeasureGap::NoWorkletClock))
+    );
+    assert_eq!(
+        output.map(|o| o.latency_us),
+        Some(Err(MeasureGap::NoTimestamp))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_output_that_the_synthesizer_cannot_follow_is_refused() {
+    for rate in [8_000, 44_100, 192_000] {
+        assert!(WorkletPlayer::new(rate).is_ok(), "{rate}");
+    }
+    for rate in [0, 7_999, 192_001, 384_000] {
+        let refused = WorkletPlayer::new(rate).err();
+        assert_eq!(refused, Some(format!("no sound at {rate} Hz")));
+    }
 }

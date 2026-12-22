@@ -1,0 +1,13 @@
+mod comparison;
+mod doubling;
+mod fidelity;
+mod models;
+mod quality;
+mod recovery;
+mod reference;
+mod scene;
+mod skipping;
+mod support;
+mod surface;
+mod timing;
+mod upscaling;

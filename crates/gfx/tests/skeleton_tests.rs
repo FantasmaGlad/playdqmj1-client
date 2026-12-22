@@ -1,0 +1,98 @@
+use playdqmj1_core::formats::g3d::sbc::BlendTerm;
+use playdqmj1_gfx::{Mat4, MeshError, SkeletonBuilder};
+
+const A: Mat4 = Mat4::translation(1.0, 0.0, 0.0);
+const B: Mat4 = Mat4::translation(0.0, 10.0, 0.0);
+
+fn palette(builder: SkeletonBuilder) -> Result<Vec<Mat4>, MeshError> {
+    let mut matrices = Vec::new();
+    let skeleton = builder.finish()?;
+    skeleton.palette(&[], Mat4::IDENTITY, &mut matrices);
+    assert_eq!(matrices.len(), skeleton.matrix_count());
+    Ok(matrices)
+}
+
+#[test]
+fn a_slot_stored_again_gives_another_matrix() -> Result<(), MeshError> {
+    let mut builder = SkeletonBuilder::new(vec![A, B], Vec::new());
+    let mut drawn = Vec::new();
+    for node in [0, 1] {
+        builder.node(node)?;
+        builder.store(3);
+        for _ in 0..2 {
+            builder.begin_shape();
+            builder.shape_load(3);
+            drawn.push(builder.shape_matrix()?);
+        }
+    }
+    assert_eq!(drawn, [0, 0, 1, 1]);
+    assert_eq!(palette(builder)?, [A, A * B]);
+    Ok(())
+}
+
+#[test]
+fn a_shape_scaled_twice_is_not_a_shape_scaled_once() -> Result<(), MeshError> {
+    let mut builder = SkeletonBuilder::new(vec![A], Vec::new());
+    builder.node(0)?;
+    let mut drawn = Vec::new();
+    for factors in [&[2.0, 3.0][..], &[3.0], &[2.0, 3.0]] {
+        builder.begin_shape();
+        for factor in factors {
+            builder.shape_scale([*factor; 3]);
+            drawn.push(builder.shape_matrix()?);
+        }
+    }
+    let scaled = |factor| A * Mat4::uniform_scale(factor);
+    let matrices = palette(builder)?;
+    let expected = [2.0, 6.0, 3.0, 2.0, 6.0].map(scaled);
+    assert_eq!(
+        drawn
+            .iter()
+            .map(|index| matrices[usize::from(*index)])
+            .collect::<Vec<_>>(),
+        expected
+    );
+    Ok(())
+}
+
+#[test]
+fn blended_weights_are_parts_of_256() -> Result<(), MeshError> {
+    let mut builder = SkeletonBuilder::new(vec![A, B], vec![Mat4::IDENTITY; 2]);
+    for (node, stack) in [(0, 1), (1, 2)] {
+        builder.node(node)?;
+        builder.store(stack);
+    }
+    let term = |stack, weight| BlendTerm {
+        stack,
+        node: 0,
+        weight,
+    };
+    builder.blend([term(1, 64), term(2, 192)].into_iter())?;
+    builder.begin_shape();
+    assert_eq!(builder.shape_matrix(), Ok(0));
+    assert_eq!(palette(builder)?, [Mat4::translation(1.0, 7.5, 0.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_skeleton_forgets_the_steps_no_matrix_uses() -> Result<(), MeshError> {
+    let mut builder = SkeletonBuilder::new(vec![A, B], vec![Mat4::IDENTITY; 2]);
+    builder.node(0)?;
+    builder.store(1);
+    builder.node(1)?;
+    builder.store(2);
+    builder.scale(9.0);
+    builder.load(1);
+    builder.begin_shape();
+    builder.shape_load(1);
+    builder.shape_scale([2.0; 3]);
+    assert_eq!(builder.shape_matrix(), Ok(0));
+    builder.node(1)?;
+    builder.store(1);
+    let skeleton = builder.finish()?;
+    assert_eq!(skeleton.operation_count(), 5);
+    let mut matrices = Vec::new();
+    skeleton.palette(&[B], Mat4::IDENTITY, &mut matrices);
+    assert_eq!(matrices, [B * Mat4::uniform_scale(2.0)]);
+    Ok(())
+}

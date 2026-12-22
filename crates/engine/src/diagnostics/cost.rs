@@ -1,69 +1,51 @@
-use crate::settings::{SettingKind, Settings};
+use crate::diagnostics::measure::{Measure, Reading};
+use crate::output::DrawnPicture;
+use crate::settings::{SettingChange, SettingKind};
 
-const SMOOTHING_FRAMES: u32 = 120;
+pub const MAX_COMPARED_VALUES: usize = 4;
+
+const _: () = assert!(SettingKind::Display.changes().len() <= MAX_COMPARED_VALUES);
+const _: () = assert!(SettingKind::Quality.changes().len() <= MAX_COMPARED_VALUES);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OptionCost {
-    pub frames: u32,
-    pub cpu_ms: f32,
-    pub gpu_ms: Option<f32>,
+    pub cpu_ms: Reading,
+    pub gpu_ms: Reading,
+    pub picture: DrawnPicture,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct CostEntry {
-    kind: SettingKind,
-    value: &'static str,
-    cost: OptionCost,
-    gpu_frames: u32,
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LineCosts {
+    pub values: [Option<Measure<OptionCost>>; MAX_COMPARED_VALUES],
+    pub supersampling_gap: Option<&'static str>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct CostTable {
-    entries: Vec<CostEntry>,
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Costs {
+    pub display: Option<LineCosts>,
+    pub quality: Option<LineCosts>,
 }
 
-impl CostTable {
-    pub fn record(&mut self, settings: &Settings, cpu_ms: f32, gpu_ms: Option<f32>) {
-        for kind in SettingKind::ALL {
-            let value = settings.value_id(kind);
-            let entry = self.entry(kind, value);
-            entry.cost.frames = entry.cost.frames.saturating_add(1);
-            let weight = 1.0 / entry.cost.frames.min(SMOOTHING_FRAMES) as f32;
-            entry.cost.cpu_ms += (cpu_ms - entry.cost.cpu_ms) * weight;
-            if let Some(gpu) = gpu_ms {
-                entry.gpu_frames = entry.gpu_frames.saturating_add(1);
-                let weight = 1.0 / entry.gpu_frames.min(SMOOTHING_FRAMES) as f32;
-                let mean = entry.cost.gpu_ms.unwrap_or(gpu);
-                entry.cost.gpu_ms = Some(mean + (gpu - mean) * weight);
-            }
+impl Costs {
+    pub const fn line(&self, kind: SettingKind) -> Option<&LineCosts> {
+        match kind {
+            SettingKind::Display => self.display.as_ref(),
+            SettingKind::Quality => self.quality.as_ref(),
+            SettingKind::Vsync | SettingKind::Volume => None,
         }
     }
 
-    pub fn get(&self, kind: SettingKind, value: &str) -> Option<OptionCost> {
-        self.entries
-            .iter()
-            .find(|e| e.kind == kind && e.value == value)
-            .map(|e| e.cost)
+    pub const fn line_mut(&mut self, kind: SettingKind) -> Option<&mut Option<LineCosts>> {
+        match kind {
+            SettingKind::Display => Some(&mut self.display),
+            SettingKind::Quality => Some(&mut self.quality),
+            SettingKind::Vsync | SettingKind::Volume => None,
+        }
     }
 
-    fn entry(&mut self, kind: SettingKind, value: &'static str) -> &mut CostEntry {
-        let position = self
-            .entries
-            .iter()
-            .position(|e| e.kind == kind && e.value == value);
-        let index = position.unwrap_or_else(|| {
-            self.entries.push(CostEntry {
-                kind,
-                value,
-                cost: OptionCost {
-                    frames: 0,
-                    cpu_ms: 0.0,
-                    gpu_ms: None,
-                },
-                gpu_frames: 0,
-            });
-            self.entries.len() - 1
-        });
-        &mut self.entries[index]
+    pub fn get(&self, change: SettingChange) -> Option<Measure<OptionCost>> {
+        let kind = change.kind();
+        let index = kind.changes().iter().position(|other| *other == change)?;
+        *self.line(kind)?.values.get(index)?
     }
 }

@@ -2,15 +2,34 @@
 
 extern crate alloc;
 
-pub mod channel;
-pub mod envelope;
-pub mod mixer;
+pub mod command;
+pub mod driver;
+pub mod extract;
+pub mod memory;
+pub mod output;
 pub mod player;
-pub mod psg;
-pub mod sequencer;
+pub mod prepared;
+pub mod quality;
+pub mod render;
+pub mod report;
+mod series;
+pub mod sounds;
+pub mod synth;
+pub mod timeline;
+pub mod volume;
 
-pub use channel::{AudioQuality, DecodedWave};
-pub use envelope::{AdsrEnvelope, EnvStage};
-pub use mixer::{AudioMetrics, DS_CHANNELS, DsSynth};
-pub use player::{AudioCommand, AudioPlayer, PlayerReport, REPORT_WORDS, TAG_LOAD_SDAT};
-pub use sequencer::{SeqEvent, SseqPlayer, TrackControl};
+pub use command::AudioCommand;
+pub use extract::{ExtractError, extract_sequence, extract_stream};
+pub use memory::CommandMemory;
+pub use output::{
+    LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport, OutputState, Recovery,
+    SynthesisLoad, spread_stereo,
+};
+pub use player::AudioPlayer;
+pub use prepared::{PreparedSequence, PreparedStream};
+pub use quality::AudioQuality;
+pub use report::{
+    AudioMetrics, AudioRates, OUTPUT_BITS, OUTPUT_CHANNELS, PlayerReport, REPORT_WORDS,
+};
+pub use synth::{Retired, Synth};
+pub use volume::{MasterVolume, VolumeRamp};

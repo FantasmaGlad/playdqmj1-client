@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+  echo "usage: try-windows.sh <installer> <version> <revision>" >&2
+  exit 2
+fi
+
+scripts=$(dirname "$(realpath "$0")")
+setup=$(realpath "$1")
+version=$2
+revision=$3
+key='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PlayDQMJ1'
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if command -v cygpath > /dev/null; then
+  windows() { MSYS_NO_PATHCONV=1 "$@"; }
+  native() { cygpath --windows "$1"; }
+  folder_of() { cygpath --unix "$(printenv "$1")"; }
+else
+  windows() { wine "$@" 2> /dev/null; }
+  native() { winepath --windows "$1" 2> /dev/null; }
+  folder_of() { winepath --unix "$(wine cmd /c "echo %$1%" 2> /dev/null | tr -d '\r')" 2> /dev/null; }
+fi
+
+folder="$(folder_of LOCALAPPDATA)/Programs/PlayDQMJ1"
+roaming=$(folder_of APPDATA)
+shortcut="$roaming/Microsoft/Windows/Start Menu/Programs/PlayDQMJ1.lnk"
+settings="$roaming/PlayDQMJ1/file-of-the-user"
+
+fail() {
+  echo "ERROR: $setup: $1" >&2
+  exit 1
+}
+
+check_exit() {
+  local name=$1 expected=$2 code=0
+  shift 2
+  windows "$@" > "$work/output" 2>&1 || code=$?
+  [ "$code" -eq "$expected" ] || fail "$name ends with code $code, expected $expected: $(cat "$work/output")"
+  echo "$name: code $code"
+}
+
+check_installed() {
+  local found
+  found=$(find "$folder" -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -s -d ' ' -)
+  [ "$found" = "LICENSE.txt playdqmj1.exe rust-standard-library.html uninstall.exe" ] || fail "$folder holds $found"
+  [ -f "$shortcut" ] || fail "no shortcut in the Start menu"
+  windows reg query "$key" /v DisplayVersion | grep -qF "$version" || fail "the uninstall entry does not show $version"
+}
+
+check_removed() {
+  local attempt=0
+  while [ -e "$folder" ] && [ "$attempt" -lt 60 ]; do
+    attempt=$((attempt + 1))
+    sleep 0.5
+  done
+  [ ! -e "$folder" ] || fail "$folder still holds $(ls "$folder")"
+  [ ! -e "$shortcut" ] || fail "the shortcut is still in the Start menu"
+  if windows reg query "$key" > /dev/null; then
+    fail "the uninstall entry is still in the registry"
+  fi
+  [ "$(cat "$settings")" = kept ] || fail "the settings of the user are lost"
+}
+
+create_client() {
+  if command -v cygpath > /dev/null; then
+    client="$folder/playdqmj1.exe"
+  else
+    client="$work/playdqmj1"
+    printf '#!/bin/sh\nexec wine "%s" "$@" 2> /dev/null\n' "$folder/playdqmj1.exe" > "$client"
+    chmod +x "$client"
+  fi
+}
+
+check_running() {
+  windows "$folder/playdqmj1.exe" > /dev/null 2>&1 &
+  sleep 5
+  check_exit "an installation while the application runs" 2 "$setup" /S
+  check_exit "a removal while the application runs" 2 "$folder/uninstall.exe" /S "_?=$(native "$folder")"
+  check_installed
+  check_exit "the same removal, which does not wait" 0 "$folder/uninstall.exe" /S
+  sleep 5
+  check_installed
+  check_exit "the end of the application" 0 taskkill /F /IM playdqmj1.exe
+  wait || true
+}
+
+check_foreign_file() {
+  cp "$folder/uninstall.exe" "$work/uninstall.exe"
+  printf kept > "$folder/file-of-the-user"
+  check_exit "a removal beside a file of the user" 0 "$work/uninstall.exe" /S "_?=$(native "$folder")"
+  [ "$(ls -A "$folder")" = file-of-the-user ] || fail "$folder holds $(ls -A "$folder")"
+  rm "$folder/file-of-the-user"
+  check_exit "an installation after a removal" 0 "$setup" /S
+  check_installed
+}
+
+[ ! -e "$folder" ] || fail "$folder exists before the test"
+mkdir -p "$(dirname "$settings")"
+printf kept > "$settings"
+check_exit "a silent installation" 0 "$setup" /S
+check_installed
+create_client
+"$scripts/try-client.sh" "$client" "$version" "$revision"
+check_exit "an installation over the same version" 0 "$setup" /S
+check_running
+check_foreign_file
+check_exit "a silent removal" 0 "$folder/uninstall.exe" /S
+check_removed
+rm -r "$(dirname "$settings")"
+echo "$(basename "$setup"): installed, tried and removed"

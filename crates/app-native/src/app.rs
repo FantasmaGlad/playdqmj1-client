@@ -1,29 +1,40 @@
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
+mod files;
+mod keyboard;
+mod pacing;
+mod storage;
 
-use playdqmj1_core::nds::digest::sha256;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
+    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, Stopwatch,
+    SurfaceSource, VsyncMode, Window as Screen,
 };
-use playdqmj1_gfx::{GpuContext, wgpu};
-use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
+use playdqmj1_gfx::AdapterChoice;
+use playdqmj1_ui::{FrameTiming, Frontend};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::audio_out::AudioOutput;
-use crate::keys::map_key;
+use crate::clipboard::Clipboard;
+use crate::pacer::Pacer;
+use crate::rom_file::{RomEvent, RomReader, Ticket};
+use crate::window::{main_attributes, remember_geometry, secondary_attributes};
+use storage::Storage;
 
-const TITLE: &str = "PlayDQMJ1";
-const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
-const MAIN_SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
-const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
 const TARGET: &str = "native";
-const CPU_SCOPE: &str = "frame_with_present_wait";
+const CPU_SCOPE: &str = "tick_frame";
+
+#[derive(Debug)]
+pub enum AppEvent {
+    Rom(Ticket, RomEvent),
+    Chosen(Option<PathBuf>),
+}
 
 #[derive(Debug)]
 struct Windows {
@@ -38,14 +49,26 @@ pub struct NativeApp {
     audio: Option<AudioOutput>,
     windows: Option<Windows>,
     pending_rom: Option<PathBuf>,
+    fullscreen: bool,
+    storage: Storage,
+    clipboard: Clipboard,
+    events: EventLoopProxy<AppEvent>,
+    reader: RomReader,
+    choosing: bool,
+    modifiers: ModifiersState,
+    focused: bool,
+    pacer: Pacer,
     last_frame: Option<Instant>,
+    last_acquire: Instant,
+    acquire_ms: f32,
     cpu_ms: f32,
     failed: Option<String>,
 }
 
 impl NativeApp {
-    pub fn new(rom: Option<PathBuf>) -> Self {
+    pub fn new(rom: Option<PathBuf>, fullscreen: bool, events: EventLoopProxy<AppEvent>) -> Self {
         let mut frontend = Frontend::new(Session::new(0));
+        let storage = Storage::open(&mut frontend.session);
         let audio = match AudioOutput::open() {
             Ok(audio) => Some(audio),
             Err(err) => {
@@ -53,12 +76,24 @@ impl NativeApp {
                 None
             }
         };
+        let last_rom = storage.preferences.rom().map(Path::to_owned);
         Self {
             frontend,
             audio,
             windows: None,
-            pending_rom: rom,
+            pending_rom: rom.or(last_rom),
+            fullscreen: fullscreen || storage.preferences.fullscreen,
+            storage,
+            clipboard: Clipboard::default(),
+            events,
+            reader: RomReader::default(),
+            choosing: false,
+            modifiers: ModifiersState::empty(),
+            focused: true,
+            pacer: Pacer::default(),
             last_frame: None,
+            last_acquire: Instant::now(),
+            acquire_ms: 0.0,
             cpu_ms: 0.0,
             failed: None,
         }
@@ -69,48 +104,32 @@ impl NativeApp {
     }
 
     fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        let attributes = Window::default_attributes()
-            .with_title(TITLE)
-            .with_inner_size(MAIN_SIZE);
+        let attributes = main_attributes(event_loop, &self.storage.preferences, self.fullscreen);
         let main = Arc::new(
             event_loop
                 .create_window(attributes)
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
-        let instance = GpuContext::new_instance();
-        let surface = instance
-            .create_surface(Arc::clone(&main))
-            .map_err(|err| format!("surface creation failed: {err}"))?;
         let size = main.inner_size();
-        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
-        let display = pollster::block_on(Display::create(
-            instance,
-            surface,
+        let config = DisplayConfig {
+            adapter: AdapterChoice::Fastest,
+            unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
+        };
+        let mut display = pollster::block_on(Display::create(
+            window_source(&main).on_display(event_loop.owned_display_handle()),
             (size.width, size.height),
-            unlocked,
+            config,
             self.frontend.atlas(),
         ))
         .map_err(|err| err.to_string())?;
+        let start = Instant::now();
+        display.set_stopwatch(Stopwatch::new(move || milliseconds(start.elapsed())));
         self.windows = Some(Windows {
             main,
             secondary: None,
             display,
         });
         Ok(())
-    }
-
-    fn load_rom(&mut self, path: &PathBuf) {
-        let session = &mut self.frontend.session;
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                let digest = sha256(&bytes);
-                match session.load_rom(Box::new(bytes)) {
-                    Ok(_) => session.set_rom_digest(&digest),
-                    Err(err) => session.log.push(err.to_string()),
-                }
-            }
-            Err(err) => session.log.push(format!("{}: {err}", path.display())),
-        }
     }
 
     fn pump_audio(&mut self) {
@@ -136,7 +155,9 @@ impl NativeApp {
             return;
         };
         if !dual {
-            windows.secondary = None;
+            if windows.secondary.take().is_some() {
+                windows.display.detach(Screen::Secondary);
+            }
             return;
         }
         if windows.secondary.is_some() {
@@ -150,7 +171,21 @@ impl NativeApp {
         }
     }
 
+    fn acquire(&mut self) {
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        let start = Instant::now();
+        let elapsed_ms = milliseconds(start.duration_since(self.last_acquire));
+        self.last_acquire = start;
+        windows
+            .display
+            .acquire_timed(elapsed_ms as f32, || milliseconds(start.elapsed()));
+        self.acquire_ms += windows.display.acquire_wait_ms().unwrap_or_default();
+    }
+
     fn redraw(&mut self) {
+        self.acquire();
         let start = Instant::now();
         let dt_ms = self.last_frame.map_or(0.0, |last| {
             start.duration_since(last).as_secs_f32() * 1000.0
@@ -160,50 +195,35 @@ impl NativeApp {
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
-        let surface = Some(surface_stats(&windows.main));
+        let window = Arc::clone(&windows.main);
         let timing = FrameTiming {
             dt_ms,
             cpu_ms: self.cpu_ms,
+            acquire_ms: Some(core::mem::take(&mut self.acquire_ms)),
         };
-        let result = self.frontend.frame(&mut windows.display, timing, |d| {
-            platform_report(d, surface)
-        });
-        match result {
-            Ok(frame) if frame.lost == Some(Screen::Main) => {
-                if let Err(err) = reattach_main(windows) {
-                    self.frontend.session.log.push(err);
-                }
-            }
-            Ok(_) => {}
-            Err(err) => self.frontend.session.log.push(err.to_string()),
-        }
-        self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
-    }
-
-    fn key(&mut self, event: &KeyEvent) {
-        let Some(key) = map_key(event.physical_key) else {
-            return;
-        };
-        if event.state == ElementState::Released {
-            self.frontend.key_up(key);
-            return;
-        }
-        if event.repeat && key == playdqmj1_engine::Key::F3 {
-            return;
-        }
-        if self.frontend.key_down(key) == Some(UiEvent::CopySnapshot) {
-            let snapshot = self.snapshot_json();
-            println!("{snapshot}");
-            self.frontend.session.log.push("snapshot written to stdout");
-        }
+        self.frontend
+            .frame(&mut windows.display, timing, |display| {
+                platform_report(display, &window)
+            });
+        self.cpu_ms = milliseconds(start.elapsed()) as f32;
+        let start = Instant::now();
+        windows
+            .display
+            .present_timed(|| milliseconds(start.elapsed()));
     }
 
     fn snapshot_json(&self) -> String {
         let report = self.windows.as_ref().map_or_else(
-            || platform_report_without_display(None),
-            |w| platform_report(&w.display, Some(surface_stats(&w.main))),
+            || PlatformReport::new(TARGET, CPU_SCOPE),
+            |windows| platform_report(&windows.display, &windows.main),
         );
         self.frontend.session.snapshot(report).to_json()
+    }
+
+    fn geometry_changed(&mut self, screen: Screen) {
+        if let (Screen::Main, Some(windows)) = (screen, self.windows.as_ref()) {
+            remember_geometry(&windows.main, &mut self.storage.preferences);
+        }
     }
 
     fn screen_of(&self, id: WindowId) -> Option<Screen> {
@@ -218,7 +238,7 @@ impl NativeApp {
     }
 }
 
-impl ApplicationHandler for NativeApp {
+impl ApplicationHandler<AppEvent> for NativeApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.windows.is_some() {
             return;
@@ -229,7 +249,14 @@ impl ApplicationHandler for NativeApp {
             return;
         }
         if let Some(path) = self.pending_rom.take() {
-            self.load_rom(&path);
+            self.open_rom(path);
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::Rom(ticket, event) => self.receive_rom(ticket, event),
+            AppEvent::Chosen(path) => self.receive_choice(path),
         }
     }
 
@@ -247,60 +274,73 @@ impl ApplicationHandler for NativeApp {
                 if let Some(windows) = self.windows.as_mut() {
                     windows.display.resize(screen, size.width, size.height);
                 }
+                self.geometry_changed(screen);
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key(&event),
-            WindowEvent::DroppedFile(path) => self.load_rom(&path),
-            WindowEvent::RedrawRequested if screen == Screen::Main => self.redraw(),
+            WindowEvent::Moved(_) => self.geometry_changed(screen),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if !is_synthetic || event.state == ElementState::Released => self.key(&event),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if screen == Screen::Main => self.act(self.frontend.pointer_down()),
+            WindowEvent::DroppedFile(path) => self.open_rom(path),
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    self.frontend.focus_lost();
+                }
+            }
+            WindowEvent::Occluded(occluded) if screen == Screen::Main => {
+                self.pacer.set_occluded(occluded);
+            }
+            WindowEvent::RedrawRequested if screen == Screen::Main => {
+                self.pacer.redraw_signaled(Instant::now());
+                self.draw_frame();
+            }
             _ => {}
         }
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
-        if let Some(windows) = self.windows.as_ref() {
-            windows.main.request_redraw();
-        }
+        self.storage.save_changes(&mut self.frontend.session);
+        self.schedule_frame(event_loop);
     }
 }
 
 fn open_secondary(windows: &mut Windows, event_loop: &ActiveEventLoop) -> Result<(), String> {
-    let attributes = Window::default_attributes()
-        .with_title(SECONDARY_TITLE)
-        .with_inner_size(SECONDARY_SIZE);
     let window = Arc::new(
         event_loop
-            .create_window(attributes)
+            .create_window(secondary_attributes())
             .map_err(|err| format!("secondary window failed: {err}"))?,
     );
-    let surface = create_surface(&windows.display, &window)?;
     let size = window.inner_size();
+    let source = window_source(&window);
     windows
         .display
-        .attach(Screen::Secondary, surface, (size.width, size.height))
+        .attach(Screen::Secondary, source, (size.width, size.height))
         .map_err(|err| err.to_string())?;
     windows.secondary = Some(window);
     Ok(())
 }
 
-fn reattach_main(windows: &mut Windows) -> Result<(), String> {
-    let surface = create_surface(&windows.display, &windows.main)?;
-    let size = windows.main.inner_size();
-    windows
-        .display
-        .attach(Screen::Main, surface, (size.width, size.height))
-        .map_err(|err| err.to_string())
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
 }
 
-fn create_surface(
-    display: &Display,
-    window: &Arc<Window>,
-) -> Result<wgpu::Surface<'static>, String> {
-    display
-        .renderer
-        .ctx
-        .instance
-        .create_surface(Arc::clone(window))
-        .map_err(|err| format!("surface creation failed: {err}"))
+fn window_source(window: &Arc<Window>) -> SurfaceSource {
+    let window = Arc::clone(window);
+    SurfaceSource::new(move |instance| {
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|err| err.to_string())?;
+        Ok(Box::new(surface))
+    })
 }
 
 fn surface_stats(window: &Window) -> SurfaceStats {
@@ -312,19 +352,11 @@ fn surface_stats(window: &Window) -> SurfaceStats {
     }
 }
 
-fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
+fn platform_report(display: &Display, window: &Window) -> PlatformReport {
+    let monitor = window.current_monitor();
     PlatformReport {
-        gpu: Some(display.report()),
-        ..platform_report_without_display(surface)
-    }
-}
-
-const fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        target: TARGET,
-        cpu_scope: CPU_SCOPE,
-        gpu: None,
-        surface,
-        memory_bytes: None,
+        surface: Some(surface_stats(window)),
+        refresh_mhz: monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
+        ..PlatformReport::new(TARGET, CPU_SCOPE).with_display(display)
     }
 }

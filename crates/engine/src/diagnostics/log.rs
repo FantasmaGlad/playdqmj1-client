@@ -5,6 +5,7 @@ pub const EVENT_LOG_LEN: usize = 64;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventLog {
     lines: VecDeque<String>,
+    revision: u64,
 }
 
 impl EventLog {
@@ -13,6 +14,7 @@ impl EventLog {
             self.lines.pop_front();
         }
         self.lines.push_back(line.into());
+        self.revision += 1;
     }
 
     pub fn clear(&mut self) {
@@ -21,6 +23,10 @@ impl EventLog {
 
     pub fn lines(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.lines.iter().map(String::as_str)
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn len(&self) -> usize {

@@ -12,8 +12,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fmt:
@@ -23,7 +23,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: cargo fmt --all --check
@@ -35,10 +35,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the ALSA headers
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
       - run: cargo clippy --workspace --exclude playdqmj1-wasm --all-targets --locked -- -D warnings
@@ -56,15 +58,35 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the ALSA headers
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
       - run: cargo test --workspace --exclude playdqmj1-wasm --locked
       - run: cargo build --workspace --exclude playdqmj1-wasm --release --locked
+
+  render:
+    name: render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the Mesa software Vulkan driver
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: cargo test -p playdqmj1-gfx --test gpu_tests --locked -- --include-ignored
+      - run: cargo test -p playdqmj1-engine --test render --locked -- --include-ignored
 
   wasm-budget:
     name: wasm-budget
@@ -73,10 +95,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and check the served module Brotli budget
         run: |
           set -euo pipefail
@@ -119,7 +143,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Audit locked dependencies
@@ -134,6 +158,28 @@ jobs:
           tar -xzf "$tmp/deny.tgz" -C "$tmp" "$package/cargo-deny"
           "$tmp/$package/cargo-deny" --all-features --locked check
 
+  packages:
+    name: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the Linux packages
+        run: |
+          .github/scripts/debian.sh . "$RUNNER_TEMP/dist" \
+            .github/scripts/build-release.sh . target linux-x86_64 "$RUNNER_TEMP/dist"
+      - name: Check them with the tools of each distribution
+        run: .github/scripts/lint-packages.sh "$RUNNER_TEMP/dist"
+      - name: Install, try and remove them
+        run: .github/scripts/try-build.sh "$RUNNER_TEMP/dist" linux-x86_64
+
   workflow-lint:
     name: workflow-lint
     runs-on: ubuntu-24.04
@@ -141,7 +187,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check workflow syntax and security
@@ -164,6 +210,12 @@ jobs:
           shellcheck .github/scripts/*.sh
           "$tmp/actionlint"
           "$tmp/zizmor" --persona auditor --offline .github
+      - name: Test the packaging and release scripts
+        run: |
+          set -euo pipefail
+          .github/scripts/package-test.sh
+          .github/scripts/release-tag-test.sh
+          .github/scripts/publication-test.sh
       - name: Test the copy to Codeberg
         run: .github/scripts/mirror-test.sh
 
@@ -179,15 +231,15 @@ jobs:
       matrix:
         language: [actions, rust]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           output: ${{ runner.temp }}/sarif
@@ -207,7 +259,7 @@ jobs:
     name: ci result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [fmt, clippy, test, wasm-budget, deny, workflow-lint, codeql]
+    needs: [fmt, clippy, test, render, wasm-budget, deny, packages, workflow-lint, codeql]
     if: always()
     steps:
       - name: Require every job to succeed
@@ -216,6 +268,6 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '
-            keys == ["clippy", "codeql", "deny", "fmt", "test", "wasm-budget", "workflow-lint"] and
+            keys == ["clippy", "codeql", "deny", "fmt", "packages", "render", "test", "wasm-budget", "workflow-lint"] and
             all(.[]; .result == "success")
           ' <<< "$RESULTS"

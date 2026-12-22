@@ -1,0 +1,1077 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/FantasmaGlad/playdqmj1-client/schema/contract-v1.schema.json",
+  "title": "PlayDQMJ1 module contract v1",
+  "$defs": {
+    "display_mode": {
+      "type": "string",
+      "enum": [
+        "adaptive",
+        "classic_ds",
+        "split_screen",
+        "dual_window"
+      ]
+    },
+    "quality_preset": {
+      "type": "string",
+      "enum": [
+        "classic",
+        "high",
+        "ultra"
+      ]
+    },
+    "vsync_mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "unlocked"
+      ]
+    },
+    "master_volume": {
+      "type": "string",
+      "enum": [
+        "0",
+        "5",
+        "10",
+        "15",
+        "20",
+        "25",
+        "30",
+        "35",
+        "40",
+        "45",
+        "50",
+        "55",
+        "60",
+        "65",
+        "70",
+        "75",
+        "80",
+        "85",
+        "90",
+        "95",
+        "100"
+      ]
+    },
+    "unavailable_field": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "rom_sha256_prefix",
+            "rom_files",
+            "rom_indexed_files",
+            "rom_rejected_blobs",
+            "measured_frame",
+            "gpu_backend",
+            "gpu_adapter",
+            "fps_instant",
+            "fps_min",
+            "fps_one_percent_low",
+            "fps_point_one_percent_low",
+            "frame_jitter_ms",
+            "frame_samples",
+            "cpu_ms",
+            "acquire_wait_ms",
+            "present_wait_ms",
+            "gpu_ms",
+            "drawn_width",
+            "drawn_height",
+            "drawn_samples",
+            "shown_width",
+            "shown_height",
+            "draw_calls",
+            "triangles",
+            "overlay_triangles",
+            "present_mode",
+            "refresh_hz",
+            "surface_skipped",
+            "surface_reconfigured",
+            "gpu_textures",
+            "gpu_allocated_bytes",
+            "model_path",
+            "model_triangles",
+            "model_textures",
+            "model_ignored_commands",
+            "model_textures_missing",
+            "model_textures_failed",
+            "width",
+            "height",
+            "dpi_scale",
+            "audio_sseq_id",
+            "audio_sbnk_id",
+            "audio_active_channels",
+            "audio_sample_rate",
+            "audio_underruns",
+            "audio_interpolation",
+            "audio_pan_law",
+            "audio_modulation",
+            "audio_rejected_commands",
+            "audio_rejected_waves",
+            "audio_rejected_instruments",
+            "audio_missed_notes",
+            "audio_missing_waves",
+            "audio_lost_notes",
+            "audio_stolen_voices",
+            "audio_sequence_players",
+            "audio_stream_players",
+            "audio_volume_percent",
+            "audio_load_percent",
+            "audio_load_max_percent",
+            "audio_latency_ms",
+            "audio_source_kbit_s",
+            "audio_output_kbit_s",
+            "camera_target",
+            "wasm_memory_bytes"
+          ]
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "no_frame",
+            "after_pause",
+            "not_enough_frames",
+            "below_clock_resolution",
+            "not_finite",
+            "not_presented",
+            "no_surface",
+            "pending",
+            "unsupported",
+            "failed",
+            "not_exposed",
+            "no_rom",
+            "no_model",
+            "no_sequence",
+            "no_audio_report",
+            "not_reported",
+            "native_target",
+            "output_closed",
+            "first_window_incomplete",
+            "no_playback_timestamp",
+            "no_clock_in_audio_worklet",
+            "no_default_device",
+            "device_unavailable",
+            "device_busy",
+            "host_unavailable",
+            "permission_denied",
+            "unsupported_config",
+            "stream_failed",
+            "stream_stalled"
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "cause"
+      ],
+      "additionalProperties": false
+    },
+    "debug_snapshot": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "wasm32",
+            "native"
+          ]
+        },
+        "rom_region": {
+          "type": "string",
+          "enum": [
+            "unloaded",
+            "eur",
+            "usa",
+            "jpn"
+          ]
+        },
+        "rom_sha256_prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{8}$"
+        },
+        "rom_files": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rom_indexed_files": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rom_rejected_blobs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "instance_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "measured_frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "frame_pauses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_backend": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "webgpu",
+            "webgl2",
+            "vulkan",
+            "metal",
+            "dx12",
+            "gles",
+            "noop",
+            null
+          ]
+        },
+        "gpu_adapter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fps_instant": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "fps_min": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "fps_one_percent_low": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "fps_point_one_percent_low": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "frame_jitter_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "frame_samples": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cpu_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cpu_scope": {
+          "type": "string",
+          "enum": [
+            "tick_frame",
+            "rom_probe"
+          ]
+        },
+        "acquire_wait_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "present_wait_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_timing": {
+          "type": "string",
+          "enum": [
+            "timestamp_query",
+            "pending",
+            "unsupported",
+            "failed",
+            "no_surface"
+          ]
+        },
+        "drawn_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "drawn_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "drawn_samples": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "shown_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "shown_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "draw_calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "overlay_triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ds_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ds_frames_dropped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "present_mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "fifo",
+            "immediate",
+            "mailbox",
+            null
+          ]
+        },
+        "refresh_hz": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "surface_skipped": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "surface_reconfigured": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_textures": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_allocated_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_textures": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_ignored_commands": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_textures_missing": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "model_textures_failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "dpi_scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "display_mode": {
+          "$ref": "#/$defs/display_mode"
+        },
+        "quality_preset": {
+          "$ref": "#/$defs/quality_preset"
+        },
+        "vsync_mode": {
+          "$ref": "#/$defs/vsync_mode"
+        },
+        "texture_filter": {
+          "type": "string",
+          "enum": [
+            "nearest",
+            "linear"
+          ]
+        },
+        "audio_sseq_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_sbnk_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_active_channels": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_sample_rate": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_underruns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_interpolation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "none",
+            "linear",
+            "cubic4",
+            "windowed_sinc",
+            null
+          ]
+        },
+        "audio_pan_law": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "linear",
+            "equal_power",
+            null
+          ]
+        },
+        "audio_modulation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "audio_rejected_commands": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_rejected_waves": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_rejected_instruments": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_missed_notes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_missing_waves": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_lost_notes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_stolen_voices": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_sequence_players": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_stream_players": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_output": {
+          "type": "string",
+          "enum": [
+            "closed",
+            "live",
+            "no_default_device",
+            "device_unavailable",
+            "device_busy",
+            "host_unavailable",
+            "permission_denied",
+            "unsupported_config",
+            "stream_failed",
+            "stream_stalled"
+          ]
+        },
+        "audio_volume_percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_load_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_load_max_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_latency_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_source_kbit_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "audio_output_kbit_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "camera_target": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "wasm_memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unavailable_field"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "target",
+        "rom_region",
+        "rom_sha256_prefix",
+        "rom_files",
+        "rom_indexed_files",
+        "rom_rejected_blobs",
+        "instance_id",
+        "frame_index",
+        "measured_frame",
+        "frame_pauses",
+        "gpu_backend",
+        "gpu_adapter",
+        "fps_instant",
+        "fps_min",
+        "fps_one_percent_low",
+        "fps_point_one_percent_low",
+        "frame_jitter_ms",
+        "frame_samples",
+        "cpu_ms",
+        "cpu_scope",
+        "acquire_wait_ms",
+        "present_wait_ms",
+        "gpu_ms",
+        "gpu_timing",
+        "drawn_width",
+        "drawn_height",
+        "drawn_samples",
+        "shown_width",
+        "shown_height",
+        "draw_calls",
+        "triangles",
+        "overlay_triangles",
+        "ds_frames",
+        "ds_frames_dropped",
+        "present_mode",
+        "refresh_hz",
+        "surface_skipped",
+        "surface_reconfigured",
+        "gpu_textures",
+        "gpu_allocated_bytes",
+        "model_path",
+        "model_triangles",
+        "model_textures",
+        "model_ignored_commands",
+        "model_textures_missing",
+        "model_textures_failed",
+        "width",
+        "height",
+        "dpi_scale",
+        "display_mode",
+        "quality_preset",
+        "vsync_mode",
+        "texture_filter",
+        "audio_sseq_id",
+        "audio_sbnk_id",
+        "audio_active_channels",
+        "audio_sample_rate",
+        "audio_underruns",
+        "audio_interpolation",
+        "audio_pan_law",
+        "audio_modulation",
+        "audio_rejected_commands",
+        "audio_rejected_waves",
+        "audio_rejected_instruments",
+        "audio_missed_notes",
+        "audio_missing_waves",
+        "audio_lost_notes",
+        "audio_stolen_voices",
+        "audio_sequence_players",
+        "audio_stream_players",
+        "audio_output",
+        "audio_volume_percent",
+        "audio_load_percent",
+        "audio_load_max_percent",
+        "audio_latency_ms",
+        "audio_source_kbit_s",
+        "audio_output_kbit_s",
+        "camera_target",
+        "wasm_memory_bytes",
+        "unavailable"
+      ],
+      "additionalProperties": false
+    },
+    "rom_summary": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "type": "string",
+          "enum": [
+            "eur",
+            "usa",
+            "jpn"
+          ]
+        },
+        "game_code": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sequences": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "region",
+        "game_code",
+        "files",
+        "sequences"
+      ],
+      "additionalProperties": false
+    },
+    "model_summary": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "triangles": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "textures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "model",
+        "triangles",
+        "textures"
+      ],
+      "additionalProperties": false
+    },
+    "gpu_summary": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "webgpu",
+            "webgl2",
+            "vulkan",
+            "metal",
+            "dx12",
+            "gles",
+            "noop"
+          ]
+        },
+        "adapter": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend",
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "display_mode": {
+          "$ref": "#/$defs/display_mode"
+        },
+        "quality_preset": {
+          "$ref": "#/$defs/quality_preset"
+        },
+        "vsync_mode": {
+          "$ref": "#/$defs/vsync_mode"
+        },
+        "master_volume": {
+          "$ref": "#/$defs/master_volume"
+        }
+      },
+      "required": [
+        "display_mode",
+        "quality_preset",
+        "vsync_mode",
+        "master_volume"
+      ],
+      "additionalProperties": false
+    },
+    "ui_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "open_rom"
+              ]
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "display_mode"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/display_mode"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "quality_preset"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/quality_preset"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "vsync_mode"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/vsync_mode"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "master_volume"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/master_volume"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "copy_snapshot"
+              ]
+            },
+            "snapshot": {
+              "$ref": "#/$defs/debug_snapshot"
+            }
+          },
+          "required": [
+            "event",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

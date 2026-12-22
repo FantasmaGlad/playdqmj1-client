@@ -1,4 +1,4 @@
-use playdqmj1_audio::{AudioCommand, AudioPlayer};
+use playdqmj1_audio::{AudioCommand, AudioPlayer, OutputReport};
 use wasm_bindgen::prelude::*;
 
 pub const MAX_FRAMES: usize = 1_024;
@@ -14,12 +14,16 @@ pub struct WorkletPlayer {
 #[wasm_bindgen]
 impl WorkletPlayer {
     #[wasm_bindgen(constructor)]
-    pub fn new(sample_rate: u32) -> Self {
-        Self {
-            player: AudioPlayer::new(sample_rate),
+    pub fn new(sample_rate: u32) -> Result<Self, String> {
+        let player = AudioPlayer::new(sample_rate);
+        if player.sample_rate() != sample_rate {
+            return Err(format!("no sound at {sample_rate} Hz"));
+        }
+        Ok(Self {
+            player,
             buffer: vec![0.0; MAX_FRAMES * 2],
             malformed: 0,
-        }
+        })
     }
 
     pub fn apply(&mut self, tag: u8, payload: Vec<u8>) -> bool {
@@ -27,7 +31,8 @@ impl WorkletPlayer {
             self.malformed = self.malformed.saturating_add(1);
             return false;
         };
-        self.player.apply(command);
+        drop(self.player.apply(command));
+        while self.player.take_retired().is_some() {}
         true
     }
 
@@ -44,6 +49,7 @@ impl WorkletPlayer {
     pub fn report(&self) -> Vec<u32> {
         let mut report = self.player.report();
         report.rejected_commands = report.rejected_commands.saturating_add(self.malformed);
+        report.output = OutputReport::worklet();
         report.to_words().to_vec()
     }
 }

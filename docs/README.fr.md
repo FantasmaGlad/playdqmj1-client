@@ -36,7 +36,7 @@ Jouez dans le navigateur sur [play.dqmj1.wiki](https://play.dqmj1.wiki), ou cons
 cargo install --locked --git \
   https://github.com/FantasmaGlad/playdqmj1-client \
   playdqmj1-native
-playdqmj1-native --rom game.nds
+playdqmj1 game.nds
 ```
 
 Sous Debian et Ubuntu, installez d'abord `libasound2-dev` et `pkg-config`.

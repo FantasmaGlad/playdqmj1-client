@@ -1,9 +1,11 @@
-use playdqmj1_gfx::{Camera, Vec3};
+use playdqmj1_gfx::{Camera, Mat4, ModelId, Vec3};
 
 use crate::clock::DsClock;
-use crate::layout::{ScreenLayout, ViewportRect};
+use crate::display::Display;
 use crate::model_catalog::LoadedModel;
-use crate::renderer::ScreenView;
+use crate::renderer::FrameStats;
+use crate::scene::{Cameras, Instance, Light, Overlays, Scene, SceneParams};
+use crate::session::Session;
 
 pub const ORBIT_RADIANS_PER_SECOND: f32 = 0.45;
 const ORBIT_HEIGHT: f32 = 0.28;
@@ -84,17 +86,69 @@ impl Orbit {
         self.center.to_array()
     }
 
-    pub fn views(&self, layout: ScreenLayout, alpha: f32, out: &mut Vec<ScreenView>) {
-        let view = |rect: ViewportRect, camera: Camera| ScreenView {
-            viewport: rect,
-            view_projection: camera.view_projection(rect.width, rect.height),
-        };
-        out.clear();
-        if let Some(rect) = layout.top {
-            out.push(view(rect, self.top_camera(self.interpolated_angle(alpha))));
+    pub fn cameras(&self, alpha: f32) -> Cameras {
+        Cameras {
+            top: Some(self.top_camera(self.interpolated_angle(alpha))),
+            bottom: Some(self.bottom_camera()),
         }
-        if let Some(rect) = layout.bottom {
-            out.push(view(rect, self.bottom_camera()));
+    }
+}
+
+const TOOL_PARAMS: SceneParams = SceneParams {
+    clear: [0.0; 3],
+    fog: None,
+    lights: [
+        Light {
+            toward: Vec3::new(0.45, 0.85, 0.55),
+            color: [1.0; 3],
+        },
+        Light::OFF,
+        Light::OFF,
+        Light::OFF,
+    ],
+};
+
+#[derive(Debug)]
+pub struct ToolScene {
+    scene: Scene,
+}
+
+impl Default for ToolScene {
+    fn default() -> Self {
+        Self {
+            scene: Scene {
+                instances: Vec::new(),
+                cameras: Cameras::default(),
+                params: TOOL_PARAMS,
+            },
         }
+    }
+}
+
+impl ToolScene {
+    pub fn render(
+        &mut self,
+        display: &mut Display,
+        session: &Session,
+        overlays: Overlays<'_>,
+    ) -> FrameStats {
+        let id = session
+            .model_index()
+            .and_then(|index| u32::try_from(index).ok())
+            .map(|index| ModelId {
+                rom: session.rom_generation(),
+                index,
+            });
+        if let (Some(id), Some(model)) = (id, session.model())
+            && !display.has_model(id)
+        {
+            display.insert_model(id, model);
+        }
+        self.scene.instances.clear();
+        self.scene
+            .instances
+            .extend(id.map(|id| Instance::new(id, Mat4::IDENTITY)));
+        self.scene.cameras = session.orbit.cameras(session.alpha());
+        display.render(&self.scene, *session.settings(), overlays)
     }
 }
