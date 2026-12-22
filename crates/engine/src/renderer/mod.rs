@@ -54,6 +54,7 @@ impl FrameStats {
 #[derive(Debug, Clone, Copy)]
 pub struct WindowFrame<'a> {
     pub window: Window,
+    pub size: (u32, u32),
     pub scene: &'a Scene,
     pub layout: ScreenLayout,
     pub mode: OutputMode,

@@ -47,6 +47,7 @@ impl Renderer {
                     self.present.draw(&mut pass, picture);
                 }
             }
+            set_viewport(&mut pass, ViewportRect::full(frame.size.0, frame.size.1));
             let layer = &self.layers[frame.window.index()];
             stats.overlay_triangles = Some(layer.draw(&mut pass, &self.overlay));
         }
@@ -96,6 +97,8 @@ impl Renderer {
             let samples = scene_pass.spec.samples;
             self.draw_screen(&mut pass, first_slot, view, frame.scene, samples, stats);
         }
+        let spec = scene_pass.spec;
+        set_viewport(&mut pass, ViewportRect::full(spec.width, spec.height));
     }
 
     fn draw_screen(

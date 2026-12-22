@@ -27,6 +27,11 @@ fn a_surface_format_is_never_encoded_without_a_plain_view() {
             direct(TextureFormat::Rgba8Unorm),
         ),
         (
+            &[TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm],
+            true,
+            direct(TextureFormat::Rgba8Unorm),
+        ),
+        (
             &encoded,
             true,
             Some(SurfaceFormat {

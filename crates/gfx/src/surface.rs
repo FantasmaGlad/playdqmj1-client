@@ -78,23 +78,24 @@ pub struct SurfaceFormat {
 }
 
 pub fn select_format(formats: &[wgpu::TextureFormat], can_view: bool) -> Option<SurfaceFormat> {
-    let exposed = |format: &wgpu::TextureFormat| formats.contains(format);
+    let first = |accepted: &[wgpu::TextureFormat]| {
+        let mut formats = formats.iter().copied();
+        formats.find(|format| accepted.contains(format))
+    };
     let direct = |format| SurfaceFormat {
         storage: format,
         view: format,
     };
-    let encoded = ENCODED_FORMATS.into_iter().find(exposed);
-    DS_FORMATS
-        .into_iter()
-        .find(exposed)
+    let encoded = first(&ENCODED_FORMATS)
+        .filter(|_| can_view)
+        .map(|storage| SurfaceFormat {
+            storage,
+            view: storage.remove_srgb_suffix(),
+        });
+    first(&DS_FORMATS)
         .map(direct)
-        .or_else(|| {
-            encoded.filter(|_| can_view).map(|storage| SurfaceFormat {
-                storage,
-                view: storage.remove_srgb_suffix(),
-            })
-        })
-        .or_else(|| exposed(&DEEP_FORMAT).then(|| direct(DEEP_FORMAT)))
+        .or(encoded)
+        .or_else(|| first(&[DEEP_FORMAT]).map(direct))
 }
 
 impl WindowSurface {

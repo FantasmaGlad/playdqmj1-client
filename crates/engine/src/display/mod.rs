@@ -337,6 +337,7 @@ impl Display {
         let (width, height) = surface.size();
         let frame = WindowFrame {
             window,
+            size: (width, height),
             scene,
             layout: screen_layout(display, window, width, height),
             mode,
