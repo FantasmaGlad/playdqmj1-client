@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod context;
+pub mod draw_order;
 pub mod errors;
 pub mod gpu_model;
 pub mod gpu_texture;
@@ -21,8 +22,9 @@ pub use camera::Camera;
 pub use context::{
     AdapterChoice, AdapterSummary, ContextError, GpuContext, SystemDisplay, backend_id,
 };
+pub use draw_order::GpuDraw;
 pub use errors::ErrorQueue;
-pub use gpu_model::{DrawStats, GpuDraw, GpuModel, UpscaleBudget};
+pub use gpu_model::{DrawStats, GpuModel, UpscaleBudget};
 pub use gpu_texture::{GpuTexture, TextureCache, TextureKey, UpscaledKey};
 pub use math::{Mat4, Vec3};
 pub use model::{
