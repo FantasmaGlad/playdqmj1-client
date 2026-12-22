@@ -1,7 +1,5 @@
 use std::rc::Rc;
 
-use wgpu::util::DeviceExt;
-
 use crate::context::GpuContext;
 use crate::gpu_texture::{GpuTexture, TextureCache, TextureKey};
 use crate::model::{
@@ -84,12 +82,14 @@ impl GpuModel {
             return None;
         }
         let buffer = |label, contents: &[u8], usage| {
-            ctx.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
+            let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: contents.len() as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            ctx.queue.write_buffer(&buffer, 0, contents);
+            buffer
         };
         let materials = gpu_materials(ctx, cache, rom, mesh, textures);
         let mut draws = SortedDraws::new(mesh, textures);

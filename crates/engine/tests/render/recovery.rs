@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::{
-    Display, DisplayMode, DisplayState, Recovery, Session, SettingChange, Window, WindowState,
+    Display, DisplayMode, DisplayState, Instance, Overlays, Recovery, Session, SettingChange,
+    Settings, Window, WindowState,
 };
 
-use playdqmj1_gfx::wgpu;
+use playdqmj1_gfx::{Mat4, ModelId, wgpu};
 
-use crate::support::{Fault, Screen, display, draw, source};
+use crate::models::{Quad, RED, camera, model, scene};
+use crate::support::{Fault, Screen, display, draw, picture, source};
 
 const FRAME_MS: f32 = 16.0;
 
@@ -179,6 +181,47 @@ fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), Str
         "{events:?}"
     );
     assert!(events.iter().any(|event| event == "gpu device restored"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_device_lost_at_any_step_of_a_loading_frame_returns_with_the_model() -> Result<(), String> {
+    const ID: ModelId = ModelId { rom: 1, index: 0 };
+    let loaded = model(&[Quad::plain(RED, 31)])?;
+    let mut scene = scene(Some(camera(4.0)), None);
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    for lost_step in 0..3 {
+        let screen = Rc::new(Screen::default());
+        let mut display = display(&screen, (64, 48))?;
+        let mut frames = 0;
+        let mut triangles = None;
+        while frames == 0 || display.state() != DisplayState::Ready || triangles.is_none() {
+            let lose = |step: usize, display: &Display| {
+                let now = frames == 0 && step == lost_step;
+                if now { destroy_device(display) } else { Ok(()) }
+            };
+            display.acquire(FRAME_MS);
+            lose(0, &display)?;
+            if !display.has_model(ID) {
+                display.insert_model(ID, &loaded);
+            }
+            lose(1, &display)?;
+            let stats = display.render(&scene, Settings::default(), Overlays::default());
+            lose(2, &display)?;
+            display.present();
+            triangles = stats
+                .scene
+                .filter(|_| frames > 0)
+                .map(|scene| scene.triangles);
+            frames += 1;
+            assert!(frames < 100, "{lost_step}");
+        }
+        assert_eq!(triangles, Some(2), "{lost_step}");
+        assert_eq!(picture(&display, &screen)?.at(32, 24), [255, 0, 0]);
+        let events = display.take_events();
+        assert!(events.iter().any(|event| event == "gpu device restored"));
+    }
     Ok(())
 }
 
