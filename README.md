@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/icons/codeberg.svg" width="16" height="16" valign="middle" alt="Codeberg">&nbsp;Backup copy: <a href="https://codeberg.org/FantasmaGlad/playdqmj1-client">codeberg.org/FantasmaGlad/playdqmj1-client</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/FantasmaGlad/playdqmj1-client/actions/workflows/ci.yml"><img src="https://github.com/FantasmaGlad/playdqmj1-client/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
 </p>
