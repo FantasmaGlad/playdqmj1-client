@@ -7,12 +7,11 @@ use playdqmj1_audio::{
 use playdqmj1_core::formats::audio::{SDAT_HEADER_LEN, SdatIndex};
 
 use super::Session;
-use crate::diagnostics::{Measure, cause};
+use crate::diagnostics::{Measure, cause, kilobits, measured_percent};
 use crate::rom_store::RomStore;
 
 const MIN_SEQUENCE_BYTES: usize = 64;
 const RATE_WINDOWS_PER_SECOND: u64 = 4;
-const PPM_PER_PERCENT: f32 = 10_000.0;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct RateWindow {
@@ -98,11 +97,11 @@ impl Session {
         self.readings.audio_load_percent = report
             .output
             .load
-            .map(|load| load.mean_ppm as f32 / PPM_PER_PERCENT)
-            .map_err(MeasureGap::id);
+            .map_err(MeasureGap::id)
+            .and_then(|load| measured_percent(load.mean_ppm));
         self.readings.audio_rate_kbit_s = self
             .audio_rates()
-            .map(|rates| rates.source_bits_per_second as f32 / 1000.0);
+            .map(|rates| kilobits(rates.source_bits_per_second));
     }
 
     pub fn audio_rates(&self) -> Measure<AudioRates> {
@@ -176,12 +175,10 @@ impl<'s> SoundArchive<'s> {
     }
 }
 
-pub(super) fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
-    let Ok(SoundArchive { index: sounds, .. }) = SoundArchive::open(store) else {
-        return Vec::new();
-    };
+pub(super) fn playable_sequences(store: &RomStore) -> Result<Vec<(usize, String)>, ExtractError> {
+    let SoundArchive { index: sounds, .. } = SoundArchive::open(store)?;
     let symbols = sounds.sequence_symbols();
-    sounds
+    let playable = sounds
         .sequences()
         .iter()
         .enumerate()
@@ -196,7 +193,8 @@ pub(super) fn playable_sequences(store: &RomStore) -> Vec<(usize, String)> {
                 (index, label)
             })
         })
-        .collect()
+        .collect();
+    Ok(playable)
 }
 
 #[cfg(test)]
@@ -237,8 +235,15 @@ mod tests {
         assert_eq!(session.audio_rates(), Ok(expected));
         assert_eq!(session.readings.audio_rate_kbit_s, Ok(400.0));
         assert_eq!(session.readings.audio_load_percent, Ok(0.5));
-        session.report_audio(played(14_000, 100_000), None);
+        let mut idle = played(14_000, 100_000);
+        idle.output.load = Ok(SynthesisLoad {
+            mean_ppm: 0,
+            max_ppm: 0,
+        });
+        session.report_audio(idle, None);
         assert_eq!(session.audio_rates(), Ok(expected));
+        let load = session.readings.audio_load_percent;
+        assert_eq!(load, Err("below_clock_resolution"));
         session.report_audio(played(500, 0), None);
         assert_eq!(session.audio_rates(), Err("first_window_incomplete"));
         let down = PlayerReport {

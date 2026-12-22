@@ -90,10 +90,18 @@ impl Session {
         let region = region_id(store.index().profile().region);
         let game_code = store.index().header().game_code_str().to_owned();
         let files = store.entries().len();
-        let sequences = playable_sequences(&store);
-        if sequences.is_empty() {
-            self.log.push(NO_SEQUENCE);
-        }
+        let sequences = match playable_sequences(&store) {
+            Ok(sequences) => {
+                if sequences.is_empty() {
+                    self.log.push(NO_SEQUENCE);
+                }
+                sequences
+            }
+            Err(err) => {
+                self.log.push(format!("sound archive rejected: {err}"));
+                Vec::new()
+            }
+        };
         self.rom = RomState {
             region: Some(region),
             title: format!("{region} {game_code}"),
@@ -275,7 +283,12 @@ mod tests {
         session.finish_loading();
         assert!(!session.select_sequence(0));
         let lines: Vec<&str> = session.log.lines().collect();
-        assert_eq!(lines, [NO_SEQUENCE]);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("sound archive rejected: "),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("truncated"), "{lines:?}");
         Ok(())
     }
 
