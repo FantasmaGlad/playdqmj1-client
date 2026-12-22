@@ -1,3 +1,5 @@
+mod overlay;
+
 use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -15,7 +17,7 @@ fn finish<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
-fn software() -> Result<GpuContext, String> {
+pub fn software() -> Result<GpuContext, String> {
     let request =
         GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
     finish(request).map_err(|err| err.to_string())
