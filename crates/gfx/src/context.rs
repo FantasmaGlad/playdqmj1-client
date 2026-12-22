@@ -44,6 +44,21 @@ impl core::fmt::Display for ContextError {
 
 impl core::error::Error for ContextError {}
 
+fn watch(device: &wgpu::Device) -> (ErrorQueue, Arc<AtomicBool>) {
+    let errors = ErrorQueue::default();
+    let lost = Arc::new(AtomicBool::new(false));
+    let (losses, flag) = (errors.clone(), Arc::clone(&lost));
+    device.set_device_lost_callback(move |reason, message| {
+        flag.store(true, Ordering::Release);
+        losses.push(format!("gpu device lost: {reason:?} {message}"));
+    });
+    let uncaptured = errors.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        uncaptured.push(format!("gpu error: {error}"));
+    }));
+    (errors, lost)
+}
+
 impl GpuContext {
     pub fn new_instance() -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
@@ -85,14 +100,7 @@ impl GpuContext {
             })
             .await
             .map_err(|err| ContextError::Device(err.to_string()))?;
-        let lost = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&lost);
-        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
-        let errors = ErrorQueue::default();
-        let uncaptured = errors.clone();
-        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            uncaptured.push(format!("gpu error: {error}"));
-        }));
+        let (errors, lost) = watch(&device);
         Ok(Self {
             instance,
             adapter,
@@ -105,6 +113,13 @@ impl GpuContext {
             errors,
             lost,
         })
+    }
+
+    pub fn poll_lost(&self) -> bool {
+        if let Err(err) = self.device.poll(wgpu::PollType::Poll) {
+            self.errors.push(format!("gpu poll failed: {err}"));
+        }
+        self.is_lost()
     }
 
     pub fn is_lost(&self) -> bool {

@@ -1,10 +1,12 @@
 use core::fmt;
 
 use playdqmj1_gfx::{
-    AdapterChoice, GpuContext, MaskImage, OverlayVertex, SurfaceCounters, Swapchain, WindowSurface,
+    AdapterChoice, AdapterSummary, GpuContext, MaskImage, OverlayVertex, SurfaceCounters,
+    Swapchain, WindowSurface,
 };
 
-use crate::diagnostics::{GpuMemoryStats, GpuReport};
+use crate::device::{DeviceRecovery, OpenedDevice, open_device};
+use crate::diagnostics::{GpuMemoryStats, GpuReport, Reading, cause};
 use crate::layout::{Window, screen_layout};
 use crate::renderer::{FrameStats, Renderer, ScreenView, TOOL_SCENE, WindowFrame};
 use crate::session::Session;
@@ -36,13 +38,32 @@ pub struct DisplayConfig {
     pub unlocked: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayState {
+    Ready,
+    DeviceRecovering,
+    DeviceAbandoned,
+}
+
+impl DisplayState {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::DeviceRecovering => "device_recovering",
+            Self::DeviceAbandoned => "device_abandoned",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Display {
-    pub renderer: Renderer,
+    renderer: Option<Renderer>,
+    device: DeviceRecovery,
+    atlas: MaskImage,
+    config: DisplayConfig,
     main: WindowSlot,
     secondary: WindowSlot,
     views: Vec<ScreenView>,
-    unlocked: bool,
     scene_revision: Option<u32>,
     events: Vec<String>,
 }
@@ -54,26 +75,45 @@ impl Display {
         config: DisplayConfig,
         atlas: &MaskImage,
     ) -> Result<Self, DisplayError> {
-        let instance = GpuContext::new_instance();
-        let swapchain = source.open(&instance)?;
-        let request =
-            GpuContext::request_adapter(instance, swapchain.window_surface(), config.adapter);
-        let ctx = request
-            .await
-            .map_err(|err| DisplayError::Context(err.to_string()))?;
-        let surface = configure(&ctx, swapchain, size, config.unlocked)?;
-        let renderer = Renderer::new(ctx, surface.format(), atlas);
+        let opened = open_device(source.clone(), config.adapter).await?;
+        let surface = configure(&opened.ctx, opened.swapchain, size, config.unlocked)?;
+        let renderer = Renderer::new(opened.ctx, surface.format(), atlas);
         let mut main = WindowSlot::default();
         main.attach(source, size, surface);
         Ok(Self {
-            renderer,
+            renderer: Some(renderer),
+            device: DeviceRecovery::default(),
+            atlas: atlas.clone(),
+            config,
             main,
             secondary: WindowSlot::default(),
             views: Vec::with_capacity(2),
-            unlocked: config.unlocked,
             scene_revision: None,
             events: Vec::new(),
         })
+    }
+
+    pub const fn state(&self) -> DisplayState {
+        if self.renderer.is_some() {
+            DisplayState::Ready
+        } else if self.device.is_exhausted() {
+            DisplayState::DeviceAbandoned
+        } else {
+            DisplayState::DeviceRecovering
+        }
+    }
+
+    pub fn adapter(&self) -> Option<&AdapterSummary> {
+        self.context().map(|ctx| &ctx.summary)
+    }
+
+    pub fn context(&self) -> Option<&GpuContext> {
+        self.renderer.as_ref().map(|renderer| &renderer.ctx)
+    }
+
+    pub fn gpu_ms(&self) -> Reading {
+        let renderer = self.renderer.as_ref().ok_or(cause::NO_SURFACE)?;
+        renderer.gpu_ms().ok_or(renderer.timing_state().id())
     }
 
     pub fn attach(
@@ -82,7 +122,11 @@ impl Display {
         source: SurfaceSource,
         size: (u32, u32),
     ) -> Result<(), DisplayError> {
-        let surface = open_surface(&self.renderer, &source, size, self.unlocked)?;
+        let renderer = self
+            .renderer
+            .as_ref()
+            .ok_or(DisplayError::Unsupported("the gpu device is lost"))?;
+        let surface = open_surface(renderer, &source, size, self.config.unlocked)?;
         self.slot_mut(window).attach(source, size, surface);
         Ok(())
     }
@@ -100,19 +144,25 @@ impl Display {
     }
 
     pub fn resize(&mut self, window: Window, width: u32, height: u32) {
+        if self.device.is_exhausted() {
+            self.device.reset();
+        }
+        let ctx = self.renderer.as_ref().map(|renderer| &renderer.ctx);
         let slot = match window {
             Window::Main => &mut self.main,
             Window::Secondary => &mut self.secondary,
         };
-        slot.resize(&self.renderer.ctx, width, height);
+        slot.resize(ctx, width, height);
     }
 
     pub fn set_unlocked(&mut self, unlocked: bool) {
-        self.unlocked = unlocked;
-        let ctx = &self.renderer.ctx;
+        self.config.unlocked = unlocked;
+        let Some(renderer) = self.renderer.as_ref() else {
+            return;
+        };
         for slot in [&mut self.main, &mut self.secondary] {
             if let Some(surface) = slot.surface_mut() {
-                surface.set_unlocked(ctx, unlocked);
+                surface.set_unlocked(&renderer.ctx, unlocked);
             }
         }
     }
@@ -120,21 +170,27 @@ impl Display {
     pub fn sync(&mut self, session: &Session) {
         let settings = session.settings();
         let unlocked = settings.vsync == VsyncMode::Unlocked;
-        if unlocked != self.unlocked {
+        if unlocked != self.config.unlocked {
             self.set_unlocked(unlocked);
         }
         if settings.display != DisplayMode::DualWindow {
             self.secondary.detach();
         }
         let revision = session.scene_revision();
-        if self.scene_revision != Some(revision) {
-            self.renderer.set_model(session.model(), session.filter());
+        if self.scene_revision != Some(revision)
+            && let Some(renderer) = self.renderer.as_mut()
+        {
+            renderer.set_model(session.model(), session.filter());
             self.scene_revision = Some(revision);
         }
     }
 
     pub fn acquire(&mut self, elapsed_ms: f32) {
-        let (renderer, unlocked) = (&self.renderer, self.unlocked);
+        self.watch_device(elapsed_ms);
+        let Some(renderer) = self.renderer.as_ref() else {
+            return;
+        };
+        let unlocked = self.config.unlocked;
         for (window, slot) in [
             (Window::Main, &mut self.main),
             (Window::Secondary, &mut self.secondary),
@@ -144,6 +200,57 @@ impl Display {
             });
             slot.acquire(&renderer.ctx, window, &mut self.events);
         }
+    }
+
+    fn watch_device(&mut self, elapsed_ms: f32) {
+        if self
+            .renderer
+            .as_ref()
+            .is_some_and(|renderer| renderer.ctx.poll_lost())
+        {
+            self.drop_device();
+        }
+        if self.renderer.is_some() {
+            return;
+        }
+        let (main, adapter) = (&self.main, self.config.adapter);
+        let opened = self.device.progress(elapsed_ms, || {
+            let source = main.source()?.clone();
+            Some(Box::pin(open_device(source, adapter)))
+        });
+        match opened.map(|result| result.and_then(|opened| self.install(opened))) {
+            None => {}
+            Some(Ok(())) => self.events.push(String::from("gpu device restored")),
+            Some(Err(err)) => self.fail_device(&err.to_string()),
+        }
+    }
+
+    fn drop_device(&mut self) {
+        self.main.suspend();
+        self.secondary.suspend();
+        if let Some(renderer) = self.renderer.take() {
+            renderer.ctx.errors.drain(&mut self.events);
+        }
+        self.scene_revision = None;
+        self.fail_device("lost");
+    }
+
+    fn fail_device(&mut self, cause: &str) {
+        self.device.fail();
+        let next = if self.device.is_exhausted() {
+            "abandoned until a window is resized"
+        } else {
+            "retrying"
+        };
+        self.events.push(format!("gpu device: {cause}, {next}"));
+    }
+
+    fn install(&mut self, opened: OpenedDevice) -> Result<(), DisplayError> {
+        let size = self.main.size().unwrap_or_default();
+        let surface = configure(&opened.ctx, opened.swapchain, size, self.config.unlocked)?;
+        self.renderer = Some(Renderer::new(opened.ctx, surface.format(), &self.atlas));
+        self.main.restore(surface);
+        Ok(())
     }
 
     pub fn render(&mut self, session: &Session, overlay: &[OverlayVertex]) -> FrameStats {
@@ -178,19 +285,22 @@ impl Display {
             params: &TOOL_SCENE,
             overlay,
         };
-        let stats = self
-            .renderer
-            .render(surface, &frame, window == Window::Main)?;
+        let renderer = self.renderer.as_mut()?;
+        let stats = renderer.render(surface, &frame, window == Window::Main)?;
         slot.presented();
+        self.device.reset();
         Some(stats)
     }
 
     pub fn take_events(&mut self) -> Vec<String> {
-        self.renderer.ctx.errors.drain(&mut self.events);
+        if let Some(renderer) = self.renderer.as_ref() {
+            renderer.ctx.errors.drain(&mut self.events);
+        }
         core::mem::take(&mut self.events)
     }
 
-    pub fn report(&self) -> GpuReport {
+    pub fn report(&self) -> Option<GpuReport> {
+        let renderer = self.renderer.as_ref()?;
         let surfaces: Vec<&WindowSurface> = [self.main.surface(), self.secondary.surface()]
             .into_iter()
             .flatten()
@@ -201,19 +311,19 @@ impl Display {
                 skipped: acc.skipped + s.counters.skipped,
                 reconfigured: acc.reconfigured + s.counters.reconfigured,
             });
-        let (textures, allocated_bytes) = self.renderer.memory(&surfaces);
-        let summary = &self.renderer.ctx.summary;
-        GpuReport {
+        let (textures, allocated_bytes) = renderer.memory(&surfaces);
+        let summary = &renderer.ctx.summary;
+        Some(GpuReport {
             backend: summary.backend.clone(),
             adapter: summary.name.clone(),
-            gpu_ms: self.renderer.gpu_ms(),
-            timing: self.renderer.timing_state().id(),
+            gpu_ms: renderer.gpu_ms(),
+            timing: renderer.timing_state().id(),
             memory: GpuMemoryStats {
                 textures,
                 allocated_bytes,
             },
             counters,
-        }
+        })
     }
 
     const fn slot(&self, window: Window) -> &WindowSlot {

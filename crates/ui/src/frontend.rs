@@ -119,9 +119,7 @@ impl Frontend {
         for event in display.take_events() {
             self.session.log.push(event);
         }
-        let renderer = &display.renderer;
-        let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
-        self.end_frame(timing, size, stats, gpu_ms);
+        self.end_frame(timing, size, stats, display.gpu_ms());
         stats
     }
 

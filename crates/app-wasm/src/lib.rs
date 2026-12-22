@@ -217,8 +217,10 @@ impl PlayDqmj1Session {
         )
         .await
         .map_err(js_error)?;
-        let summary = &display.renderer.ctx.summary;
-        let json = gpu_json(&summary.backend, &summary.name);
+        let json = display
+            .adapter()
+            .map(|summary| gpu_json(&summary.backend, &summary.name))
+            .ok_or_else(|| js_error("gpu not initialized"))?;
         self.display = Some(display);
         Ok(json)
     }
@@ -267,7 +269,7 @@ impl PlayDqmj1Session {
 
 fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
     PlatformReport {
-        gpu: Some(display.report()),
+        gpu: display.report(),
         ..platform_report_without_display(surface)
     }
 }

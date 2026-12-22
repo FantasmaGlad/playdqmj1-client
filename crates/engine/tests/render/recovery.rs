@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::{
-    Display, DisplayMode, Recovery, Session, SettingChange, Window, WindowState,
+    Display, DisplayMode, DisplayState, Recovery, Session, SettingChange, Window, WindowState,
 };
 
 use crate::support::{Fault, Screen, display, source};
@@ -118,7 +118,8 @@ fn an_outdated_surface_is_configured_again_in_the_same_frame() -> Result<(), Str
     let (mut display, session, screens) = dual_window()?;
     screens[0].faults.borrow_mut().push_back(Fault::Outdated);
     assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
-    assert_eq!(display.report().counters.reconfigured, 1);
+    let report = display.report().ok_or("report")?;
+    assert_eq!(report.counters.reconfigured, 1);
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
 }
@@ -137,5 +138,59 @@ fn a_window_without_area_is_not_drawn() -> Result<(), String> {
     let stats = display.render(&session, &[]);
     assert_eq!(stats.overlay_triangles, Some(0));
     assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), String> {
+    let (mut display, session, screens) = dual_window()?;
+    frame(&mut display, &session);
+    screens[0].refused_openings.set(2);
+    display.context().ok_or("device")?.device.destroy();
+    let mut frames = 0;
+    while display.state() == DisplayState::Ready {
+        display.acquire(FRAME_MS);
+        frames += 1;
+        assert!(frames < 1_000, "the loss is never seen");
+    }
+    assert_eq!(display.state(), DisplayState::DeviceRecovering);
+    assert_eq!(display.report(), None);
+    assert_eq!(display.render(&session, &[]).overlay_triangles, None);
+    let mut frames = 0;
+    while display.state() != DisplayState::Ready {
+        frame(&mut display, &session);
+        frames += 1;
+        assert!(frames < 100);
+    }
+    assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
+    assert!(display.adapter().is_some());
+    let events = display.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.starts_with("gpu device lost: ")),
+        "{events:?}"
+    );
+    assert!(events.iter().any(|event| event == "gpu device restored"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_device_that_never_returns_is_abandoned_until_a_window_is_resized() -> Result<(), String> {
+    let (mut display, session, screens) = dual_window()?;
+    screens[0].refused_openings.set(u32::MAX);
+    display.context().ok_or("device")?.device.destroy();
+    while display.state() != DisplayState::DeviceAbandoned {
+        display.acquire(5_000.0);
+        assert!(screens[0].openings.get() < 100);
+    }
+    let openings = screens[0].openings.get();
+    display.acquire(60_000.0);
+    assert_eq!(screens[0].openings.get(), openings);
+    screens[0].refused_openings.set(0);
+    display.resize(Window::Main, 64, 48);
+    assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
     Ok(())
 }

@@ -293,7 +293,7 @@ fn surface_stats(window: &Window) -> SurfaceStats {
 
 fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
     PlatformReport {
-        gpu: Some(display.report()),
+        gpu: display.report(),
         ..platform_report_without_display(surface)
     }
 }

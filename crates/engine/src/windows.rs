@@ -63,6 +63,22 @@ impl WindowSlot {
         self.0 = None;
     }
 
+    pub fn suspend(&mut self) {
+        if let Some(attached) = self.0.as_mut() {
+            attached.surface = None;
+        }
+    }
+
+    pub fn restore(&mut self, surface: WindowSurface) {
+        if let Some(attached) = self.0.as_mut() {
+            attached.surface = Some(surface);
+        }
+    }
+
+    pub fn source(&self) -> Option<&SurfaceSource> {
+        self.0.as_ref().map(|attached| &attached.source)
+    }
+
     pub fn state(&self) -> WindowState {
         match &self.0 {
             None => WindowState::Detached,
@@ -84,15 +100,15 @@ impl WindowSlot {
         self.0.as_mut()?.surface.as_mut()
     }
 
-    pub fn resize(&mut self, ctx: &GpuContext, width: u32, height: u32) {
+    pub fn resize(&mut self, ctx: Option<&GpuContext>, width: u32, height: u32) {
         let Some(attached) = self.0.as_mut() else {
             return;
         };
         attached.size = (width, height);
-        match attached.surface.as_mut() {
-            Some(surface) => surface.resize(ctx, width, height),
-            None if attached.recovery.is_exhausted() => attached.recovery.reset(),
-            None => {}
+        if let (Some(surface), Some(ctx)) = (attached.surface.as_mut(), ctx) {
+            surface.resize(ctx, width, height);
+        } else if attached.recovery.is_exhausted() {
+            attached.recovery.reset();
         }
     }
 

@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod contract;
+pub mod device;
 pub mod diagnostics;
 pub mod display;
 pub mod input;
@@ -14,7 +15,7 @@ pub mod tool_scene;
 pub mod windows;
 
 pub use clock::{DsClock, FrameSteps};
-pub use display::{Display, DisplayConfig, DisplayError};
+pub use display::{Display, DisplayConfig, DisplayError, DisplayState};
 pub use input::Key;
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
