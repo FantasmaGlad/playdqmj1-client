@@ -4,6 +4,8 @@ use playdqmj1_engine::{
     Display, DisplayMode, DisplayState, Recovery, Session, SettingChange, Window, WindowState,
 };
 
+use playdqmj1_gfx::wgpu;
+
 use crate::support::{Fault, Screen, display, source};
 
 const FRAME_MS: f32 = 16.0;
@@ -24,6 +26,15 @@ fn frame(display: &mut Display, session: &Session) -> [WindowState; 2] {
     let states = Window::ALL.map(|window| display.window_state(window));
     display.render(session, &[]);
     states
+}
+
+fn destroy_device(display: &Display) -> Result<(), String> {
+    let device = &display.context().ok_or("device")?.device;
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|err| err.to_string())?;
+    device.destroy();
+    Ok(())
 }
 
 #[test]
@@ -147,13 +158,8 @@ fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), Str
     let (mut display, session, screens) = dual_window()?;
     frame(&mut display, &session);
     screens[0].refused_openings.set(2);
-    display.context().ok_or("device")?.device.destroy();
-    let mut frames = 0;
-    while display.state() == DisplayState::Ready {
-        display.acquire(FRAME_MS);
-        frames += 1;
-        assert!(frames < 1_000, "the loss is never seen");
-    }
+    destroy_device(&display)?;
+    display.acquire(FRAME_MS);
     assert_eq!(display.state(), DisplayState::DeviceRecovering);
     assert_eq!(display.report(), None);
     assert_eq!(display.render(&session, &[]).overlay_triangles, None);
@@ -181,7 +187,7 @@ fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), Str
 fn a_device_that_never_returns_is_abandoned_until_a_window_is_resized() -> Result<(), String> {
     let (mut display, session, screens) = dual_window()?;
     screens[0].refused_openings.set(u32::MAX);
-    display.context().ok_or("device")?.device.destroy();
+    destroy_device(&display)?;
     while display.state() != DisplayState::DeviceAbandoned {
         display.acquire(5_000.0);
         assert!(screens[0].openings.get() < 100);
