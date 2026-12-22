@@ -216,6 +216,8 @@ jobs:
           .github/scripts/package-test.sh
           .github/scripts/release-tag-test.sh
           .github/scripts/publication-test.sh
+      - name: Test the copy to Codeberg
+        run: .github/scripts/mirror-test.sh
 
   codeql:
     name: CodeQL (${{ matrix.language }})
