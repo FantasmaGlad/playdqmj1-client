@@ -28,6 +28,12 @@ pub struct GpuDraw {
     pub indices: core::ops::Range<u32>,
 }
 
+impl GpuDraw {
+    const fn state(&self) -> (PipelineKey, usize) {
+        (self.key, self.material)
+    }
+}
+
 #[derive(Debug)]
 struct GpuMaterial {
     key: Option<TextureKey>,
@@ -86,35 +92,17 @@ impl GpuModel {
                     usage,
                 })
         };
-        let texture_of = |index: usize| textures.get(index).and_then(Option::as_ref);
-        let materials = (0..=mesh.materials.len())
-            .map(|index| {
-                let texture = cache.get(ctx, rom, texture_of(index));
-                let key = texture_of(index).map(|texture| TextureKey {
-                    rom,
-                    id: texture.id,
-                });
-                GpuMaterial::new(mesh.materials.get(index), key, texture)
-            })
-            .collect();
-        let (opaque, translucent) = gpu_draws(mesh, |material| {
-            texture_of(material).is_some_and(|texture| texture.partial_alpha)
-        });
+        let materials = gpu_materials(ctx, cache, rom, mesh, textures);
+        let mut draws = SortedDraws::new(mesh, textures);
+        let (indices, index_format) = draws.pack_indices(&mesh.indices);
         Some(Self {
             vertices: buffer(
                 "ds_vertices",
                 bytemuck::cast_slice(&mesh.vertices),
                 wgpu::BufferUsages::VERTEX,
             ),
-            indices: buffer(
-                "ds_indices",
-                &padded(mesh.indices.as_bytes()),
-                wgpu::BufferUsages::INDEX,
-            ),
-            index_format: match mesh.indices {
-                IndexData::U16(_) => wgpu::IndexFormat::Uint16,
-                IndexData::U32(_) => wgpu::IndexFormat::Uint32,
-            },
+            indices: buffer("ds_indices", &padded(indices), wgpu::BufferUsages::INDEX),
+            index_format,
             uniforms: buffer(
                 "ds_materials",
                 &material_bytes(mesh),
@@ -123,8 +111,8 @@ impl GpuModel {
             materials,
             groups: Vec::new(),
             filter: None,
-            opaque,
-            translucent,
+            opaque: draws.opaque,
+            translucent: draws.translucent,
             skeleton: mesh.skeleton.clone(),
         })
     }
@@ -240,39 +228,123 @@ fn material_bytes(mesh: &ModelMesh) -> Vec<u8> {
     bytes
 }
 
-fn gpu_draws(
+fn gpu_materials(
+    ctx: &GpuContext,
+    cache: &mut TextureCache,
+    rom: u32,
     mesh: &ModelMesh,
-    partial_alpha: impl Fn(usize) -> bool,
-) -> (Vec<GpuDraw>, Vec<GpuDraw>) {
-    let mut opaque = Vec::new();
-    let mut translucent = Vec::new();
-    for draw in mesh.draws.iter().filter(|draw| mesh.is_drawn(draw)) {
-        let entry = |phase| gpu_draw(mesh, draw, phase);
-        let translucent_polygon = mesh.material(draw).is_some_and(|m| m.alpha < OPAQUE_ALPHA);
-        if translucent_polygon {
-            translucent.push(entry(Phase::Blended));
-        } else if draw.material.is_some_and(|m| partial_alpha(usize::from(m))) {
-            translucent.extend([entry(Phase::Solid), entry(Phase::Blended)]);
-        } else {
-            opaque.push(entry(Phase::Opaque));
-        }
-    }
-    (opaque, translucent)
+    textures: &[Option<MaterialTexture>],
+) -> Vec<GpuMaterial> {
+    let texture_of = |index: usize| textures.get(index).and_then(Option::as_ref);
+    (0..=mesh.materials.len())
+        .map(|index| {
+            let texture = cache.get(ctx, rom, texture_of(index));
+            let key = texture_of(index).map(|texture| TextureKey {
+                rom,
+                id: texture.id,
+            });
+            GpuMaterial::new(mesh.materials.get(index), key, texture)
+        })
+        .collect()
 }
 
-fn gpu_draw(mesh: &ModelMesh, draw: &Draw, phase: Phase) -> GpuDraw {
+#[derive(Debug, Default)]
+struct SortedDraws {
+    opaque: Vec<GpuDraw>,
+    translucent: Vec<GpuDraw>,
+}
+
+impl SortedDraws {
+    fn new(mesh: &ModelMesh, textures: &[Option<MaterialTexture>]) -> Self {
+        let first_alike = first_alike(mesh, textures);
+        let texture_of = |index: u8| textures.get(usize::from(index)).and_then(Option::as_ref);
+        let mut draws = Self::default();
+        for draw in mesh.draws.iter().filter(|draw| mesh.is_drawn(draw)) {
+            let material = draw
+                .material
+                .and_then(|index| first_alike.get(usize::from(index)).copied())
+                .unwrap_or(mesh.materials.len());
+            let entry = |phase| gpu_draw(mesh, draw, phase, material);
+            if mesh.material(draw).is_some_and(|m| m.alpha < OPAQUE_ALPHA) {
+                draws.translucent.push(entry(Phase::Blended));
+            } else if draw
+                .material
+                .and_then(texture_of)
+                .is_some_and(|texture| texture.partial_alpha)
+            {
+                let phases = [Phase::Solid, Phase::Blended];
+                draws.translucent.extend(phases.map(entry));
+            } else {
+                draws.opaque.push(entry(Phase::Opaque));
+            }
+        }
+        draws.opaque.sort_by_key(GpuDraw::state);
+        draws
+    }
+
+    fn pack_indices(&mut self, indices: &IndexData) -> (Vec<u8>, wgpu::IndexFormat) {
+        match indices {
+            IndexData::U16(indices) => (
+                bytemuck::cast_slice(&self.pack(indices)).to_vec(),
+                wgpu::IndexFormat::Uint16,
+            ),
+            IndexData::U32(indices) => (
+                bytemuck::cast_slice(&self.pack(indices)).to_vec(),
+                wgpu::IndexFormat::Uint32,
+            ),
+        }
+    }
+
+    fn pack<T: Copy>(&mut self, indices: &[T]) -> Vec<T> {
+        let mut packed = Vec::with_capacity(indices.len());
+        for list in [&mut self.opaque, &mut self.translucent] {
+            let mut merged: Vec<GpuDraw> = Vec::with_capacity(list.len());
+            for mut draw in list.drain(..) {
+                let start = packed.len() as u32;
+                let range = draw.indices.start as usize..draw.indices.end as usize;
+                packed.extend_from_slice(&indices[range]);
+                draw.indices = start..packed.len() as u32;
+                match merged.last_mut() {
+                    Some(last) if last.state() == draw.state() => {
+                        last.indices.end = draw.indices.end;
+                    }
+                    _ => merged.push(draw),
+                }
+            }
+            *list = merged;
+        }
+        packed
+    }
+}
+
+fn first_alike(mesh: &ModelMesh, textures: &[Option<MaterialTexture>]) -> Vec<usize> {
+    let bound = |index: usize| {
+        let material = &mesh.materials[index];
+        (
+            textures.get(index).and_then(Option::as_ref).map(|t| t.id),
+            (material.address_s, material.address_t),
+            MaterialUniforms::new(Some(material)),
+        )
+    };
+    let all: Vec<_> = (0..mesh.materials.len()).map(bound).collect();
+    all.iter()
+        .enumerate()
+        .map(|(index, one)| all.iter().position(|other| other == one).unwrap_or(index))
+        .collect()
+}
+
+fn gpu_draw(mesh: &ModelMesh, draw: &Draw, phase: Phase, material: usize) -> GpuDraw {
     GpuDraw {
         key: PipelineKey {
             cull: mesh.material(draw).map_or(CullMode::None, |m| m.cull),
             phase,
         },
-        material: draw.material.map_or(mesh.materials.len(), usize::from),
+        material,
         indices: draw.indices.clone(),
     }
 }
 
-fn padded(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    out.resize(bytes.len().next_multiple_of(4), 0);
-    out
+fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes
 }

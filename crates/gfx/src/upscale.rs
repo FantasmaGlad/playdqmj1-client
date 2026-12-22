@@ -39,21 +39,7 @@ impl Upscaler {
             .unwrap_or(1);
         let (width, height) = (source.width * factor, source.height * factor);
         let levels = width.max(height).ilog2() + 1;
-        let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("ds_texture_upscaled"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: COLOR_TEXTURE_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let texture = mipmapped(&ctx.device, (width, height), levels);
         let level = |level| {
             texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
@@ -83,6 +69,24 @@ impl Upscaler {
                 * COLOR_TEXEL_BYTES,
         }
     }
+}
+
+fn mipmapped(device: &wgpu::Device, size: (u32, u32), levels: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ds_texture_upscaled"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: COLOR_TEXTURE_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
 fn fill(

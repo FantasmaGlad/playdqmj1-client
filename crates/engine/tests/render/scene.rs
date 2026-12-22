@@ -168,3 +168,26 @@ fn models_left_unused_make_room_for_the_ones_on_screen() -> Result<(), String> {
     assert!(!display.has_model(id(1)));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn opaque_draws_of_one_material_become_a_single_call() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), (16, 16))?;
+    let colors = [RED, WHITE, RED, WHITE, RED];
+    let mut loaded = model(&colors.map(|color| Quad::plain(color, 31)))?;
+    for (index, draw) in (0..).zip(&mut loaded.mesh.draws) {
+        draw.material = Some(index % 2);
+    }
+    display.insert_model(id(0), &loaded);
+    let mut scene = scene(Some(camera(4.0)), None);
+    scene.instances.push(Instance::new(id(0), Mat4::IDENTITY));
+    let stats = frame(&mut display, &scene, DisplayMode::Adaptive);
+    assert_eq!(
+        stats.scene,
+        Some(DrawStats {
+            draw_calls: 2,
+            triangles: 10
+        })
+    );
+    Ok(())
+}

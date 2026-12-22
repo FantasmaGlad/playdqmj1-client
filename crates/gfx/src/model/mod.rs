@@ -61,13 +61,6 @@ impl IndexData {
             Self::U32(v) => v[index as usize] as usize,
         }
     }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::U16(v) => bytemuck::cast_slice(v),
-            Self::U32(v) => bytemuck::cast_slice(v),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
