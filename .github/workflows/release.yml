@@ -113,6 +113,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      checksums: ${{ steps.files.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,9 +124,13 @@ jobs:
           name: attested
           path: dist
       - name: Check the list and the attestations, write SHA256SUMS
+        id: files
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/verify-release.sh dist "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        run: |
+          set -euo pipefail
+          .github/scripts/verify-release.sh dist "$GITHUB_REF_NAME" "$GITHUB_SHA"
+          echo "checksums=$(sha256sum < dist/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified
@@ -190,4 +196,5 @@ jobs:
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/draft-release.sh dist "$GITHUB_REF_NAME" .github/release/notes.md
+          CHECKSUMS: ${{ needs.verify.outputs.checksums }}
+        run: .github/scripts/draft-release.sh dist "$GITHUB_REF_NAME" .github/release/notes.md "$CHECKSUMS"

@@ -20,7 +20,8 @@ sudo apt install ./playdqmj1_amd64.deb
 sudo dnf install ./playdqmj1.x86_64.rpm
 sudo zypper install --allow-unsigned-rpm ./playdqmj1.x86_64.rpm
 sudo pacman -U ./playdqmj1-x86_64.pkg.tar.zst
-tar -xzf playdqmj1-linux-x86_64.tar.gz && playdqmj1-linux-x86_64/bin/playdqmj1
+tar -xzf playdqmj1-linux-x86_64.tar.gz
+playdqmj1-linux-x86_64/bin/playdqmj1
 ```
 
 On Windows, the installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\PlayDQMJ1`. `/S` installs without a window, and `uninstall.exe /S` in that folder removes the client the same way. Both keep the settings in `%APPDATA%\PlayDQMJ1` and end with code 0, or 2 when they are refused, for example while the client runs.
@@ -31,17 +32,31 @@ The Windows and macOS files carry no publisher signature, so the first launch as
 
 ## Verification
 
-The primary fingerprint of the release key is `7AF3AFFCF7102D5D244F1D6F73F4573A6E278260`.
-
 ```bash
-base=https://github.com/@REPOSITORY@/releases/download/v@VERSION@
+repo=@REPOSITORY@
+tag=v@VERSION@
 file=playdqmj1-linux-x86_64.tar.gz
-curl -fsSLO "$base/$file" -O "$base/$file.sigstore.json" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.asc"
-curl -fsSL https://raw.githubusercontent.com/@REPOSITORY@/main/.github/release/playdqmj1-release-key.asc | gpg --import
-gpg --verify SHA256SUMS.asc SHA256SUMS
-sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify "$file" --bundle "$file.sigstore.json" --repo @REPOSITORY@ \
-  --cert-identity "https://github.com/@REPOSITORY@/.github/workflows/release.yml@refs/tags/v@VERSION@"
+base=https://github.com/$repo/releases/download/$tag
+for name in "$file" "$file.sigstore.json" SHA256SUMS SHA256SUMS.asc; do
+  curl -fsSLO "$base/$name"
+done
+curl -fsSLO https://security.dqmj1.wiki/release.asc
+gpg --show-keys release.asc
 ```
 
-`gpg --verify` must print `Good signature` and the fingerprint above.
+The last command must show the primary fingerprint of the release key, also given at [security.dqmj1.wiki](https://security.dqmj1.wiki): compare them.
+
+`7AF3 AFFC F710 2D5D 244F  1D6F 73F4 573A 6E27 8260`
+
+Then check the signature with this key alone, the checksum and the provenance:
+
+```bash
+workflow=https://github.com/$repo/.github/workflows/release.yml
+gpg --dearmor < release.asc > release.gpg &&
+  gpgv --keyring ./release.gpg SHA256SUMS.asc SHA256SUMS &&
+  sha256sum --check --ignore-missing SHA256SUMS &&
+  gh attestation verify "$file" --bundle "$file.sigstore.json" \
+    --repo "$repo" --cert-identity "$workflow@refs/tags/$tag"
+```
+
+Each command runs only when the one before succeeds. The file is verified when the last one succeeds.
