@@ -5,6 +5,12 @@ use playdqmj1_audio::{MeasureGap, OutputFault};
 pub type Measure<T> = Result<T, &'static str>;
 pub type Reading = Measure<f32>;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GpuReading {
+    pub ms: Reading,
+    pub sample: u64,
+}
+
 pub mod cause {
     use super::{MeasureGap, OutputFault};
 

@@ -1,3 +1,4 @@
+use crate::diagnostics::measure::GpuReading;
 use crate::settings::{SettingKind, Settings};
 
 pub const SETTLE_FRAMES: u32 = 30;
@@ -29,7 +30,7 @@ pub struct FrameCost {
     pub frame_index: u64,
     pub dt_ms: f32,
     pub cpu_ms: f32,
-    pub gpu_ms: Option<f32>,
+    pub gpu: GpuReading,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +46,7 @@ pub struct CostTable {
     entries: [Option<OptionCost>; CONFIGURATIONS],
     conditions: CostConditions,
     active: Option<ActiveConfiguration>,
-    last_gpu_ms: Option<f32>,
+    last_gpu_sample: u64,
 }
 
 impl Default for CostTable {
@@ -54,15 +55,16 @@ impl Default for CostTable {
             entries: [None; CONFIGURATIONS],
             conditions: CostConditions::default(),
             active: None,
-            last_gpu_ms: None,
+            last_gpu_sample: 0,
         }
     }
 }
 
 impl CostTable {
     pub fn record(&mut self, settings: Settings, conditions: CostConditions, frame: FrameCost) {
-        let gpu_ms = frame.gpu_ms.filter(|_| frame.gpu_ms != self.last_gpu_ms);
-        self.last_gpu_ms = frame.gpu_ms;
+        let fresh = frame.gpu.sample != self.last_gpu_sample;
+        self.last_gpu_sample = frame.gpu.sample;
+        let gpu_ms = frame.gpu.ms.ok().filter(|_| fresh);
         if conditions != self.conditions {
             self.entries = [None; CONFIGURATIONS];
             self.conditions = conditions;

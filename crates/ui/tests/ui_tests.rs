@@ -1,5 +1,5 @@
 use playdqmj1_engine::diagnostics::{
-    CostConditions, CostTable, EventLog, FrameCost, Metric, ModelStats,
+    CostConditions, CostTable, EventLog, FrameCost, GpuReading, Metric, ModelStats,
 };
 use playdqmj1_engine::{
     DisplayMode, FrameStats, Key, MasterVolume, PlatformReport, QualityPreset, Session,
@@ -70,12 +70,16 @@ fn run_frames(ui: &mut Frontend, hz: u32, frames: u32) -> u32 {
         cpu_ms: 1.0,
     };
     let mut reports = 0;
-    for _ in 0..frames {
+    for sample in 0..frames {
         ui.begin_frame(timing, (1280, 720), || {
             reports += 1;
             report()
         });
-        ui.end_frame(timing, (1280, 720), FrameStats::default(), Ok(0.5));
+        let gpu = GpuReading {
+            ms: Ok(0.5),
+            sample: u64::from(sample),
+        };
+        ui.end_frame(timing, (1280, 720), FrameStats::default(), gpu);
     }
     reports
 }
@@ -434,7 +438,10 @@ fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> CostTable {
             frame_index,
             dt_ms: 20.0,
             cpu_ms,
-            gpu_ms: gpu_ms.map(|ms| ms - frame_index as f32 / 1000.0),
+            gpu: GpuReading {
+                ms: gpu_ms.ok_or("pending"),
+                sample: frame_index,
+            },
         };
         costs.record(Settings::default(), CostConditions::default(), frame);
     }
@@ -566,9 +573,13 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
 fn costs_are_measured_only_while_the_menu_is_open() {
     let mut ui = frontend();
     let run = |ui: &mut Frontend, frames: u32| {
-        for _ in 0..frames {
+        for sample in 0..frames {
             draw(ui);
-            ui.end_frame(TIMING, (1280, 720), FrameStats::default(), Ok(1.0));
+            let gpu = GpuReading {
+                ms: Ok(1.0),
+                sample: u64::from(sample),
+            };
+            ui.end_frame(TIMING, (1280, 720), FrameStats::default(), gpu);
         }
     };
     run(&mut ui, 100);

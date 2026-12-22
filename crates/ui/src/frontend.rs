@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
+use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading};
 use playdqmj1_engine::{
     Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, Session, SettingChange,
     ToolScene, Window,
@@ -167,7 +167,11 @@ impl Frontend {
         for event in display.take_events() {
             self.session.log.push(event);
         }
-        self.end_frame(timing, size, stats, display.gpu_ms());
+        let gpu = GpuReading {
+            ms: display.gpu_ms(),
+            sample: display.gpu_samples(),
+        };
+        self.end_frame(timing, size, stats, gpu);
         stats
     }
 
@@ -192,10 +196,10 @@ impl Frontend {
         timing: FrameTiming,
         size: (u32, u32),
         stats: FrameStats,
-        gpu_ms: Reading,
+        gpu: GpuReading,
     ) {
         let session = &mut self.session;
-        session.record_frame(stats, gpu_ms);
+        session.record_frame(stats, gpu.ms);
         if !self.menu.open || session.is_loading() {
             return;
         }
@@ -214,7 +218,7 @@ impl Frontend {
                 frame_index: session.frame_index,
                 dt_ms: timing.dt_ms,
                 cpu_ms: timing.cpu_ms,
-                gpu_ms: gpu_ms.ok(),
+                gpu,
             },
         );
     }
