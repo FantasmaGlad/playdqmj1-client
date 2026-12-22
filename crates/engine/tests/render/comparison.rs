@@ -286,3 +286,26 @@ fn a_comparison_returns_its_memory_once_no_image_is_shown() -> Result<(), String
     assert_eq!(display.costs().quality, None);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_window_lost_during_a_comparison_delays_it_and_does_not_block_it() -> Result<(), String> {
+    let screens = [Rc::new(Screen::default()), Rc::new(Screen::default())];
+    let mut display = display(&screens[0], (64, 48))?;
+    display
+        .attach(Window::Secondary, source(&screens[1]), (64, 48))
+        .map_err(|err| err.to_string())?;
+    let scene = filled(&mut display, ID)?;
+    let settings = with(QualityPreset::High).with(SettingChange::Display(DisplayMode::DualWindow));
+    let line = SettingKind::Display;
+    frame(&mut display, &scene, settings, Some(line));
+    screens[0].faults.borrow_mut().push_back(Fault::Lost);
+    screens[0].refused_openings.set(8);
+    let (costs, frames) = compared(&mut display, &scene, settings, line)?;
+    assert_eq!(screens[0].refused_openings.get(), 0);
+    assert!(frames > 100, "{frames}");
+    for index in 0..4 {
+        assert!(cost(&costs, index)?.gpu_ms.is_ok(), "{index}");
+    }
+    Ok(())
+}

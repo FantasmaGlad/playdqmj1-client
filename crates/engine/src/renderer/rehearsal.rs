@@ -62,6 +62,9 @@ impl Renderer {
         label: u64,
         stopwatch: Option<&Stopwatch>,
     ) -> Option<Reading> {
+        if frames.is_empty() {
+            return None;
+        }
         let (device, queue) = (&self.ctx.device, &self.ctx.queue);
         let rehearsal = self.rehearsal.get_or_insert_with(|| Rehearsal {
             timer: IntervalTimer::new(device, queue),
