@@ -71,6 +71,8 @@ check_linux() {
   check "Linux: a library the packages do not expect" "it links libasound.so.2 libc.so.6 libgcc_s.so.1, the packages declare" "${run[@]}"
   libraries=(-lasound -lgcc_s -lm)
   compile "${hardened[@]}" "${names[@]}"
+  check "Linux: the notes name the glibc of the ceiling" accepted \
+    grep -qF "glibc $(sed -n 's/^GLIBC_CEILING=//p' "$scripts/check-binary.sh") or later" "$scripts/../release/notes.md"
   mkdir "$work/old"
   sed 's/^GLIBC_CEILING=.*/GLIBC_CEILING=2.1/' "$scripts/check-binary.sh" > "$work/old/check-binary.sh"
   chmod +x "$work/old/check-binary.sh"

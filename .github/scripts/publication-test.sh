@@ -32,6 +32,7 @@ echo "$*" >> "$WORK/calls"
 case "$1 $2" in
   "attestation verify")
     [ "$6" = --repo ] && [ "$8" = --cert-identity ] && [ "${10}" = --source-ref ] && [ "${12}" = --source-digest ]
+    [ "${14}" = --deny-self-hosted-runners ]
     [ "$(cat "$5")" = "$7 $9 ${11} ${13} $(sha256sum "$3" | cut -d ' ' -f 1)" ]
     ;;
   "release create") cp "${11}" "$WORK/notes" ;;
@@ -163,6 +164,8 @@ check_ci() {
   check "a check that is not finished" "did not succeed" "${run[@]}"
   runs 1 99 completed success
   check "a check written by another application" "did not succeed" "${run[@]}"
+  commit=${commit//0/f} runs 1 15368 completed success
+  check "a check of another commit" "did not succeed" "${run[@]}"
 }
 
 create_gh
