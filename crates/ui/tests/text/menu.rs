@@ -34,8 +34,17 @@ pub fn costs(cpu_ms: Reading, gpu_ms: Reading) -> Costs {
 }
 
 fn drawn_with(costs: &Costs, periods: &FramePeriods, row: usize) -> Vec<OverlayQuad> {
+    drawn_in(Settings::default(), costs, periods, row)
+}
+
+fn drawn_in(
+    settings: Settings,
+    costs: &Costs,
+    periods: &FramePeriods,
+    row: usize,
+) -> Vec<OverlayQuad> {
     let view = MenuView {
-        settings: Settings::default(),
+        settings,
         costs,
         periods,
         picture: Some(PICTURE),
@@ -48,7 +57,7 @@ fn drawn_with(costs: &Costs, periods: &FramePeriods, row: usize) -> Vec<OverlayQ
     let layout = MenuLayout::for_surface((1_280, 720));
     let mut menu = EscMenu::default();
     for _ in 0..row {
-        menu.handle(Key::Down, Settings::default());
+        menu.handle(Key::Down, settings);
     }
     menu.draw(&mut painter, view, &layout);
     painter.quads().to_vec()
@@ -109,16 +118,19 @@ fn ultra_tells_why_it_is_not_supersampled() {
 
 #[test]
 fn vsync_shows_the_period_of_a_frame_and_no_cost() {
+    let unlocked = Settings::default().with(SettingChange::Vsync(VsyncMode::Unlocked));
+    let costs = costs(Ok(1.11), Ok(2.22));
     let mut periods = FramePeriods::default();
     for frame_index in 0..2_000 {
         let conditions = PeriodConditions::default();
-        periods.record(Settings::default(), conditions, frame_index, Ok(0.5));
+        periods.record(unlocked, conditions, frame_index, Ok(0.5));
     }
-    let quads = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 3);
+    let quads = drawn_in(unlocked, &costs, &periods, 3);
     assert_eq!(line(&quads, "Auto"), "Auto  not measured");
     assert_eq!(line(&quads, "* Unlocked"), "* Unlocked  0.50");
-    let quads_of_the_limit = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 4);
-    let shown = text(&quads_of_the_limit);
+    let limit = |settings: Settings| text(&drawn_in(settings, &costs, &periods, 4));
+    assert!(limit(Settings::default()).contains("VSync follows the screen"));
+    let shown = limit(unlocked);
     assert!(shown.contains("Reached: 2000.00 FPS"), "{shown}");
     assert!(shown.contains("Shift+arrows by 1 or 10"), "{shown}");
     assert!(!shown.contains("VSync follows the screen"), "{shown}");
@@ -146,7 +158,7 @@ fn the_period_is_measured_only_while_the_menu_shows_it() {
             ui.end_frame((1_280, 720), RenderedFrame::default());
         }
     };
-    let period = |ui: &Frontend| ui.session.periods.get(VsyncMode::Unlocked);
+    let period = |ui: &Frontend| ui.session.periods.get(ui.session.settings().vsync);
     run(&mut ui, 100);
     ui.key_down(Key::Escape);
     run(&mut ui, 100);

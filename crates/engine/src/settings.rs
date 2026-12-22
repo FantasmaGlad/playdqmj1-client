@@ -88,8 +88,8 @@ impl QualityPreset {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VsyncMode {
-    Auto,
     #[default]
+    Auto,
     Unlocked,
 }
 

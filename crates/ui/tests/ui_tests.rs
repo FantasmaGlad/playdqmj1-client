@@ -318,7 +318,7 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     assert_eq!(
         ui.key_down(Key::Enter),
         Some(UiEvent::SettingChanged(SettingChange::Vsync(
-            VsyncMode::Auto
+            VsyncMode::Unlocked
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
@@ -372,7 +372,9 @@ fn menu_wraps_both_directions() {
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Vsync));
     assert_eq!(
         menu.handle(Key::Left, settings),
-        Some(MenuAction::Setting(SettingChange::Vsync(VsyncMode::Auto)))
+        Some(MenuAction::Setting(SettingChange::Vsync(
+            VsyncMode::Unlocked
+        )))
     );
     assert_eq!(
         settings.cycled(SettingKind::Display, false),
