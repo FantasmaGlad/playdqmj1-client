@@ -192,6 +192,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_cut_while_it_is_read_is_refused() -> Result<(), Box<dyn core::error::Error>> {
+        let scratch = Scratch::new("rom-cut")?;
+        let path = scratch.path().join("rom.nds");
+        fs::write(&path, [7; 9])?;
+        let file = File::options().write(true).open(&path)?;
+        let read = read_rom(&path, |_, _| file.set_len(0).is_ok());
+        let cut = read.err().map(|err| match err {
+            ReadError::Io(err) => err.kind(),
+            err => unreachable!("{err}"),
+        });
+        assert_eq!(cut, Some(io::ErrorKind::UnexpectedEof));
+        Ok(())
+    }
+
+    #[test]
     fn the_last_chosen_file_wins() -> Result<(), Box<dyn core::error::Error>> {
         let scratch = Scratch::new("rom-latest")?;
         let first = scratch.path().join("first.nds");

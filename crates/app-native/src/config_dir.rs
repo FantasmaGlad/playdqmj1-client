@@ -162,6 +162,19 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folder_is_open_to_its_owner_only() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("config-mode")?;
+        let dir = ConfigDir::at(&scratch.path().join("a"));
+        dir.write("s.conf", "one\n")?;
+        let mode = fs::metadata(&dir.0)?.permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        Ok(())
+    }
+
     #[test]
     fn a_large_binary_or_misplaced_file_is_refused_with_its_reason() -> io::Result<()> {
         let scratch = Scratch::new("config-read")?;

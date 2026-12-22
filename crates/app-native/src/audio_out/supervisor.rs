@@ -418,6 +418,19 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_device_leaves_no_command_to_send_again_before_it_returns() {
+        let (mut supervisor, _events, _shelf) = bench();
+        supervisor.step(|| ms(0));
+        for _ in 0..=COMMAND_SLOTS {
+            supervisor.command(AudioCommand::StopAll, ms(0));
+        }
+        supervisor.step(|| ms(0));
+        assert_eq!(supervisor.next_wake(ms(0)), RESEND);
+        supervisor.fail(OutputFault::DeviceUnavailable, ms(0));
+        assert_eq!(supervisor.next_wake(ms(0)), ms(250));
+    }
+
+    #[test]
     fn a_stream_without_callbacks_is_rebuilt() {
         let (mut supervisor, _receiver, shelf) = bench();
         supervisor.step(|| ms(0));
