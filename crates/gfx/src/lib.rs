@@ -24,9 +24,10 @@ pub use gpu_model::{DrawStats, GpuDraw, GpuModel};
 pub use gpu_texture::{GpuTexture, TextureCache, TextureKey};
 pub use math::{Mat4, Vec3};
 pub use model::{
-    AddressMode, Bounds, CullMode, Draw, IndexData, MaterialState, MaterialTexture,
-    MaterialTextures, MeshError, ModelMesh, OPAQUE_ALPHA, Skeleton, SkeletonBuilder, TextureId,
-    TextureSource, Vertex, build_model_mesh, decode_material_textures,
+    AddressMode, Bounds, CullMode, Draw, IndexData, MAX_MODEL_COMMANDS, MAX_MODEL_MATRICES,
+    MAX_MODEL_VERTICES, MaterialState, MaterialTexture, MaterialTextures, MeshError, ModelMesh,
+    OPAQUE_ALPHA, Skeleton, SkeletonBuilder, TextureId, TextureSource, Vertex, build_model_mesh,
+    decode_material_textures,
 };
 pub use model_cache::{ModelCache, ModelId};
 pub use overlay::{MaskImage, OVERLAY_SHADER_WGSL, OverlayLayer, OverlayPipeline, OverlayQuad};

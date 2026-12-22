@@ -3,8 +3,8 @@ use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    Camera, IndexData, Mat4, MaterialTextures, TextureSource, build_model_mesh,
-    decode_material_textures,
+    Camera, IndexData, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, Mat4, MaterialTextures,
+    TextureSource, build_model_mesh, decode_material_textures,
 };
 
 #[test]
@@ -81,6 +81,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     let mut wide_indices = 0usize;
     let mut ignored = 0u32;
     let mut draws = [0usize; 2];
+    let mut most = [0usize; 3];
     for (path, data) in &blobs {
         if !data.starts_with(b"BMD0") {
             continue;
@@ -94,6 +95,13 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite()),
                 "{path}"
             );
+            for (most, count) in most.iter_mut().zip([
+                mesh.vertices.len(),
+                mesh.indices.len(),
+                mesh.skeleton.matrix_count(),
+            ]) {
+                *most = count.max(*most);
+            }
             draws[0] += mesh.draws.len();
             draws[1] += mesh.draws.iter().filter(|d| mesh.is_drawn(d)).count();
             for draw in &mesh.draws {
@@ -130,6 +138,8 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     }
     println!("models {models} wide {wide_indices} ignored {ignored} bound {textured:?}");
     assert_eq!(models, 1_069);
+    assert_eq!(most, [3_446, 6_906, 75]);
+    assert!(most[0] < MAX_MODEL_VERTICES && most[2] < MAX_MODEL_MATRICES);
     assert_eq!(wide_indices, 0);
     assert_eq!(draws, [9_542, 7_688]);
     assert_eq!(textured[0], textured[2]);

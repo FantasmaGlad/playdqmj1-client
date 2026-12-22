@@ -8,7 +8,9 @@ use super::primitive::PrimitiveAssembler;
 use crate::math::Mat4;
 
 use super::skeleton::{SkeletonBuilder, fx, inverse_bind_matrix, node_matrix};
-use super::{Bounds, Draw, IndexData, MeshError, ModelMesh, Vertex};
+use super::{
+    Bounds, Draw, IndexData, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh, Vertex,
+};
 
 const GX_MTX_RESTORE: u8 = 0x14;
 const GX_MTX_SCALE: u8 = 0x1B;
@@ -26,6 +28,7 @@ struct Executor<'a> {
     indices: Vec<u32>,
     draws: Vec<Draw>,
     ignored: u32,
+    commands: usize,
 }
 
 pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
@@ -45,6 +48,7 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
         indices: Vec::new(),
         draws: Vec::new(),
         ignored: 0,
+        commands: 0,
     };
     for command in info.render_commands()? {
         exec.apply(command?)?;
@@ -64,7 +68,16 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
 }
 
 impl Executor<'_> {
+    fn spend(&mut self, commands: usize) -> Result<(), MeshError> {
+        self.commands = self.commands.saturating_add(commands);
+        if self.commands > MAX_MODEL_COMMANDS {
+            return Err(MeshError::Commands(MAX_MODEL_COMMANDS));
+        }
+        Ok(())
+    }
+
     fn apply(&mut self, command: RenderCommand<'_>) -> Result<(), MeshError> {
+        self.spend(1 + command.blend_terms().count())?;
         match command {
             RenderCommand::LoadMatrix { stack } => self.skeleton.load(stack),
             RenderCommand::Material { material } => {
@@ -123,18 +136,18 @@ impl Executor<'_> {
     }
 
     fn draw(&mut self, polygon: u8) -> Result<(), MeshError> {
-        let commands = self
+        let polygon = *self
             .polygons
             .get(usize::from(polygon))
-            .ok_or(MeshError::Polygon(polygon))?
-            .commands();
+            .ok_or(MeshError::Polygon(polygon))?;
+        self.spend(polygon.display_list.len())?;
         let material = self
             .material
             .and_then(|m| self.materials.get(usize::from(m)));
         let mut shape = ShapeState::new(material);
         self.skeleton.begin_shape();
         let first = self.indices.len() as u32;
-        for command in commands {
+        for command in polygon.commands() {
             shape.apply(
                 command?,
                 &mut self.skeleton,
@@ -268,6 +281,9 @@ impl ShapeState {
         if !self.assembler.is_open() {
             self.ignored += 1;
             return Ok(());
+        }
+        if vertices.len() == MAX_MODEL_VERTICES {
+            return Err(MeshError::Vertices(MAX_MODEL_VERTICES));
         }
         vertices.push(Vertex {
             position: local,

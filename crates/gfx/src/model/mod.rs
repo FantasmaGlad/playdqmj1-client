@@ -18,6 +18,8 @@ pub use textures::{
 };
 
 pub const MAX_MODEL_MATRICES: usize = 256;
+pub const MAX_MODEL_VERTICES: usize = 6_144;
+pub const MAX_MODEL_COMMANDS: usize = 560_190;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -104,6 +106,8 @@ pub enum MeshError {
     Material(u8),
     InverseBind(u8),
     Matrices(usize),
+    Vertices(usize),
+    Commands(usize),
 }
 
 impl fmt::Display for MeshError {
@@ -114,6 +118,8 @@ impl fmt::Display for MeshError {
             Self::Polygon(polygon) => write!(f, "polygon {polygon} out of range"),
             Self::Material(material) => write!(f, "material {material} out of range"),
             Self::Matrices(limit) => write!(f, "model needs more than {limit} matrices"),
+            Self::Vertices(limit) => write!(f, "model needs more than {limit} vertices"),
+            Self::Commands(limit) => write!(f, "model runs more than {limit} commands"),
             Self::InverseBind(node) => write!(f, "missing inverse bind matrix for node {node}"),
         }
     }
