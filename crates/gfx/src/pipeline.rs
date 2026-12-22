@@ -9,12 +9,6 @@ pub const COLOR_TEXEL_BYTES: u64 = 4;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const DEPTH_TEXEL_BYTES: u64 = 4;
 
-#[derive(Debug)]
-pub struct DepthTarget {
-    pub view: wgpu::TextureView,
-    pub bytes: u64,
-}
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct SceneUniforms {
@@ -96,8 +90,9 @@ pub enum Phase {
 impl Phase {
     const ALL: [Self; 3] = [Self::Opaque, Self::Solid, Self::Blended];
 
-    const fn entry_point(self) -> &'static str {
+    const fn entry_point(self, samples: u32) -> &'static str {
         match self {
+            Self::Opaque if samples > 1 => "fs_opaque_covered",
             Self::Opaque => "fs_opaque",
             Self::Solid => "fs_solid",
             Self::Blended => "fs_blended",
@@ -124,7 +119,9 @@ pub struct ViewUniform {
 
 #[derive(Debug)]
 pub struct DsPipeline {
-    pipelines: Vec<(PipelineKey, wgpu::RenderPipeline)>,
+    pipelines: Vec<(PipelineKey, u32, wgpu::RenderPipeline)>,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
     samplers: Vec<(SamplerKey, wgpu::Sampler)>,
     pub views: Vec<ViewUniform>,
     pub material_layout: wgpu::BindGroupLayout,
@@ -150,14 +147,6 @@ impl DsPipeline {
             ],
             immediate_size: 0,
         });
-        let mut pipelines = Vec::new();
-        for cull in CULL_MODES {
-            for phase in Phase::ALL {
-                let key = PipelineKey { cull, phase };
-                let pipeline = create_render_pipeline(device, &layout, &shader, target_format, key);
-                pipelines.push((key, pipeline));
-            }
-        }
         let views = (0..VIEW_SLOTS)
             .map(|_| {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -178,7 +167,9 @@ impl DsPipeline {
             })
             .collect();
         Self {
-            pipelines,
+            pipelines: Vec::new(),
+            shader,
+            layout,
             samplers: Vec::new(),
             views,
             material_layout,
@@ -202,11 +193,24 @@ impl DsPipeline {
         self.views.iter().map(|view| view.buffer.size()).sum()
     }
 
-    pub fn pipeline(&self, key: PipelineKey) -> Option<&wgpu::RenderPipeline> {
+    pub fn prepare(&mut self, device: &wgpu::Device, samples: u32) {
+        if self.pipelines.iter().any(|(_, count, _)| *count == samples) {
+            return;
+        }
+        for cull in CULL_MODES {
+            for phase in Phase::ALL {
+                let key = PipelineKey { cull, phase };
+                let pipeline = self.create_render_pipeline(device, key, samples);
+                self.pipelines.push((key, samples, pipeline));
+            }
+        }
+    }
+
+    pub fn pipeline(&self, key: PipelineKey, samples: u32) -> Option<&wgpu::RenderPipeline> {
         self.pipelines
             .iter()
-            .find(|(candidate, _)| *candidate == key)
-            .map(|(_, pipeline)| pipeline)
+            .find(|(candidate, count, _)| *candidate == key && *count == samples)
+            .map(|(_, _, pipeline)| pipeline)
     }
 
     pub fn sampler(&mut self, device: &wgpu::Device, key: SamplerKey) -> wgpu::Sampler {
@@ -286,80 +290,62 @@ const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Uint8x4,
 ];
 
-fn create_render_pipeline(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
-    target_format: wgpu::TextureFormat,
-    key: PipelineKey,
-) -> wgpu::RenderPipeline {
-    let cull_mode = match key.cull {
-        CullMode::Back => Some(wgpu::Face::Back),
-        CullMode::Front => Some(wgpu::Face::Front),
-        CullMode::None | CullMode::All => None,
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("ds_render_pipeline"),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_main"),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &VERTEX_ATTRIBUTES,
-            })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            front_face: wgpu::FrontFace::Ccw,
-            cull_mode,
-            ..wgpu::PrimitiveState::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(key.phase != Phase::Blended),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(key.phase.entry_point()),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: target_format,
-                blend: (key.phase == Phase::Blended)
-                    .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-pub fn create_depth_target(device: &wgpu::Device, width: u32, height: u32) -> DepthTarget {
-    let size = wgpu::Extent3d {
-        width: width.max(1),
-        height: height.max(1),
-        depth_or_array_layers: 1,
-    };
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("ds_depth"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    DepthTarget {
-        view: tex.create_view(&wgpu::TextureViewDescriptor::default()),
-        bytes: u64::from(size.width) * u64::from(size.height) * DEPTH_TEXEL_BYTES,
+impl DsPipeline {
+    fn create_render_pipeline(
+        &self,
+        device: &wgpu::Device,
+        key: PipelineKey,
+        samples: u32,
+    ) -> wgpu::RenderPipeline {
+        let cull_mode = match key.cull {
+            CullMode::Back => Some(wgpu::Face::Back),
+            CullMode::Front => Some(wgpu::Face::Front),
+            CullMode::None | CullMode::All => None,
+        };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ds_render_pipeline"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &VERTEX_ATTRIBUTES,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(key.phase != Phase::Blended),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                alpha_to_coverage_enabled: samples > 1 && key.phase == Phase::Opaque,
+                ..wgpu::MultisampleState::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(key.phase.entry_point(samples)),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.format,
+                    blend: (key.phase == Phase::Blended)
+                        .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 }

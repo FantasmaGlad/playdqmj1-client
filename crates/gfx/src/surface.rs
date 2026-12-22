@@ -1,5 +1,4 @@
 use crate::context::GpuContext;
-use crate::pipeline::{DepthTarget, create_depth_target};
 use crate::swapchain::{Acquired, Swapchain, SwapchainFrame};
 
 const ACQUIRE_ATTEMPTS: u32 = 2;
@@ -44,7 +43,6 @@ pub struct WindowSurface {
     caps: wgpu::SurfaceCapabilities,
     config: wgpu::SurfaceConfiguration,
     view_format: wgpu::TextureFormat,
-    depth: DepthTarget,
     suboptimal: bool,
     since_configured_ms: f32,
     empty: bool,
@@ -134,14 +132,12 @@ impl WindowSurface {
             },
         };
         swapchain.configure(&ctx.device, &config);
-        let depth = create_depth_target(&ctx.device, config.width, config.height);
         Ok(Self {
             swapchain,
             frame: None,
             caps,
             config,
             view_format: format.view,
-            depth,
             suboptimal: false,
             since_configured_ms: 0.0,
             empty: width == 0 || height == 0,
@@ -173,10 +169,6 @@ impl WindowSurface {
         (self.config.width, self.config.height)
     }
 
-    pub const fn depth(&self) -> &DepthTarget {
-        &self.depth
-    }
-
     pub fn resize(&mut self, ctx: &GpuContext, width: u32, height: u32) {
         self.empty = width == 0 || height == 0;
         if self.empty {
@@ -188,7 +180,6 @@ impl WindowSurface {
         self.config.width = width;
         self.config.height = height;
         self.reconfigure(ctx);
-        self.depth = create_depth_target(&ctx.device, width, height);
     }
 
     pub fn set_unlocked(&mut self, ctx: &GpuContext, unlocked: bool) {

@@ -1,11 +1,13 @@
 use playdqmj1_gfx::{
     Camera, DrawStats, DsPipeline, FilterMode, GpuContext, GpuDraw, GpuModel, GpuTimer, MaskImage,
     Mat4, ModelCache, ModelId, OverlayLayer, OverlayPipeline, OverlayQuad, PaletteBuffer, PassEnds,
-    SceneUniforms, SwapchainFrame, TimingState, WindowSurface, wgpu,
+    PresentPipeline, SceneTarget, SceneUniforms, SwapchainFrame, TimingState, WindowSurface,
+    supports_multisampling, wgpu,
 };
 
 use crate::layout::{ScreenLayout, ViewportRect, Window};
 use crate::model_catalog::LoadedModel;
+use crate::output::{OutputLimits, OutputMode, ScenePass, ScreenView, scene_passes};
 use crate::scene::{Scene, SceneParams};
 
 const VIEWS_PER_WINDOW: usize = 2;
@@ -53,6 +55,7 @@ pub struct WindowFrame<'a> {
     pub window: Window,
     pub scene: &'a Scene,
     pub layout: ScreenLayout,
+    pub mode: OutputMode,
     pub overlay: &'a [OverlayQuad],
 }
 
@@ -63,11 +66,19 @@ pub struct EncodedFrame {
 }
 
 #[derive(Debug)]
+struct Target {
+    scene: SceneTarget,
+    picture: Option<wgpu::BindGroup>,
+}
+
+#[derive(Debug)]
 pub struct Renderer {
     pub ctx: GpuContext,
     pipeline: DsPipeline,
     overlay: OverlayPipeline,
     layers: [OverlayLayer; 2],
+    present: PresentPipeline,
+    targets: [[Option<Target>; 2]; 2],
     models: ModelCache,
     palettes: PaletteBuffer,
     matrices: Vec<Mat4>,
@@ -80,6 +91,8 @@ impl Renderer {
         Self {
             pipeline: DsPipeline::new(&ctx.device, format),
             layers: [overlay.layer(&ctx.device), overlay.layer(&ctx.device)],
+            present: PresentPipeline::new(&ctx.device, format),
+            targets: [const { [const { None }; 2] }; 2],
             overlay,
             models: ModelCache::new(&ctx),
             palettes: PaletteBuffer::default(),
@@ -91,6 +104,13 @@ impl Renderer {
 
     pub const fn format(&self) -> wgpu::TextureFormat {
         self.pipeline.format
+    }
+
+    pub fn limits(&self) -> OutputLimits {
+        OutputLimits {
+            multisampling: supports_multisampling(&self.ctx.adapter, self.format()),
+            max_texture_size: self.ctx.device.limits().max_texture_dimension_2d,
+        }
     }
 
     pub const fn timer(&self) -> &GpuTimer {
@@ -148,7 +168,13 @@ impl Renderer {
         frame: &WindowFrame<'_>,
     ) -> Option<FrameStats> {
         let swapchain_frame = surface.take_frame()?;
-        self.layers[frame.window.index()].prepare(&self.ctx, frame.overlay, surface.size());
+        let window = frame.window.index();
+        self.layers[window].prepare(&self.ctx, frame.overlay, surface.size());
+        let cameras = frame.scene.cameras;
+        let passes = scene_passes(frame.mode, surface.size(), frame.layout, cameras);
+        for (index, pass) in passes.iter().enumerate() {
+            self.ensure_target(window, index, pass.as_ref());
+        }
         let target = swapchain_frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor {
@@ -156,9 +182,28 @@ impl Renderer {
                 ..wgpu::TextureViewDescriptor::default()
             });
         let span = self.timer.next_span();
-        let stats = self.encode(&mut encoded.encoder, &target, surface, frame, span);
+        let stats = self.encode(&mut encoded.encoder, &target, &passes, frame, span);
         encoded.targets.push(swapchain_frame);
         Some(stats)
+    }
+
+    fn ensure_target(&mut self, window: usize, index: usize, pass: Option<&ScenePass>) {
+        let slot = &mut self.targets[window][index];
+        let Some(pass) = pass else {
+            *slot = None;
+            return;
+        };
+        if slot.as_ref().is_some_and(|t| t.scene.spec == pass.spec) {
+            return;
+        }
+        let device = &self.ctx.device;
+        self.pipeline.prepare(device, pass.spec.samples);
+        let scene = SceneTarget::new(device, self.pipeline.format, pass.spec);
+        let picture = scene.picture().zip(pass.place);
+        *slot = Some(Target {
+            picture: picture.map(|(view, (_, scaling))| self.present.bind(device, view, scaling)),
+            scene,
+        });
     }
 
     pub fn submit(&mut self, mut encoded: EncodedFrame) {
@@ -174,101 +219,122 @@ impl Renderer {
         }
     }
 
-    fn begin_pass<'e>(
+    fn encode(
         &self,
-        encoder: &'e mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        surface: &WindowSurface,
-        clear: [f64; 3],
+        encoder: &mut wgpu::CommandEncoder,
+        surface: &wgpu::TextureView,
+        passes: &[Option<ScenePass>; 2],
+        frame: &WindowFrame<'_>,
         span: Option<usize>,
-    ) -> wgpu::RenderPass<'e> {
-        let [r, g, b] = clear;
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("ds_screens"),
+    ) -> FrameStats {
+        let targets = &self.targets[frame.window.index()];
+        let drawn = || {
+            let pairs = passes.iter().zip(targets);
+            pairs.filter_map(|(pass, target)| Some((pass.as_ref()?, target.as_ref()?)))
+        };
+        let direct = drawn().any(|(pass, _)| pass.place.is_none());
+        let finish = !direct || !frame.overlay.is_empty();
+        let last = drawn().count();
+        let mut stats = FrameStats {
+            scene: None,
+            overlay_triangles: Some(0),
+        };
+        for (index, (pass, target)) in drawn().enumerate() {
+            let ends = PassEnds {
+                first: index == 0,
+                last: !finish && index + 1 == last,
+            };
+            let writes = span.and_then(|span| self.timer.pass_writes(span, ends));
+            self.draw_scene(encoder, surface, (pass, target), frame, writes, &mut stats);
+        }
+        if finish {
+            let ends = PassEnds {
+                first: last == 0,
+                last: true,
+            };
+            let writes = span.and_then(|span| self.timer.pass_writes(span, ends));
+            let mut pass = finish_pass(encoder, surface, direct, writes);
+            for (scene, target) in drawn() {
+                if let (Some((rect, _)), Some(picture)) = (scene.place, &target.picture) {
+                    set_viewport(&mut pass, rect);
+                    self.present.draw(&mut pass, picture);
+                }
+            }
+            let layer = &self.layers[frame.window.index()];
+            stats.overlay_triangles = Some(layer.draw(&mut pass, &self.overlay));
+        }
+        stats
+    }
+
+    fn draw_scene(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        surface: &wgpu::TextureView,
+        (scene_pass, target): (&ScenePass, &Target),
+        frame: &WindowFrame<'_>,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        stats: &mut FrameStats,
+    ) {
+        let [r, g, b] = frame.scene.params.clear;
+        let (view, resolve_target) = target.scene.attachments(surface);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ds_scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
-                    store: wgpu::StoreOp::Store,
+                    store: if resolve_target.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &surface.depth().view,
+                view: target.scene.depth(),
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
+                    store: wgpu::StoreOp::Discard,
                 }),
                 stencil_ops: None,
             }),
             occlusion_query_set: None,
-            timestamp_writes: span.and_then(|span| self.timer.pass_writes(span, PassEnds::ONLY)),
+            timestamp_writes,
             multiview_mask: None,
-        })
-    }
-
-    fn encode(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        surface: &WindowSurface,
-        frame: &WindowFrame<'_>,
-        span: Option<usize>,
-    ) -> FrameStats {
-        let mut pass = self.begin_pass(encoder, target, surface, frame.scene.params.clear, span);
-        let scene = self.draw_screens(&mut pass, frame);
-        let (width, height) = surface.size();
-        set_viewport(
-            &mut pass,
-            ViewportRect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            },
-        );
-        let overlay = self.layers[frame.window.index()].draw(&mut pass, &self.overlay);
-        FrameStats {
-            scene,
-            overlay_triangles: Some(overlay),
+        });
+        let first_slot = frame.window.index() * VIEWS_PER_WINDOW;
+        for view in scene_pass.views.iter().flatten() {
+            let samples = scene_pass.spec.samples;
+            self.draw_screen(&mut pass, first_slot, view, frame.scene, samples, stats);
         }
     }
 
-    fn draw_screens(
+    fn draw_screen(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        frame: &WindowFrame<'_>,
-    ) -> Option<DrawStats> {
-        let (scene, layout) = (frame.scene, frame.layout);
-        let first_slot = frame.window.index() * VIEWS_PER_WINDOW;
-        let mut stats = None;
-        for (screen, (rect, camera)) in [
-            (layout.top, scene.cameras.top),
-            (layout.bottom, scene.cameras.bottom),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (Some(rect), Some(camera)) = (rect, camera) else {
-                continue;
-            };
-            let uniforms = view_uniforms(&camera, rect, &scene.params);
-            let slot = first_slot + screen;
-            let Some(view) = self.pipeline.write_view(&self.ctx.queue, slot, &uniforms) else {
-                continue;
-            };
-            set_viewport(pass, rect);
-            pass.set_bind_group(0, view, &[]);
-            self.draw_instances(pass, scene, &mut stats);
-        }
-        stats
+        first_slot: usize,
+        view: &ScreenView,
+        scene: &Scene,
+        samples: u32,
+        stats: &mut FrameStats,
+    ) {
+        let uniforms = view_uniforms(&view.camera, view.rect, &scene.params);
+        let slot = first_slot + view.index;
+        let Some(group) = self.pipeline.write_view(&self.ctx.queue, slot, &uniforms) else {
+            return;
+        };
+        set_viewport(pass, view.rect);
+        pass.set_bind_group(0, group, &[]);
+        self.draw_instances(pass, scene, samples, &mut stats.scene);
     }
 
     fn draw_instances(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         scene: &Scene,
+        samples: u32,
         stats: &mut Option<DrawStats>,
     ) {
         let models = || {
@@ -278,20 +344,20 @@ impl Renderer {
         };
         for (index, model) in models() {
             let stats = stats.get_or_insert_default();
-            self.draw_model(pass, index, model, &model.opaque, stats);
+            self.draw_model(pass, (index, model), &model.opaque, samples, stats);
         }
         for (index, model) in models() {
             let stats = stats.get_or_insert_default();
-            self.draw_model(pass, index, model, &model.translucent, stats);
+            self.draw_model(pass, (index, model), &model.translucent, samples, stats);
         }
     }
 
     fn draw_model(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        instance: usize,
-        model: &GpuModel,
+        (instance, model): (usize, &GpuModel),
         draws: &[GpuDraw],
+        samples: u32,
         stats: &mut DrawStats,
     ) {
         if draws.is_empty() {
@@ -301,7 +367,7 @@ impl Renderer {
         self.palettes.bind(pass, 2, instance);
         for draw in draws {
             let (Some(pipeline), Some(material)) = (
-                self.pipeline.pipeline(draw.key),
+                self.pipeline.pipeline(draw.key, samples),
                 model.material_group(draw.material),
             ) else {
                 continue;
@@ -314,21 +380,50 @@ impl Renderer {
         }
     }
 
-    pub fn memory(&self, surfaces: &[&WindowSurface]) -> (u32, u64) {
-        let depth: u64 = surfaces.iter().map(|s| s.depth().bytes).sum();
+    pub fn memory(&self) -> (u32, u64) {
+        let targets = || self.targets.iter().flatten().flatten();
+        let attachments: u32 = targets().map(|t| t.scene.texture_count()).sum();
         let layers: u64 = self.layers.iter().map(OverlayLayer::buffer_bytes).sum();
-        let textures = self.models.texture_count() + surfaces.len() + 1;
+        let textures = self.models.texture_count() + attachments as usize + 1;
         (
             u32::try_from(textures).unwrap_or(u32::MAX),
             self.models.bytes()
                 + self.palettes.bytes()
                 + self.timer.allocated_bytes()
-                + depth
+                + targets().map(|t| t.scene.bytes()).sum::<u64>()
                 + layers
                 + self.overlay.atlas_bytes
                 + self.pipeline.uniform_bytes(),
         )
     }
+}
+
+fn finish_pass<'e>(
+    encoder: &'e mut wgpu::CommandEncoder,
+    surface: &wgpu::TextureView,
+    keep: bool,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'e> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("present"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: surface,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: if keep {
+                    wgpu::LoadOp::Load
+                } else {
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                },
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        occlusion_query_set: None,
+        timestamp_writes,
+        multiview_mask: None,
+    })
 }
 
 fn set_viewport(pass: &mut wgpu::RenderPass<'_>, rect: ViewportRect) {

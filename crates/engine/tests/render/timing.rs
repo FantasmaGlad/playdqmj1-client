@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use playdqmj1_engine::{Display, DisplayMode, Session, SettingChange, Window, timing_id};
+use playdqmj1_engine::{
+    Display, DisplayMode, QualityPreset, Session, SettingChange, Window, timing_id,
+};
 use playdqmj1_gfx::{TimingState, timestamps_total_ms};
 
 use crate::support::{Screen, display, draw, source};
@@ -52,6 +54,7 @@ fn gpu_time_is_sampled_only_while_it_is_shown() -> Result<(), String> {
         .map_err(|err| err.to_string())?;
     let mut session = Session::new(0);
     session.apply(SettingChange::Display(DisplayMode::DualWindow));
+    session.apply(SettingChange::Quality(QualityPreset::High));
     frames(&mut display, &session, 20);
     assert_eq!(display.gpu_samples(), 0);
     assert_eq!(display.gpu_timing(), Some(TimingState::Idle));

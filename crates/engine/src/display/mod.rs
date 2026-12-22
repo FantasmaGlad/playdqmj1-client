@@ -14,9 +14,11 @@ use crate::device::{DeviceRecovery, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
+use crate::output::{OutputMode, effective_quality, output_mode};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
-use crate::settings::{DisplayMode, Settings, VsyncMode};
+use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
+use crate::supersampling::{Load, Supersampling};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 
 #[derive(Debug)]
@@ -31,6 +33,10 @@ pub struct Display {
     events: Vec<String>,
     acquire_wait_ms: Option<f32>,
     measure_gpu: bool,
+    output: Option<OutputMode>,
+    supersampling: Supersampling,
+    multisampling_reported: bool,
+    drawn_triangles: Option<u32>,
 }
 
 impl Display {
@@ -57,6 +63,10 @@ impl Display {
             events,
             acquire_wait_ms: None,
             measure_gpu: false,
+            output: None,
+            supersampling: Supersampling::default(),
+            multisampling_reported: false,
+            drawn_triangles: None,
         })
     }
 
@@ -106,6 +116,10 @@ impl Display {
     pub fn gpu_samples(&self) -> u64 {
         let renderer = self.renderer.as_ref();
         renderer.map_or(0, |renderer| renderer.timer().samples())
+    }
+
+    pub const fn output(&self) -> Option<OutputMode> {
+        self.output
     }
 
     pub const fn measure_gpu(&mut self, wanted: bool) {
@@ -227,29 +241,72 @@ impl Display {
         overlays: Overlays<'_>,
     ) -> FrameStats {
         self.sync(settings);
+        let Some(mode) = self.choose_output(settings) else {
+            return FrameStats::default();
+        };
+        let filter = match mode {
+            OutputMode::Classic => FilterMode::NearestDs,
+            OutputMode::Window { .. } => FilterMode::LinearSmooth,
+        };
+        let timed = self.measure_gpu || self.supersampling.is_measuring();
+        let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();
         };
-        let filter = if settings.ds_native() {
-            FilterMode::NearestDs
-        } else {
-            FilterMode::LinearSmooth
-        };
-        let mut missing = Vec::new();
-        let mut encoded = renderer.begin(scene, filter, self.measure_gpu, &mut missing);
+        let mut encoded = renderer.begin(scene, filter, timed, &mut missing);
         self.report_missing(missing);
         let mut stats = FrameStats::default();
         for (window, overlay) in [
             (Window::Main, overlays.main),
             (Window::Secondary, overlays.secondary),
         ] {
-            let drawn = self.draw_window(&mut encoded, scene, settings, window, overlay);
+            let drawn = self.draw_window(
+                &mut encoded,
+                scene,
+                (settings.display, mode),
+                window,
+                overlay,
+            );
             stats = stats.merged(drawn.unwrap_or_default());
         }
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.submit(encoded);
         }
+        self.drawn_triangles = stats.scene.map(|scene| scene.triangles);
         stats
+    }
+
+    fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
+        let renderer = self.renderer.as_ref()?;
+        let limits = renderer.limits();
+        let quality = effective_quality(settings);
+        let sizes = [self.main.size(), self.secondary.size()];
+        let fits = sizes
+            .into_iter()
+            .flatten()
+            .all(|size| limits.allows_supersampling(size));
+        if quality == QualityPreset::Ultra && fits {
+            let load = Load {
+                sizes,
+                triangles: self.drawn_triangles,
+            };
+            let timer = renderer.timer();
+            self.supersampling
+                .observe(load, timer.samples(), timer.last_ms());
+        } else {
+            self.supersampling.stop();
+        }
+        if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
+        {
+            self.multisampling_reported = true;
+            let format = renderer.format();
+            self.events.push(format!(
+                "ultra: no 4x multisampling on {format:?}, one sample per pixel"
+            ));
+        }
+        let mode = output_mode(quality, limits, self.supersampling.is_on());
+        self.output = Some(mode);
+        Some(mode)
     }
 
     fn report_missing(&mut self, missing: Vec<ModelId>) {
@@ -267,7 +324,7 @@ impl Display {
         &mut self,
         encoded: &mut EncodedFrame,
         scene: &Scene,
-        settings: Settings,
+        (display, mode): (DisplayMode, OutputMode),
         window: Window,
         overlay: &[OverlayQuad],
     ) -> Option<FrameStats> {
@@ -280,7 +337,8 @@ impl Display {
         let frame = WindowFrame {
             window,
             scene,
-            layout: screen_layout(settings.display, window, width, height),
+            layout: screen_layout(display, window, width, height),
+            mode,
             overlay,
         };
         let stats = self.renderer.as_mut()?.draw(encoded, surface, &frame)?;
@@ -298,17 +356,15 @@ impl Display {
 
     pub fn report(&self) -> Option<GpuReport> {
         let renderer = self.renderer.as_ref()?;
-        let surfaces: Vec<&WindowSurface> = [self.main.surface(), self.secondary.surface()]
+        let surfaces = [self.main.surface(), self.secondary.surface()];
+        let counters = surfaces
             .into_iter()
             .flatten()
-            .collect();
-        let counters = surfaces
-            .iter()
             .fold(SurfaceCounters::default(), |acc, s| SurfaceCounters {
                 skipped: acc.skipped + s.counters.skipped,
                 reconfigured: acc.reconfigured + s.counters.reconfigured,
             });
-        let (textures, allocated_bytes) = renderer.memory(&surfaces);
+        let (textures, allocated_bytes) = renderer.memory();
         let summary = &renderer.ctx.summary;
         Some(GpuReport {
             backend: summary.backend.clone(),

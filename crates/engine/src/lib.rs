@@ -6,12 +6,14 @@ pub mod display;
 pub mod input;
 pub mod layout;
 pub mod model_catalog;
+pub mod output;
 pub mod recovery;
 pub mod renderer;
 pub mod rom_store;
 pub mod scene;
 pub mod session;
 pub mod settings;
+pub mod supersampling;
 pub mod tool_scene;
 pub mod windows;
 
@@ -22,12 +24,14 @@ pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
     AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
 };
+pub use output::{OutputLimits, OutputMode, effective_quality, output_mode};
 pub use recovery::Recovery;
 pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
 pub use rom_store::{RomSource, RomStore};
 pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
 pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
+pub use supersampling::{Load, Supersampling};
 pub use tool_scene::{Orbit, ToolScene};
 pub use windows::{SurfaceSource, WindowState};
 

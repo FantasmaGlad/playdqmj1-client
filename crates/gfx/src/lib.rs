@@ -9,8 +9,10 @@ pub mod model_cache;
 pub mod overlay;
 pub mod palette;
 pub mod pipeline;
+pub mod present;
 pub mod surface;
 pub mod swapchain;
+pub mod targets;
 pub mod timing;
 
 pub use bytemuck;
@@ -32,13 +34,14 @@ pub use overlay::{
 pub use palette::PaletteBuffer;
 pub use pipeline::{
     COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT, DEPTH_FORMAT, DEPTH_TEXEL_BYTES, DS_SHADER_WGSL,
-    DepthTarget, DsPipeline, FilterMode, MaterialUniforms, Phase, PipelineKey, SceneUniforms,
-    VIEW_SLOTS,
+    DsPipeline, FilterMode, MaterialUniforms, Phase, PipelineKey, SceneUniforms, VIEW_SLOTS,
 };
+pub use present::{PRESENT_SHADER_WGSL, PresentPipeline, Scaling};
 pub use surface::{
     SurfaceCounters, SurfaceError, SurfaceFormat, WindowSurface, present_mode_id, select_format,
     select_present_mode,
 };
 pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
+pub use targets::{MSAA_SAMPLES, SceneTarget, TargetSpec, supports_multisampling};
 pub use timing::{GpuTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms};
 pub use wgpu;

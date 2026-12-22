@@ -12,6 +12,25 @@ pub struct ViewportRect {
 }
 
 impl ViewportRect {
+    pub const fn full(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    #[must_use]
+    pub const fn scaled(self, factor: u32) -> Self {
+        Self {
+            x: self.x * factor,
+            y: self.y * factor,
+            width: self.width * factor,
+            height: self.height * factor,
+        }
+    }
+
     const fn at(x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
         if width == 0 || height == 0 {
             return None;
@@ -84,6 +103,16 @@ fn stacked(width: u32, height: u32) -> ScreenLayout {
     ScreenLayout {
         top: ViewportRect::at(x, y, screen_width, screen_height),
         bottom: ViewportRect::at(x, y + screen_height, screen_width, screen_height),
+    }
+}
+
+pub fn ds_rect(area: ViewportRect) -> ViewportRect {
+    let (width, height) = ds_fit(area.width, area.height);
+    ViewportRect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
     }
 }
 

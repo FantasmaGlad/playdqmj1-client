@@ -97,6 +97,17 @@ fn fs_opaque(input: VertexOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
+fn fs_opaque_covered(input: VertexOut) -> @location(0) vec4<f32> {
+    let texel = textureSample(material_texture, material_sampler, input.uv);
+    let coverage = clamp((texel.a - 0.5) / max(fwidth(texel.a), 0.0001) + 0.5, 0.0, 1.0);
+    if coverage <= 0.0 {
+        discard;
+    }
+    let color = texel.rgb / texel.a * input.color.rgb;
+    return vec4<f32>(fogged(color, 1.0, input.view_depth), coverage);
+}
+
+@fragment
 fn fs_solid(input: VertexOut) -> @location(0) vec4<f32> {
     let texel = textureSample(material_texture, material_sampler, input.uv);
     if texel.a < 0.998 {
