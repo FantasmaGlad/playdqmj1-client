@@ -13,4 +13,8 @@ curl --fail --silent --show-error --location --proto '=https' --retry 5 \
   https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip -o "$download"
 printf '%s  %s\n' "$digest" "$download" | sha256sum --check --quiet -
 mkdir -p "$1"
-unzip -q "$download" -d "$1"
+if command -v cygpath > /dev/null; then
+  "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath --windows "$download")" -C "$(cygpath --windows "$1")"
+else
+  unzip -q "$download" -d "$1"
+fi
