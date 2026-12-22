@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use playdqmj1_core::nds::digest::sha256;
 use playdqmj1_engine::diagnostics::SurfaceStats;
@@ -24,7 +24,8 @@ const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
 const MAIN_SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
 const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
 const TARGET: &str = "native";
-const CPU_SCOPE: &str = "frame_with_present_wait";
+const CPU_SCOPE: &str = "tick_frame";
+const IDLE_WAIT: Duration = Duration::from_millis(16);
 
 #[derive(Debug)]
 struct Windows {
@@ -40,6 +41,7 @@ pub struct NativeApp {
     windows: Option<Windows>,
     pending_rom: Option<PathBuf>,
     last_frame: Option<Instant>,
+    last_acquire: Instant,
     cpu_ms: f32,
     failed: Option<String>,
 }
@@ -60,6 +62,7 @@ impl NativeApp {
             windows: None,
             pending_rom: rom,
             last_frame: None,
+            last_acquire: Instant::now(),
             cpu_ms: 0.0,
             failed: None,
         }
@@ -149,6 +152,22 @@ impl NativeApp {
         }
     }
 
+    fn acquire(&mut self) {
+        let Some(windows) = self.windows.as_mut() else {
+            return;
+        };
+        let start = Instant::now();
+        let elapsed_ms = milliseconds(start.duration_since(self.last_acquire));
+        self.last_acquire = start;
+        windows
+            .display
+            .acquire_timed(elapsed_ms as f32, || milliseconds(start.elapsed()));
+        if !windows.display.has_frame() {
+            std::thread::sleep(IDLE_WAIT);
+        }
+        windows.main.request_redraw();
+    }
+
     fn redraw(&mut self) {
         let start = Instant::now();
         let dt_ms = self.last_frame.map_or(0.0, |last| {
@@ -159,6 +178,7 @@ impl NativeApp {
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
+        windows.display.acquire(0.0);
         let surface = Some(surface_stats(&windows.main));
         let timing = FrameTiming {
             dt_ms,
@@ -247,9 +267,7 @@ impl ApplicationHandler for NativeApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
-        if let Some(windows) = self.windows.as_ref() {
-            windows.main.request_redraw();
-        }
+        self.acquire();
     }
 }
 
@@ -270,6 +288,10 @@ fn open_secondary(windows: &mut Windows, event_loop: &ActiveEventLoop) -> Result
         .map_err(|err| err.to_string())?;
     windows.secondary = Some(window);
     Ok(())
+}
+
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
 }
 
 fn window_source(window: &Arc<Window>) -> SurfaceSource {

@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use std::rc::Rc;
 
 use playdqmj1_engine::{FIFO_ONLY, Session, SettingChange, VsyncMode, Window};
@@ -76,5 +77,27 @@ fn a_suboptimal_surface_is_configured_again_once_per_second_at_most() -> Result<
     assert!((5..=6).contains(&configurations), "{configurations}");
     display.resize(Window::Main, 32, 24);
     assert_eq!(screen.configurations.get(), configurations + 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_frame_is_acquired_once_before_the_input_and_measured_apart() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (64, 48))?;
+    let session = Session::new(0);
+    assert_eq!(display.acquire_wait_ms(), None);
+    let clock = Cell::new(100.0);
+    display.acquire_timed(16.0, || clock.replace(clock.get() + 7.5));
+    assert_eq!(display.acquire_wait_ms(), Some(7.5));
+    assert!(display.has_frame());
+    display.acquire(16.0);
+    assert_eq!(screen.acquisitions.get(), 1);
+    display.resize(Window::Main, 80, 60);
+    assert!(!display.has_frame());
+    display.acquire(16.0);
+    assert_eq!(screen.acquisitions.get(), 2);
+    assert_eq!(display.render(&session, &[]).overlay_triangles, Some(0));
+    assert!(!display.has_frame());
     Ok(())
 }

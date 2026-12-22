@@ -114,7 +114,6 @@ impl Frontend {
     ) -> FrameStats {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
-        display.acquire(timing.dt_ms);
         let stats = display.render(&self.session, self.overlay.quads());
         for event in display.take_events() {
             self.session.log.push(event);

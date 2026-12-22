@@ -68,6 +68,7 @@ pub struct Display {
     views: Vec<ScreenView>,
     scene_revision: Option<u32>,
     events: Vec<String>,
+    acquire_wait_ms: Option<f32>,
 }
 
 impl Display {
@@ -93,6 +94,7 @@ impl Display {
             views: Vec::with_capacity(2),
             scene_revision: None,
             events,
+            acquire_wait_ms: None,
         })
     }
 
@@ -200,6 +202,23 @@ impl Display {
             renderer.set_model(session.model(), session.filter());
             self.scene_revision = Some(revision);
         }
+    }
+
+    pub fn acquire_timed(&mut self, elapsed_ms: f32, now_ms: impl Fn() -> f64) {
+        let start = now_ms();
+        self.acquire(elapsed_ms);
+        self.acquire_wait_ms = Some((now_ms() - start) as f32);
+    }
+
+    pub const fn acquire_wait_ms(&self) -> Option<f32> {
+        self.acquire_wait_ms
+    }
+
+    pub fn has_frame(&self) -> bool {
+        [&self.main, &self.secondary]
+            .into_iter()
+            .filter_map(WindowSlot::surface)
+            .any(WindowSurface::has_frame)
     }
 
     pub fn acquire(&mut self, elapsed_ms: f32) {

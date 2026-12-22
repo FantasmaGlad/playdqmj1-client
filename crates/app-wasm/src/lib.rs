@@ -163,6 +163,10 @@ impl PlayDqmj1Session {
             self.frontend.session.advance(dt_ms, cpu_ms);
             return false;
         };
+        match web_sys::window().and_then(|window| window.performance()) {
+            Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
+            None => display.acquire(dt_ms),
+        }
         let timing = FrameTiming { dt_ms, cpu_ms };
         let stats = self
             .frontend

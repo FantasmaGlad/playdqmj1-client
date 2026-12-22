@@ -228,6 +228,10 @@ impl WindowSurface {
         Ok(())
     }
 
+    pub const fn has_frame(&self) -> bool {
+        self.frame.is_some()
+    }
+
     pub const fn take_frame(&mut self) -> Option<SwapchainFrame> {
         self.frame.take()
     }

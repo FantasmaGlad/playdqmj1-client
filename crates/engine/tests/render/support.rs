@@ -23,6 +23,7 @@ pub struct Screen {
     pub refused_openings: Cell<u32>,
     pub openings: Cell<u32>,
     pub suboptimal: Cell<bool>,
+    pub acquisitions: Cell<u32>,
     pub configurations: Cell<u32>,
     pub present_modes: RefCell<Vec<wgpu::PresentMode>>,
     pub texture: RefCell<Option<wgpu::Texture>>,
@@ -70,6 +71,7 @@ impl Swapchain for SimulatedSwapchain {
     }
 
     fn acquire(&self) -> Acquired {
+        self.0.acquisitions.set(self.0.acquisitions.get() + 1);
         match self.0.faults.borrow_mut().pop_front() {
             Some(Fault::Lost) => Acquired::Lost,
             Some(Fault::Invalid) => Acquired::Invalid,
