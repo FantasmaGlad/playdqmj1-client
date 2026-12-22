@@ -11,8 +11,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: packaging-${{ github.ref }}
-  cancel-in-progress: true
+  group: packaging-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   installer:
