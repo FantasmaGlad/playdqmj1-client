@@ -6,6 +6,12 @@ use crate::renderer::Renderer;
 use crate::windows::SurfaceSource;
 
 impl Display {
+    pub fn lose_device(&self, cause: &str) {
+        if let Some(ctx) = self.context() {
+            ctx.lose(cause);
+        }
+    }
+
     pub(super) fn watch_device(&mut self, elapsed_ms: f32) {
         if self
             .renderer

@@ -14,6 +14,7 @@ use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::rom_source::JsRomSource;
+use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
 
 const TARGET: &str = "wasm32";
 const CPU_SCOPE: &str = "tick_frame";
@@ -23,6 +24,7 @@ const CPU_SCOPE: &str = "tick_frame";
 pub struct PlayDqmj1Session {
     frontend: Frontend,
     display: Option<Display>,
+    canvas: Option<WatchedCanvas>,
     width: u32,
     height: u32,
     dpi_scale: f32,
@@ -57,6 +59,7 @@ impl PlayDqmj1Session {
         Self {
             frontend: Frontend::new(Session::new(instance_id)),
             display: None,
+            canvas: None,
             width: 1280,
             height: 720,
             dpi_scale: 1.0,
@@ -184,6 +187,9 @@ impl PlayDqmj1Session {
             self.frontend.session.advance(dt_ms, cpu_ms);
             return false;
         };
+        if self.canvas.as_ref().is_some_and(WatchedCanvas::is_lost) {
+            display.lose_device(CONTEXT_LOST);
+        }
         let clock = web_sys::window().and_then(|window| window.performance());
         match clock.as_ref() {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
@@ -249,8 +255,9 @@ impl PlayDqmj1Session {
             adapter: AdapterChoice::Fastest,
             unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
         };
+        let canvas = WatchedCanvas::new(canvas)?;
         let display = Display::create(
-            surfaces::canvas_source(canvas),
+            canvas.source(),
             (self.width, self.height),
             config,
             self.frontend.atlas(),
@@ -262,6 +269,7 @@ impl PlayDqmj1Session {
             .map(|summary| gpu_json(&summary.backend, &summary.name))
             .ok_or_else(|| js_error("gpu not initialized"))?;
         self.display = Some(display);
+        self.canvas = Some(canvas);
         Ok(json)
     }
 

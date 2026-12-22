@@ -141,6 +141,12 @@ impl GpuContext {
         self.is_lost()
     }
 
+    pub fn lose(&self, cause: &str) {
+        if !self.lost.swap(true, Ordering::AcqRel) {
+            self.errors.push(format!("gpu device lost: {cause}"));
+        }
+    }
+
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }

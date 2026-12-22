@@ -186,6 +186,32 @@ fn a_lost_device_is_replaced_with_every_surface_and_reported() -> Result<(), Str
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_loss_the_platform_announces_is_reported_once_and_repaired() -> Result<(), String> {
+    let (mut display, session, screens) = dual_window()?;
+    screens[0].refused_openings.set(2);
+    for _ in 0..3 {
+        display.lose_device("context lost");
+    }
+    display.acquire(FRAME_MS);
+    assert_eq!(display.state(), DisplayState::DeviceRecovering);
+    display.lose_device("context lost");
+    let mut frames = 0;
+    while display.state() != DisplayState::Ready {
+        frame(&mut display, &session);
+        frames += 1;
+        assert!(frames < 100);
+    }
+    assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
+    let events = display.take_events();
+    let announced = events
+        .iter()
+        .filter(|event| *event == "gpu device lost: context lost");
+    assert_eq!(announced.count(), 1, "{events:?}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_device_lost_at_any_step_of_a_loading_frame_returns_with_the_model() -> Result<(), String> {
     const ID: ModelId = ModelId { rom: 1, index: 0 };
     let loaded = model(&[Quad::plain(RED, 31)])?;
