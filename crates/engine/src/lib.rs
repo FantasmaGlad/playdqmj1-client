@@ -26,7 +26,8 @@ pub use display::{Display, DisplayConfig, DisplayError, DisplayState, FIFO_ONLY}
 pub use input::{Key, KeyPress};
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
-    AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
+    AssetLocation, CatalogRefusal, CatalogScan, LoadedModel, MAX_CATALOG_ENTRIES, ModelCatalog,
+    ModelEntry, SceneError,
 };
 pub use output::{DrawnPicture, OutputLimits, OutputMode, effective_quality, output_mode};
 pub use recovery::Recovery;

@@ -175,6 +175,10 @@ impl Session {
         }
         if let Some(scan) = self.rom.scan.take() {
             self.rom.catalog = scan.finish();
+            for (refusal, count) in self.rom.catalog.refusals() {
+                self.log
+                    .push(format!("{count} entries of the ROM left out: {refusal}"));
+            }
         }
         if !self.rom.catalog.models().is_empty()
             && let Err(err) = self.select_model(0)

@@ -1,6 +1,4 @@
-use playdqmj1_core::formats::g3d::model::INVERSE_BIND_LEN;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
-use playdqmj1_core::nds::crc16::nds_crc16;
 use playdqmj1_engine::clock::DS_FRAME_CYCLES;
 use playdqmj1_engine::{RomStage, Session};
 use playdqmj1_gfx::{
@@ -8,158 +6,16 @@ use playdqmj1_gfx::{
     build_model_mesh,
 };
 
-const SHAPE: [u8; 2] = [0x05, 0];
-const END: u8 = 0x01;
+use crate::files::{
+    BEGIN_TRIANGLES, END, SHAPE, VERTEX_XY, cartridge, display_list, file, model, shapes,
+    textured_file, words,
+};
+
 const LOAD_MATRIX: [u8; 2] = [0x03, 4];
 const BLEND: u8 = 0x09;
 const POSITION_SCALE: u8 = 0x0B;
 const INVERSE_SCALE: u8 = 0x2B;
-const BEGIN_TRIANGLES: u8 = 0x40;
-const VERTEX_XY: u8 = 0x25;
 const RESTORE_MATRIX: u8 = 0x14;
-const NODES: usize = 0x40;
-const NAMES: usize = 0x200;
-
-fn words(values: &[usize]) -> Vec<u8> {
-    let words = values.iter().map(|value| *value as u32);
-    words.flat_map(u32::to_le_bytes).collect()
-}
-
-fn dictionary(entries: &[usize]) -> Vec<u8> {
-    let count = entries.len();
-    let mut bytes = vec![0, count as u8, 0, 0, 0, 0, 8, 0, 4, 0, 0, 0];
-    bytes.extend(words(entries));
-    bytes.resize(bytes.len() + count * 16, 0);
-    bytes
-}
-
-fn display_list(opcode: u8, count: usize) -> Vec<u8> {
-    let mut list = vec![BEGIN_TRIANGLES, 0, 0, 0, 0, 0, 0, 0];
-    for _ in 0..count.div_ceil(4) {
-        list.extend([opcode; 4]);
-        list.extend([0; 16]);
-    }
-    list
-}
-
-fn model(render_commands: &[u8], display_list: &[u8]) -> Vec<u8> {
-    let mut materials = vec![4, 0, 4, 0];
-    materials.extend(dictionary(&[]));
-    model_with(render_commands, display_list, &materials)
-}
-
-fn model_with(render_commands: &[u8], display_list: &[u8], materials: &[u8]) -> Vec<u8> {
-    let nodes = dictionary(&[]);
-    let header = dictionary(&[0]).len();
-    let mut polygons = dictionary(&[header]);
-    polygons.extend(words(&[0, 0, 16, display_list.len()]));
-    polygons.extend(display_list);
-    let commands_at = NODES + nodes.len();
-    let materials_at = commands_at + render_commands.len();
-    let polygons_at = materials_at + materials.len();
-    let binds_at = polygons_at + polygons.len();
-    let inverse_bind = vec![0; INVERSE_BIND_LEN];
-    let len = binds_at + INVERSE_BIND_LEN;
-    let mut raw = words(&[len, commands_at, materials_at, polygons_at, binds_at]);
-    raw.resize(NODES, 0);
-    [raw[0x17], raw[0x19]] = [1, 1];
-    let commands = render_commands.to_vec();
-    let materials = materials.to_vec();
-    [raw, nodes, commands, materials, polygons, inverse_bind].concat()
-}
-
-fn file(model: &[u8]) -> Vec<u8> {
-    let entry = dictionary(&[0]).len() + 8;
-    let block = [dictionary(&[entry]), model.to_vec()].concat();
-    let mut bytes = b"BMD0\xFF\xFE\x02\0".to_vec();
-    bytes.extend(words(&[20 + 8 + block.len(), 1 << 16 | 16, 20]));
-    bytes.extend(b"MDL0");
-    bytes.extend(words(&[8 + block.len()]));
-    bytes.extend(block);
-    bytes
-}
-
-fn named(names: &[&str], entry_size: usize, entries: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![
-        0,
-        names.len() as u8,
-        0,
-        0,
-        0,
-        0,
-        8,
-        0,
-        entry_size as u8,
-        0,
-        0,
-        0,
-    ];
-    bytes.extend(entries);
-    for name in names {
-        let mut name = name.as_bytes().to_vec();
-        name.resize(16, 0);
-        bytes.extend(name);
-    }
-    bytes
-}
-
-fn textured_materials(textures: &[&str]) -> Vec<u8> {
-    const RECORD: usize = 0x2C;
-    let count = textures.len();
-    let records_at = 4 + 12 + count * 20;
-    let bindings_at = records_at + count * RECORD;
-    let indices_at = bindings_at + 12 + count * 20;
-    let palettes_at = indices_at + count;
-    let offsets: Vec<usize> = (0..count)
-        .map(|index| records_at + index * RECORD)
-        .collect();
-    let mut section = [bindings_at as u16, palettes_at as u16]
-        .map(u16::to_le_bytes)
-        .concat();
-    section.extend(named(textures, 4, &words(&offsets)));
-    for _ in textures {
-        let mut record = vec![0, 0, RECORD as u8, 0];
-        record.resize(RECORD, 0);
-        section.extend(record);
-    }
-    let bound = (0..count).flat_map(|index| {
-        let [low, high] = ((indices_at + index) as u16).to_le_bytes();
-        [low, high, 1, 0]
-    });
-    section.extend(named(textures, 4, &bound.collect::<Vec<u8>>()));
-    section.extend((0..count).map(|index| index as u8));
-    section.extend(dictionary(&[]));
-    section
-}
-
-fn largest_textures(names: &[&str]) -> Vec<u8> {
-    const LARGEST_COLOR4: usize = 7 << 20 | 7 << 23 | 2 << 26;
-    let entries = names.iter().flat_map(|_| words(&[LARGEST_COLOR4, 0]));
-    let textures = named(names, 8, &entries.collect::<Vec<u8>>());
-    let palettes = dictionary(&[]);
-    let mut block = b"TEX0".to_vec();
-    block.extend(words(&[0x3C + textures.len() + palettes.len()]));
-    block.resize(0x3C, 0);
-    block[0x0E] = 0x3C;
-    let palettes_at = ((0x3C + textures.len()) as u16).to_le_bytes();
-    block[0x34..0x36].copy_from_slice(&palettes_at);
-    [block, textures, palettes].concat()
-}
-
-fn textured_file(names: &[&str]) -> Vec<u8> {
-    let list = display_list(VERTEX_XY, 4);
-    let mdl = file(&model_with(&shapes(1), &list, &textured_materials(names)));
-    let mdl = &mdl[20..];
-    let tex = largest_textures(names);
-    let mut bytes = b"BMD0\xFF\xFE\x02\0".to_vec();
-    bytes.extend(words(&[
-        24 + mdl.len() + tex.len(),
-        2 << 16 | 16,
-        24,
-        24 + mdl.len(),
-    ]));
-    [bytes, mdl.to_vec(), tex].concat()
-}
 
 fn mesh(render_commands: &[u8], display_list: &[u8]) -> Result<ModelMesh, String> {
     let bytes = file(&model(render_commands, display_list));
@@ -170,10 +26,6 @@ fn mesh(render_commands: &[u8], display_list: &[u8]) -> Result<ModelMesh, String
 fn counts(render_commands: &[u8], display_list: &[u8]) -> Result<[usize; 2], String> {
     let mesh = mesh(render_commands, display_list)?;
     Ok([mesh.vertices.len(), mesh.indices.len()])
-}
-
-fn shapes(count: usize) -> Vec<u8> {
-    [SHAPE.repeat(count), vec![END]].concat()
 }
 
 #[test]
@@ -216,24 +68,6 @@ fn a_skeleton_keeps_only_what_its_matrices_need_and_stops_at_the_matrix_stack() 
     let replaced = [&unused[..], &LOAD_MATRIX, &SHAPE, &unused, &[END]].concat();
     let kept = mesh(&replaced, &list).map(|mesh| mesh.skeleton.operation_count());
     assert_eq!(kept, Ok(3));
-}
-
-fn cartridge(file: &[u8]) -> Vec<u8> {
-    let name = b"m.nsbmd";
-    let mut names = vec![8, 0, 0, 0, 0, 0, 1, 0, name.len() as u8];
-    names.extend(name);
-    names.push(0);
-    let allocation_at = NAMES + names.len();
-    let start = allocation_at + 8;
-    let mut rom = vec![0; NAMES];
-    rom[0x0C..0x10].copy_from_slice(b"AJRP");
-    rom[0x40..0x50].copy_from_slice(&words(&[NAMES, names.len(), allocation_at, 8]));
-    for (covered, at) in [(0xC0..0x15C, 0x15C), (0..0x15E, 0x15E)] {
-        let crc = nds_crc16(&rom[covered]);
-        rom[at..at + 2].copy_from_slice(&crc.to_le_bytes());
-    }
-    let allocation = words(&[start, start + file.len()]);
-    [rom, names, allocation, file.to_vec()].concat()
 }
 
 #[test]

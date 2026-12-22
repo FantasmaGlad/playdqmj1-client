@@ -1,10 +1,13 @@
+mod scan;
+
+pub use scan::{CatalogRefusal, CatalogScan, MAX_CATALOG_ENTRIES};
+
 use core::fmt;
 use std::borrow::Cow;
 
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
-use playdqmj1_core::nds::nitrofs::NitroEntry;
 use playdqmj1_core::nds::{FpkArchive, NdsError};
 use playdqmj1_gfx::{
     MaterialTextures, MeshError, ModelMesh, TextureSource as GpuTextureSource, build_model_mesh,
@@ -50,6 +53,9 @@ pub struct ModelCatalog {
     models: Vec<ModelEntry>,
     textures: Vec<TextureSource>,
     pub rejected_blobs: u32,
+    name_bytes: usize,
+    past_the_end: u32,
+    overlapping: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,130 +143,7 @@ fn rank_of(model: &ModelEntry, source: &TextureSource) -> u8 {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct CatalogScan {
-    catalog: ModelCatalog,
-    next: usize,
-}
-
-impl CatalogScan {
-    pub fn step(&mut self, store: &RomStore, byte_budget: usize) -> bool {
-        let entries = store.entries();
-        let mut spent = 0usize;
-        while let Some(entry) = entries.get(self.next) {
-            if spent > 0 && spent >= byte_budget {
-                break;
-            }
-            self.next += 1;
-            spent = spent.saturating_add(self.catalog.scan_entry(store, entry));
-        }
-        self.next >= entries.len()
-    }
-
-    pub const fn scanned(&self) -> usize {
-        self.next
-    }
-
-    pub fn finish(mut self) -> ModelCatalog {
-        self.catalog.textures.sort_by(|a, b| a.name.cmp(&b.name));
-        self.catalog
-    }
-}
-
-fn is_asset_magic(magic: &[u8]) -> bool {
-    [BMD0, BTX0, FPK0]
-        .iter()
-        .any(|known| magic.starts_with(known))
-}
-
 impl ModelCatalog {
-    pub fn scan(store: &RomStore) -> Self {
-        let mut scan = CatalogScan::default();
-        while !scan.step(store, usize::MAX) {}
-        scan.finish()
-    }
-
-    fn scan_entry(&mut self, store: &RomStore, entry: &NitroEntry) -> usize {
-        let Ok(magic) = store.file_prefix(entry.file_id, MAGIC_LEN) else {
-            self.rejected_blobs += 1;
-            return MAGIC_LEN;
-        };
-        if !is_asset_magic(&magic) {
-            return magic.len();
-        }
-        let Ok(data) = store.file_by_id(entry.file_id) else {
-            self.rejected_blobs += 1;
-            return MAGIC_LEN;
-        };
-        let location = AssetLocation {
-            file_id: entry.file_id,
-            entry: None,
-        };
-        if data.starts_with(FPK0) {
-            self.scan_archive(&entry.path, entry.file_id, &data);
-        } else {
-            self.add_blob(&entry.path, location, &data);
-        }
-        MAGIC_LEN + data.len()
-    }
-
-    fn scan_archive(&mut self, path: &str, file_id: u16, data: &[u8]) {
-        let Ok(archive) = FpkArchive::parse(data) else {
-            self.rejected_blobs += 1;
-            return;
-        };
-        for (index, item) in archive.entries().iter().enumerate() {
-            let Ok(entry) = u16::try_from(index) else {
-                self.rejected_blobs += 1;
-                continue;
-            };
-            let location = AssetLocation {
-                file_id,
-                entry: Some(entry),
-            };
-            self.add_blob(&format!("{path}/{}", item.name), location, item.data);
-        }
-    }
-
-    fn add_blob(&mut self, label: &str, location: AssetLocation, data: &[u8]) {
-        let directory = directory_of(label);
-        if data.starts_with(BMD0) {
-            let Ok(bmd) = Nsbmd::parse(data) else {
-                self.rejected_blobs += 1;
-                return;
-            };
-            for (model, info) in bmd.models().iter().enumerate() {
-                let Ok(model) = u8::try_from(model) else {
-                    self.rejected_blobs += 1;
-                    continue;
-                };
-                let suffix = if bmd.models().len() > 1 {
-                    format!("#{}", info.name)
-                } else {
-                    String::new()
-                };
-                self.models.push(ModelEntry {
-                    label: format!("{label}{suffix}"),
-                    location,
-                    model,
-                    directory: directory.clone(),
-                });
-            }
-        } else if data.starts_with(BTX0) {
-            let Ok(btx) = Nsbtx::parse(data) else {
-                self.rejected_blobs += 1;
-                return;
-            };
-            for texture in btx.tex0.textures() {
-                self.textures.push(TextureSource {
-                    name: texture.name.to_owned(),
-                    location,
-                    directory: directory.clone(),
-                });
-            }
-        }
-    }
-
     pub fn models(&self) -> &[ModelEntry] {
         &self.models
     }
