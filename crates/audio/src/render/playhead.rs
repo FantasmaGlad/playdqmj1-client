@@ -1,3 +1,5 @@
+use core::ops::Range;
+
 use crate::driver::{Channel, Format};
 use crate::prepared::TAIL;
 use crate::sounds::Sounds;
@@ -6,6 +8,7 @@ pub const ONE_SAMPLE: i64 = 1 << 32;
 pub const GUARD: i64 = (TAIL as u64).cast_signed() / 2;
 pub const FULL_SCALE: i16 = 0x7FFF;
 const STEPS_PER_SQUARE: i64 = 8;
+const GENERATOR_SPAN: i64 = (STEPS_PER_SQUARE << 17) * ONE_SAMPLE;
 const FIRST_NOISE_CHANNEL: usize = 14;
 const NOISE_START: u16 = 0x7FFF;
 const NOISE_TAPS: u16 = 0x6000;
@@ -141,6 +144,16 @@ impl Playhead {
 
     pub const fn step(&self) -> i64 {
         self.position >> 32
+    }
+
+    pub const fn advance(&mut self, distance: i64) -> Range<i64> {
+        let repeats = matches!(self.shape, Shape::Square { .. } | Shape::Noise { .. });
+        if repeats && self.position >= GENERATOR_SPAN {
+            self.position -= GENERATOR_SPAN;
+        }
+        let first = self.step() + 1;
+        self.position += distance;
+        first..self.step() + 1
     }
 
     pub fn wrap(&mut self, span: &WaveSpan) {

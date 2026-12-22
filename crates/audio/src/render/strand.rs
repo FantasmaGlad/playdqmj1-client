@@ -150,9 +150,7 @@ impl Strand {
     }
 
     fn enter_steps(&mut self, kernel: &Kernel, step: i64, until_frame: f32) {
-        let first = self.head.step() + 1;
-        self.head.position += step;
-        for index in first..=self.head.step() {
+        for index in self.head.advance(step) {
             let level = self.head.shape.enter(index);
             let height = i32::from(level) - i32::from(self.head.level);
             if height != 0 {

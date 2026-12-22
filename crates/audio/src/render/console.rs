@@ -67,17 +67,16 @@ impl Reader {
 
     fn enter(&mut self, passed: i64) {
         let head = &mut self.head;
-        let first = head.step() + 1;
-        head.position += passed * ONE_SAMPLE;
+        let entered = head.advance(passed * ONE_SAMPLE);
         match head.shape {
             Shape::Silent => {}
             Shape::Wave(span) => {
-                self.bits += span.bits_entered(first - 1, head.step());
+                self.bits += span.bits_entered(entered.start - 1, entered.end - 1);
                 head.wrap(&span);
             }
-            Shape::Square { .. } => head.level = head.shape.enter(head.step()),
+            Shape::Square { .. } => head.level = head.shape.enter(entered.end - 1),
             Shape::Noise { .. } => {
-                for step in first..=head.step() {
+                for step in entered {
                     head.level = head.shape.enter(step);
                 }
             }

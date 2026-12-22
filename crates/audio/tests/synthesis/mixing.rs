@@ -1,12 +1,17 @@
-use playdqmj1_audio::render::Clock;
+use std::sync::Arc;
+
+use playdqmj1_audio::driver::clock::TICK_CYCLES;
+use playdqmj1_audio::driver::{Driver, Setup};
+use playdqmj1_audio::render::{Clock, ConsoleMixer, Playhead};
+use playdqmj1_audio::sounds::Sounds;
 use playdqmj1_audio::timeline::{Moment, Timeline};
 use playdqmj1_audio::{AudioCommand, AudioQuality, MasterVolume};
 
-use crate::archive::{Patch, Wave};
+use crate::archive::{Patch, Wave, sdat};
 use crate::trace::Piece;
 use crate::{
-    BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, held_note, patch,
-    player_of, render, start, timer_of,
+    BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract, held_note,
+    patch, player_of, render, start, timer_of,
 };
 
 const SETTLED: usize = 4_096;
@@ -175,6 +180,56 @@ fn a_square_of_the_last_code_never_rises() {
             assert!((level + 0.5).abs() <= tolerance(quality), "{level}");
         }
     }
+}
+
+#[test]
+fn a_held_generator_keeps_its_phase_and_never_overflows() -> Result<(), String> {
+    const HOUR_IN_TICKS: i64 = 691_042;
+    let highest = [0xC5, 127, 0xC4, 127, 0xC7, 0];
+    let held = [127, 127, 0, 0x81, 1, 127, 127, 0, 0x80, 0xFF, 0x7F, 0xFF];
+    let voices = [PSG_KIND, NOISE_KIND].map(patch);
+    let archive = sdat(&[&highest[..], &held].concat(), &voices, &[]);
+    let sequence = Arc::new(extract(&archive, 0).map_err(|e| e.to_string())?);
+    let mut sounds = Sounds::new();
+    let slot = sounds.insert(Arc::clone(&sequence));
+    let setup = Setup {
+        slot: slot.ok_or("every sound slot is taken")?,
+        voices: 0,
+        priority: 64,
+    };
+    let mut driver = Driver::new();
+    driver.prepare(0, setup, &sequence);
+    driver.start(0);
+    let tick = u64::from(TICK_CYCLES);
+    let mut mixer = ConsoleMixer::new(Clock::new(1), tick);
+    for _ in 0..2 {
+        driver.tick(&sounds, &mut |_| ());
+    }
+    mixer.follow(driver.registers(), &sounds);
+    let sounding = |mixer: &ConsoleMixer| {
+        let heads = mixer.heads().into_iter();
+        heads
+            .filter(Playhead::is_sounding)
+            .map(|head| head.step())
+            .collect::<Vec<i64>>()
+    };
+    assert_eq!(sounding(&mixer), [-1, -1]);
+    for _ in 0..400 {
+        mixer.pass(tick);
+    }
+    assert!(sounding(&mixer).iter().all(|step| *step < 1 << 21));
+    let Some(square) = mixer.heads().into_iter().find(Playhead::is_sounding) else {
+        unreachable!("the square sounds");
+    };
+    let mut held = square;
+    let steps_per_tick = i64::from(TICK_CYCLES / 2 / 16);
+    for ticks in 1..=HOUR_IN_TICKS {
+        held.advance(steps_per_tick << 32);
+        let walked = square.step() + ticks * steps_per_tick;
+        assert_eq!((held.step() - walked) % 8, 0);
+    }
+    assert!(held.step() < 1 << 21);
+    Ok(())
 }
 
 fn busy_player(quality: AudioQuality) -> playdqmj1_audio::AudioPlayer {
