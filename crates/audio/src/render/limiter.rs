@@ -52,3 +52,22 @@ impl Limiter {
         self.gain
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_close_peaks_both_leave_under_the_ceiling() {
+        const AHEAD: usize = 64;
+        const PEAK: f32 = 2.0;
+        let peaks = [0, AHEAD / 2];
+        let mut limiter = Limiter::new(AHEAD, 48_000);
+        for at in 0..=peaks[1] + AHEAD {
+            let gain = limiter.gain_before(if peaks.contains(&at) { PEAK } else { 0.0 });
+            if at >= AHEAD && peaks.contains(&(at - AHEAD)) {
+                assert!(gain * PEAK <= CEILING + 1e-5, "{at}: {gain}");
+            }
+        }
+    }
+}

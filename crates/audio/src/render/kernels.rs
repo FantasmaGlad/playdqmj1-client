@@ -58,3 +58,18 @@ pub fn class_for(step: i64, current: usize) -> usize {
         .find(|&class| step <= fastest_step(class))
         .unwrap_or(CLASSES - 1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pitch_that_wavers_around_a_limit_keeps_its_kernel() {
+        let limit = fastest_step(0);
+        assert_eq!(class_for(limit, 0), 0);
+        assert_eq!(class_for(limit + 1, 0), 1);
+        assert_eq!(class_for(limit / 10 * 9, 1), 1);
+        assert_eq!(class_for(limit / 10 * 9 - 1, 1), 0);
+        assert_eq!(class_for(i64::MAX, 0), CLASSES - 1);
+    }
+}

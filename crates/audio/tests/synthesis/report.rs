@@ -1,4 +1,4 @@
-use playdqmj1_audio::{AudioQuality, AudioRates, MasterVolume, PlayerReport};
+use playdqmj1_audio::{AudioCommand, AudioQuality, AudioRates, MasterVolume, PlayerReport};
 
 use crate::archive::Wave;
 use crate::{
@@ -76,6 +76,43 @@ fn a_note_without_its_wave_is_counted() {
     assert_eq!(metrics.map(|m| m.missing_waves), Some(1));
     assert_eq!(metrics.map(|m| m.missed_notes), Some(0));
     assert_eq!(metrics.map(|m| m.active_channels), Some(0));
+    player.apply(AudioCommand::StopAll);
+    let metrics = player.report().metrics;
+    assert_eq!(metrics.map(|m| m.missing_waves), Some(0));
+}
+
+fn voices_after(bytecode: &[u8]) -> Option<(usize, u32)> {
+    let mut absent = patch(WAVE_KIND);
+    absent.wave = 9;
+    let patches = [absent, patch(PSG_KIND)];
+    let mut player = start(bytecode, &patches, &[looped(ADPCM, 68)]);
+    render(&mut player, 4_096);
+    let metrics = player.report().metrics;
+    metrics.map(|m| (m.active_channels, m.missing_waves))
+}
+
+#[test]
+fn a_draw_keeps_the_sign_of_its_limit() {
+    const ABOVE_ZERO: u8 = 0xBA;
+    const BELOW_ZERO: u8 = 0xBC;
+    for (limit, comparison, voices) in [
+        (100i16, ABOVE_ZERO, 1),
+        (100, BELOW_ZERO, 0),
+        (-100, ABOVE_ZERO, 0),
+        (-100, BELOW_ZERO, 1),
+    ] {
+        let [low, high] = limit.to_le_bytes();
+        let draw = [0x81, 1, 0xB6, 0, low, high, comparison, 0, 0, 0, 0xA2];
+        let bytecode = [&draw[..], &held_note(BASE_KEY)].concat();
+        assert_eq!(voices_after(&bytecode), Some((voices, 0)), "{limit}");
+    }
+}
+
+#[test]
+fn a_program_above_the_largest_one_changes_nothing() {
+    let above = [0x81, 1, 0x81, 0x84, 0x80, 0];
+    let bytecode = [&above[..], &held_note(BASE_KEY)].concat();
+    assert_eq!(voices_after(&bytecode), Some((1, 0)));
 }
 
 #[test]

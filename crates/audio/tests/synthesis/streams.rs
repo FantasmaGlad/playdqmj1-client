@@ -431,14 +431,23 @@ fn an_unreadable_stream_file_is_named() -> Result<(), String> {
         let named = matches!(refused, Some(ExtractError::Format(_)));
         assert!(named, "{at:#x} {value:?}: {refused:?}");
     }
-    let mut countless = file.clone();
-    countless[0x2C..0x30].copy_from_slice(&endless);
-    countless[0x34..0x38].fill(0);
-    let refused = refusal(countless, on(0, 64));
-    assert!(matches!(
-        refused,
-        Some(ExtractError::Format(FormatError::InvalidBlock { .. }))
-    ));
+    for blocks in [2, u32::MAX] {
+        let mut hollow = file.clone();
+        hollow[0x2C..0x30].copy_from_slice(&blocks.to_le_bytes());
+        hollow[0x34..0x38].fill(0);
+        if blocks == 2 {
+            hollow[0x30..0x34].fill(0);
+        }
+        let refused = refusal(hollow, on(0, 64));
+        let named = matches!(
+            refused,
+            Some(ExtractError::Format(FormatError::InvalidBlock {
+                format: "STRM_blocks",
+                ..
+            }))
+        );
+        assert!(named, "{blocks}: {refused:?}");
+    }
     let unknown_step = strm(ADPCM, vec![(8, vec![vec![0, 0, 89, 0, 1, 2, 3, 4]])]);
     let refused = refusal(unknown_step.file(), on(0, 64));
     assert!(matches!(refused, Some(ExtractError::Format(_))));
@@ -456,6 +465,9 @@ fn an_unreadable_stream_file_is_named() -> Result<(), String> {
     let mut loud = on(0, 64);
     loud.volume = 128;
     assert_eq!(refusal(file.clone(), loud), out_of_range);
+    let both = held(&[64, 64], 90).file();
+    let on_one_voice = stream_archive(both, on(0, 64), &[&[12, 12]]);
+    assert_eq!(extract_first_stream(&on_one_voice).err(), out_of_range);
     let archive = stream_archive(file, on(0, 64), &STREAM_VOICES);
     let sdat = Sdat::parse(&archive).map_err(|e| e.to_string())?;
     let absent = extract_stream(sdat.index(), 1, |range| {
