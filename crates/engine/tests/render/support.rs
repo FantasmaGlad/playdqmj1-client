@@ -1,0 +1,116 @@
+use core::cell::{Cell, RefCell};
+use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use playdqmj1_engine::{Display, DisplayConfig, SurfaceSource};
+use playdqmj1_gfx::{Acquired, AdapterChoice, MaskImage, Swapchain, SwapchainFrame, wgpu};
+
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    Lost,
+    Invalid,
+    Outdated,
+}
+
+#[derive(Debug, Default)]
+pub struct Screen {
+    pub faults: RefCell<VecDeque<Fault>>,
+    pub refused_openings: Cell<u32>,
+    pub openings: Cell<u32>,
+    pub texture: RefCell<Option<wgpu::Texture>>,
+}
+
+#[derive(Debug)]
+struct SimulatedSwapchain(Rc<Screen>);
+
+impl Swapchain for SimulatedSwapchain {
+    fn window_surface(&self) -> Option<&wgpu::Surface<'static>> {
+        None
+    }
+
+    fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
+        wgpu::SurfaceCapabilities {
+            formats: vec![FORMAT],
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            ..wgpu::SurfaceCapabilities::default()
+        }
+    }
+
+    fn configure(&self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("simulated_swapchain"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.format,
+            usage: config.usage | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &config.view_formats,
+            texture_binding_view_dimension: None,
+        });
+        self.0.texture.replace(Some(texture));
+    }
+
+    fn acquire(&self) -> Acquired {
+        match self.0.faults.borrow_mut().pop_front() {
+            Some(Fault::Lost) => Acquired::Lost,
+            Some(Fault::Invalid) => Acquired::Invalid,
+            Some(Fault::Outdated) => Acquired::Outdated,
+            None => match self.0.texture.borrow().as_ref() {
+                Some(texture) => Acquired::Frame(SwapchainFrame::offscreen(texture.clone())),
+                None => Acquired::Invalid,
+            },
+        }
+    }
+}
+
+pub fn source(screen: &Rc<Screen>) -> SurfaceSource {
+    let screen = Rc::clone(screen);
+    SurfaceSource::new(move |_| {
+        screen.openings.set(screen.openings.get() + 1);
+        let refused = screen.refused_openings.get();
+        if refused > 0 {
+            screen.refused_openings.set(refused - 1);
+            return Err(String::from("refused by the test"));
+        }
+        Ok(Box::new(SimulatedSwapchain(Rc::clone(&screen))))
+    })
+}
+
+pub fn finish<T>(future: impl Future<Output = T>) -> T {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
+
+pub fn atlas() -> MaskImage {
+    MaskImage {
+        width: 8,
+        height: 8,
+        coverage: vec![255; 64],
+    }
+}
+
+pub fn display(screen: &Rc<Screen>, size: (u32, u32)) -> Result<Display, String> {
+    let config = DisplayConfig {
+        adapter: AdapterChoice::Software,
+        unlocked: false,
+    };
+    finish(Display::create(source(screen), size, config, &atlas())).map_err(|err| err.to_string())
+}

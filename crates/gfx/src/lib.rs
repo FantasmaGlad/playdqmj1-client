@@ -7,6 +7,7 @@ pub mod model;
 pub mod overlay;
 pub mod pipeline;
 pub mod surface;
+pub mod swapchain;
 pub mod timing;
 
 pub use bytemuck;
@@ -25,5 +26,6 @@ pub use pipeline::{
     DepthTarget, DsPipeline, FilterMode, SceneUniforms, VIEW_SLOTS,
 };
 pub use surface::{SurfaceCounters, SurfaceError, WindowSurface, select_present_mode};
+pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
 pub use timing::{GpuTimer, timestamp_delta_ms};
 pub use wgpu;

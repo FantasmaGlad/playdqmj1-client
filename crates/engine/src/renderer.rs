@@ -1,6 +1,6 @@
 use playdqmj1_gfx::{
     DrawStats, DsPipeline, FilterMode, GpuContext, GpuModel, GpuTimer, MaskImage, Mat4,
-    OverlayPipeline, OverlayVertex, SceneUniforms, SurfaceError, WindowSurface, wgpu,
+    OverlayPipeline, OverlayVertex, SceneUniforms, WindowSurface, wgpu,
 };
 
 use crate::layout::ViewportRect;
@@ -125,16 +125,14 @@ impl Renderer {
         surface: &mut WindowSurface,
         frame: &WindowFrame<'_>,
         timed: bool,
-    ) -> Result<Option<FrameStats>, SurfaceError> {
+    ) -> Option<FrameStats> {
         if timed && let Some(timer) = self.timer.as_mut() {
             timer.collect();
         }
-        let Some(texture) = surface.acquire(&self.ctx)? else {
-            return Ok(None);
-        };
+        let swapchain_frame = surface.take_frame()?;
         self.overlay
             .prepare(&self.ctx, frame.overlay, surface.size());
-        let target = texture
+        let target = swapchain_frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
@@ -148,8 +146,8 @@ impl Renderer {
             timer.resolve(&mut encoder);
         }
         self.ctx.queue.submit(core::iter::once(encoder.finish()));
-        self.ctx.queue.present(texture);
-        Ok(Some(stats))
+        swapchain_frame.present(&self.ctx.queue);
+        Some(stats)
     }
 
     fn begin_pass<'e>(

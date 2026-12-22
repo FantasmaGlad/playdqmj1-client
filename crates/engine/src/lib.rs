@@ -5,19 +5,22 @@ pub mod display;
 pub mod input;
 pub mod layout;
 pub mod model_catalog;
+pub mod recovery;
 pub mod renderer;
 pub mod rom_store;
 pub mod session;
 pub mod settings;
 pub mod tool_scene;
+pub mod windows;
 
 pub use clock::{DsClock, FrameSteps};
-pub use display::{Display, DisplayError, DisplayFrame};
+pub use display::{Display, DisplayConfig, DisplayError};
 pub use input::Key;
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
     AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
 };
+pub use recovery::Recovery;
 pub use renderer::{
     FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState, WindowFrame,
 };
@@ -25,6 +28,7 @@ pub use rom_store::{RomSource, RomStore};
 pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
 pub use tool_scene::Orbit;
+pub use windows::{SurfaceSource, WindowState};
 
 pub use playdqmj1_audio::MasterVolume;
 

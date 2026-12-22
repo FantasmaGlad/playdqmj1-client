@@ -1,9 +1,7 @@
 use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, Reading};
-use playdqmj1_engine::{
-    Display, DisplayFrame, FrameStats, Key, PlatformReport, Session, SettingChange, Window,
-};
+use playdqmj1_engine::{Display, FrameStats, Key, PlatformReport, Session, SettingChange, Window};
+use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
-use playdqmj1_gfx::{MaskImage, SurfaceError};
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::menu::{EscMenu, MenuAction};
@@ -113,18 +111,18 @@ impl Frontend {
         display: &mut Display,
         timing: FrameTiming,
         platform: impl FnOnce(&Display) -> PlatformReport,
-    ) -> Result<DisplayFrame, SurfaceError> {
+    ) -> FrameStats {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
-        let result = display.render(&self.session, self.overlay.quads());
+        display.acquire(timing.dt_ms);
+        let stats = display.render(&self.session, self.overlay.quads());
         for event in display.take_events() {
             self.session.log.push(event);
         }
-        let stats = result.as_ref().map_or_default(|frame| frame.stats);
         let renderer = &display.renderer;
         let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
         self.end_frame(timing, size, stats, gpu_ms);
-        result
+        stats
     }
 
     pub fn begin_frame(

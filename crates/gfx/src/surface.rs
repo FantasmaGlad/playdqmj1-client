@@ -1,5 +1,8 @@
 use crate::context::GpuContext;
 use crate::pipeline::{DepthTarget, create_depth_target};
+use crate::swapchain::{Acquired, Swapchain, SwapchainFrame};
+
+const ACQUIRE_ATTEMPTS: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceError {
@@ -26,7 +29,8 @@ pub struct SurfaceCounters {
 
 #[derive(Debug)]
 pub struct WindowSurface {
-    surface: wgpu::Surface<'static>,
+    swapchain: Box<dyn Swapchain>,
+    frame: Option<SwapchainFrame>,
     caps: wgpu::SurfaceCapabilities,
     config: wgpu::SurfaceConfiguration,
     depth: DepthTarget,
@@ -57,12 +61,12 @@ fn linear_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat
 impl WindowSurface {
     pub fn new(
         ctx: &GpuContext,
-        surface: wgpu::Surface<'static>,
+        swapchain: Box<dyn Swapchain>,
         width: u32,
         height: u32,
         unlocked: bool,
     ) -> Option<Self> {
-        let caps = surface.get_capabilities(&ctx.adapter);
+        let caps = swapchain.capabilities(&ctx.adapter);
         let format = linear_format(&caps)?;
         let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             wgpu::CompositeAlphaMode::Opaque
@@ -80,10 +84,11 @@ impl WindowSurface {
             alpha_mode,
             view_formats: Vec::new(),
         };
-        surface.configure(&ctx.device, &config);
+        swapchain.configure(&ctx.device, &config);
         let depth = create_depth_target(&ctx.device, config.width, config.height);
         Some(Self {
-            surface,
+            swapchain,
+            frame: None,
             caps,
             config,
             depth,
@@ -127,38 +132,41 @@ impl WindowSurface {
         }
     }
 
-    pub fn acquire(
-        &mut self,
-        ctx: &GpuContext,
-    ) -> Result<Option<wgpu::SurfaceTexture>, SurfaceError> {
-        if self.empty {
-            return Ok(None);
+    pub fn acquire(&mut self, ctx: &GpuContext) -> Result<(), SurfaceError> {
+        if self.empty || self.frame.is_some() {
+            return Ok(());
         }
         if self.stale {
             self.reconfigure(ctx);
         }
-        for _ in 0..2 {
-            match self.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame) => return Ok(Some(frame)),
-                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+        for _ in 0..ACQUIRE_ATTEMPTS {
+            match self.swapchain.acquire() {
+                Acquired::Frame(frame) => {
+                    self.frame = Some(frame);
+                    return Ok(());
+                }
+                Acquired::Suboptimal(frame) => {
                     self.stale = true;
-                    return Ok(Some(frame));
+                    self.frame = Some(frame);
+                    return Ok(());
                 }
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    self.counters.skipped += 1;
-                    return Ok(None);
-                }
-                wgpu::CurrentSurfaceTexture::Outdated => self.reconfigure(ctx),
-                wgpu::CurrentSurfaceTexture::Lost => return Err(SurfaceError::Lost),
-                wgpu::CurrentSurfaceTexture::Validation => return Err(SurfaceError::Validation),
+                Acquired::Skipped => break,
+                Acquired::Outdated => self.reconfigure(ctx),
+                Acquired::Lost => return Err(SurfaceError::Lost),
+                Acquired::Invalid => return Err(SurfaceError::Validation),
             }
         }
         self.counters.skipped += 1;
-        Ok(None)
+        Ok(())
+    }
+
+    pub const fn take_frame(&mut self) -> Option<SwapchainFrame> {
+        self.frame.take()
     }
 
     fn reconfigure(&mut self, ctx: &GpuContext) {
-        self.surface.configure(&ctx.device, &self.config);
+        self.frame = None;
+        self.swapchain.configure(&ctx.device, &self.config);
         self.stale = false;
         self.counters.reconfigured += 1;
     }

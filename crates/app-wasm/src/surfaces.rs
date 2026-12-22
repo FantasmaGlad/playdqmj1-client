@@ -1,13 +1,13 @@
-use playdqmj1_engine::DisplayError;
+use playdqmj1_engine::SurfaceSource;
 use playdqmj1_gfx::wgpu;
 
-pub fn canvas_surface(
-    instance: &wgpu::Instance,
-    canvas: &web_sys::HtmlCanvasElement,
-) -> Result<wgpu::Surface<'static>, DisplayError> {
-    instance
-        .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-        .map_err(|err| DisplayError::Surface(err.to_string()))
+pub fn canvas_source(canvas: web_sys::HtmlCanvasElement) -> SurfaceSource {
+    SurfaceSource::new(move |instance| {
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+            .map_err(|err| err.to_string())?;
+        Ok(Box::new(surface))
+    })
 }
 
 pub fn module_memory_bytes() -> Option<u64> {

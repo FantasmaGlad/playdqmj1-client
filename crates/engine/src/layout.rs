@@ -33,6 +33,13 @@ pub enum Window {
 
 impl Window {
     pub const ALL: [Self; 2] = [Self::Main, Self::Secondary];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Secondary => "secondary",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
