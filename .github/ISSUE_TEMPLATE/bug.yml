@@ -1,0 +1,63 @@
+name: Bug report
+description: The game does something wrong or fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Never attach a ROM, a save file or any other game data. Write in English.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version shown by F3.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where you play
+      options:
+        - Browser
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: System, browser and graphics processor with their versions, for example Windows 11, Firefox 146, Radeon RX 6600.
+    validations:
+      required: true
+  - type: dropdown
+    id: region
+    attributes:
+      label: Region of your ROM
+      options:
+        - Europe
+        - North America
+        - Japan
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you do, from the start of the game.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: The exact message included. A picture of the F3 panel helps for a speed or a sound problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If the original game does it, say where.
+    validations:
+      required: true

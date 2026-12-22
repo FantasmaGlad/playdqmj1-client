@@ -1,33 +1,62 @@
-# playdqmj1-client
+<p align="center">
+  <img src="docs/cover.png" width="240" alt="Cover art of Dragon Quest Monsters: Joker">
+</p>
 
-Native and WebAssembly 3D client for PlayDQMJ1. It renders Dragon Quest Monsters: Joker assets, synthesizes DS audio in real time, and exposes display modes and diagnostics across desktop and browsers.
+<h1 align="center">playdqmj1-client</h1>
 
-## Workspace
+<p align="center">
+  <b>English</b> · <a href="docs/README.fr.md">Français</a> · <a href="docs/README.ja.md">日本語</a>
+</p>
 
-| Crate | Role |
-| :--- | :--- |
-| `playdqmj1-gfx` | GPU context, surfaces and DS model rendering |
-| `playdqmj1-audio` | Multi-channel DS music and sound synthesizer driven by commands on the audio thread |
-| `playdqmj1-engine` | Platform-free session, DS fixed-step clock, screen layouts, display windows and diagnostics |
-| `playdqmj1-ui` | Embedded bitmap font, F3 overlay, settings menu and keyboard routing |
-| `playdqmj1-native` | Desktop client: winit windows, cpal audio output and headless GPU and ROM probes |
-| `playdqmj1-wasm` | WebAssembly client bindings; the ROM stays in JavaScript memory and is read by range |
-| `playdqmj1-worklet` | WebAssembly synthesizer for the browser `AudioWorklet`, fed with encoded audio commands |
+<p align="center">
+  The monsters and the music of Dragon Quest Monsters: Joker, on the desktop and in the browser, from your own ROM.
+</p>
 
-The JSON exchanged between the WebAssembly module and the web shell follows `schema/contract-v0.schema.json`; engine tests validate every emitted document against it.
+<p align="center">
+  <a href="https://play.dqmj1.wiki"><b>Play</b></a> ·
+  <a href="https://play.dqmj1.wiki/leaderboards">Leaderboards</a> ·
+  <a href="https://play.dqmj1.wiki/status">Status</a> ·
+  <a href="docs/SECURITY.md">Security</a>
+</p>
 
-On Linux the native client builds against the ALSA headers (`libasound2-dev` on Debian and Ubuntu). `cargo run -p playdqmj1-native --release -- --rom <path>` opens the windowed client; `--help` lists the probe modes.
+<p align="center">
+  <a href="https://github.com/FantasmaGlad/playdqmj1-client/actions/workflows/ci.yml"><img src="https://github.com/FantasmaGlad/playdqmj1-client/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
+</p>
+
+## Install
+
+Play in the browser at [play.dqmj1.wiki](https://play.dqmj1.wiki), or build the desktop client with [Rust](https://rustup.rs):
+
+```sh
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-client \
+  playdqmj1-native
+playdqmj1-native --rom game.nds
+```
+
+On Debian and Ubuntu, install `libasound2-dev` and `pkg-config` first.
+
+No game data is included. Bring a ROM of your own copy: it stays on your device.
+
+## Security
+
+Report a vulnerability privately: [security policy](docs/SECURITY.md).
+
+## Contributing
+
+Read the [contributing guide](docs/CONTRIBUTING.md) and the [code of conduct](docs/CODE_OF_CONDUCT.md) first.
 
 ## Related
 
-| Repository | Role |
+| Repository | Content |
 | :--- | :--- |
-| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Core formats, save handling, deterministic battle simulation, and binary protocol |
-| [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM extraction, inspection, and differential verification tools |
-| [playdqmj1-client](https://github.com/FantasmaGlad/playdqmj1-client) | Native and WebAssembly renderer, DS audio synthesizer, and F3 diagnostics |
-| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | WebSocket PvP server, ranked results, and public HTTP API |
-| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | Game page and public portal for play.dqmj1.wiki |
+| [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) | [play.dqmj1.wiki](https://play.dqmj1.wiki) |
+| [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | PvP server and public API |
+| [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, battles and protocol |
+| [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM tools and verification |
+| [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Vulnerability reports and release keys |
 
 ## License
 
-MIT: [LICENSE](LICENSE).
+MIT: [LICENSE](LICENSE). It covers neither the cover art nor the game Dragon Quest Monsters: Joker: all rights to both belong to SQUARE ENIX. PlayDQMJ1 is an unofficial fan project, not affiliated with SQUARE ENIX.
