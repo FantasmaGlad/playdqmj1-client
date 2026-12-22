@@ -35,6 +35,7 @@ fn insert(ui: &mut Frontend) {
 fn frontend() -> Frontend {
     let mut ui = Frontend::new(Session::new(0));
     insert(&mut ui);
+    ui.session.log.clear();
     ui
 }
 

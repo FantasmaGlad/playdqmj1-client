@@ -7,6 +7,8 @@ use crate::diagnostics::{JsonObject, RomStats, cause, sha256_prefix, sha256_pref
 use crate::model_catalog::{CatalogScan, ModelCatalog};
 use crate::rom_store::{RomSource, RomStore, check_rom_size};
 
+const NO_SEQUENCE: &str = "no sequence to play in the sound archive of this ROM";
+
 #[derive(Debug, Default)]
 pub(super) struct RomState {
     pub(super) store: Option<RomStore>,
@@ -89,6 +91,9 @@ impl Session {
         let game_code = store.index().header().game_code_str().to_owned();
         let files = store.entries().len();
         let sequences = playable_sequences(&store);
+        if sequences.is_empty() {
+            self.log.push(NO_SEQUENCE);
+        }
         self.rom = RomState {
             region: Some(region),
             title: format!("{region} {game_code}"),
@@ -259,6 +264,18 @@ mod tests {
         assert!(matches!(session.rom_stage(), RomStage::Indexing(_)));
         assert!(session.finish_loading());
         assert_eq!(session.rom_stage(), RomStage::Ready);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rom_without_a_readable_sound_archive_says_so_once() -> Result<(), SessionError> {
+        let mut session = Session::new(0);
+        let summary = session.load_rom(Box::new(cartridge(*b"AJRP")))?;
+        assert_eq!(summary.sequences, 0);
+        session.finish_loading();
+        assert!(!session.select_sequence(0));
+        let lines: Vec<&str> = session.log.lines().collect();
+        assert_eq!(lines, [NO_SEQUENCE]);
         Ok(())
     }
 
