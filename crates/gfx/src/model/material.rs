@@ -74,7 +74,7 @@ impl MaterialState {
                 let [diffuse, ambient] = color_pair(material.diffuse_ambient);
                 let [specular, emission] = color_pair(material.specular_emission);
                 Self {
-                    name: material.name.to_owned(),
+                    name: material.name.to_string(),
                     texture: bound_name(&set.textures, index),
                     palette: bound_name(&set.palettes, index),
                     width: material.width,
@@ -113,7 +113,7 @@ fn bound_name(
                 .iter()
                 .any(|&m| usize::from(m) == material)
         })
-        .map(|binding| binding.name.to_owned())
+        .map(|binding| binding.name.to_string())
 }
 
 pub const fn expand5(v: u8) -> u8 {

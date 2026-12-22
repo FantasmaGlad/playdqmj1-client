@@ -265,9 +265,10 @@ impl ModelCatalog {
         let btx = Nsbtx::parse(data).ok()?;
         let directory = super::directory_of(label);
         for texture in btx.tex0.textures() {
-            if self.holds(texture.name.len() + directory.len()) {
+            let name = texture.name.to_string();
+            if self.holds(name.len() + directory.len()) {
                 self.textures.push(TextureSource {
-                    name: texture.name.to_owned(),
+                    name,
                     location,
                     directory: directory.clone(),
                 });

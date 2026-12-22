@@ -49,9 +49,10 @@ fn commands_without_a_vertex_stop_after_one_frame_of_the_console() {
         assert_eq!(counts(&shapes(most + 1), &list), Err(refusal.clone()));
     }
     let blend = [vec![BLEND, 0, 255], vec![0; 255 * 3]].concat();
-    assert_eq!(counts(&blend.repeat(2), &[]), Ok([0; 2]));
+    let blends = |count| [blend.repeat(count), vec![END]].concat();
+    assert_eq!(counts(&blends(2), &[]), Ok([0; 2]));
     let too_many = MAX_MODEL_COMMANDS / 256 + 1;
-    assert_eq!(counts(&blend.repeat(too_many), &[]), Err(refusal));
+    assert_eq!(counts(&blends(too_many), &[]), Err(refusal));
 }
 
 #[test]

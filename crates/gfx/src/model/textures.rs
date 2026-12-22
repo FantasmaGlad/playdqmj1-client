@@ -107,7 +107,9 @@ fn find_texture<'s, 'a>(
 ) -> Option<(&'s TextureSource<'a>, usize)> {
     sources.iter().find_map(|source| {
         let textures = source.tex0.textures();
-        let index = textures.iter().position(|texture| texture.name == name)?;
+        let index = textures
+            .iter()
+            .position(|texture| texture.name.matches_text(name))?;
         Some((source, index))
     })
 }
@@ -121,7 +123,9 @@ fn find_palette<'s, 'a>(
         .chain(sources)
         .find_map(|source| {
             let palettes = source.tex0.palettes();
-            let index = palettes.iter().position(|palette| palette.name == name)?;
+            let index = palettes
+                .iter()
+                .position(|palette| palette.name.matches_text(name))?;
             Some((source, index))
         })
 }

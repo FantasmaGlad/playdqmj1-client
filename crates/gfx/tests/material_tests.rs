@@ -1,4 +1,5 @@
 use playdqmj1_core::formats::g3d::model::{Material, MaterialSet};
+use playdqmj1_core::formats::g3d::name::ResourceName;
 use playdqmj1_gfx::{CullMode, MaterialState, MaterialUniforms};
 
 const LIGHTS: u32 = 0b0101;
@@ -9,7 +10,7 @@ const VERTEX_COLOR: u32 = 1 << 15;
 fn material(polygon_attr: u32) -> MaterialState {
     let set = MaterialSet {
         materials: vec![Material {
-            name: "material",
+            name: ResourceName::from_padded(b"material"),
             diffuse_ambient: 0x0421 << 16 | VERTEX_COLOR | 0x001F,
             specular_emission: 0x7C00 << 16 | 0x03E0,
             polygon_attr,
