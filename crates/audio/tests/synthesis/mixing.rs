@@ -8,7 +8,7 @@ use playdqmj1_audio::timeline::{Moment, Timeline};
 use playdqmj1_audio::{AudioCommand, AudioQuality, MasterVolume};
 
 use crate::archive::{Patch, Wave, sdat};
-use crate::trace::Piece;
+use crate::trace::{Bench, Piece};
 use crate::{
     BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract, held_note,
     patch, player_of, render, start, timer_of,
@@ -182,6 +182,70 @@ fn a_square_of_the_last_code_never_rises() {
     }
 }
 
+const ALONE: Setup = Setup {
+    slot: 0,
+    voices: 0,
+    priority: 64,
+};
+
+#[test]
+fn a_looped_wave_restarts_at_its_loop_point() -> Result<(), String> {
+    const LEN: usize = 48;
+    const LOOP_START: usize = 20;
+    let samples: Vec<i16> = (0..48).map(|i| 4_096 + i * 512).collect();
+    let one_per_console_sample = Wave {
+        timer: 512,
+        ..pcm16(24_000.0, 10, &samples)
+    };
+    let archive = sdat(
+        &held_note(BASE_KEY),
+        &[patch(WAVE_KIND)],
+        &[one_per_console_sample],
+    );
+    let sequence = extract(&archive, 0).map_err(|e| e.to_string())?;
+    let mut bench = Bench::with_stream(1);
+    bench.play(0, sequence, ALONE, 0)?;
+    bench.advance(20);
+    let stream = bench.console_stream().iter();
+    let sounding: Vec<i16> = stream.map(|s| s[0]).skip_while(|s| *s == 0).collect();
+    assert!(sounding.len() > 3_000);
+    for (at, level) in sounding.into_iter().enumerate() {
+        let walked = match at.checked_sub(LEN) {
+            Some(past) => LOOP_START + past % (LEN - LOOP_START),
+            None => at,
+        };
+        assert_eq!(level, samples[walked] / 128, "{at}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_noise_repeats_after_32767_steps_and_no_sooner() -> Result<(), String> {
+    const PERIOD: i64 = 32_767;
+    let archive = sdat(&held_note(BASE_KEY), &[patch(NOISE_KIND)], &[]);
+    let sequence = extract(&archive, 0).map_err(|e| e.to_string())?;
+    let mut bench = Bench::default();
+    bench.play(0, sequence, ALONE, 0)?;
+    bench.advance(2);
+    let tick = u64::from(TICK_CYCLES);
+    let mut mixer = ConsoleMixer::new(Clock::new(1), tick);
+    mixer.follow(bench.driver().registers(), &Sounds::new());
+    let Some(mut noise) = mixer.heads().into_iter().find(Playhead::is_sounding) else {
+        return Err(String::from("the noise is silent"));
+    };
+    let levels: Vec<i16> = (0..PERIOD * 2)
+        .map(|step| noise.shape.enter(step))
+        .collect();
+    let (first, second) = levels.split_at(levels.len() / 2);
+    assert_eq!(first, second);
+    assert_eq!(first.iter().filter(|level| **level < 0).count(), 1 << 14);
+    for divisor in [7, 31, 151] {
+        let shorter = first.len() / divisor;
+        assert_ne!(first[..shorter], first[shorter..shorter * 2]);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_held_generator_keeps_its_phase_and_never_overflows() -> Result<(), String> {
     const HOUR_IN_TICKS: i64 = 691_042;
@@ -194,8 +258,7 @@ fn a_held_generator_keeps_its_phase_and_never_overflows() -> Result<(), String> 
     let slot = sounds.insert(Arc::clone(&sequence));
     let setup = Setup {
         slot: slot.ok_or("every sound slot is taken")?,
-        voices: 0,
-        priority: 64,
+        ..ALONE
     };
     let mut driver = Driver::new();
     driver.prepare(0, setup, &sequence);

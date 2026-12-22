@@ -44,7 +44,7 @@ struct Stream {
 }
 
 impl Bench {
-    fn with_stream(units_per_cycle: u32) -> Self {
+    pub fn with_stream(units_per_cycle: u32) -> Self {
         let tick = u64::from(TICK_CYCLES) * u64::from(units_per_cycle);
         Self {
             stream: Some(Stream {
@@ -93,8 +93,12 @@ impl Bench {
         }
     }
 
+    pub fn console_stream(&self) -> &[[i16; 2]] {
+        self.stream.as_ref().map_or(&[], |stream| &stream.samples)
+    }
+
     fn stream_trace(&self) -> Trace {
-        let samples = self.stream.iter().flat_map(|stream| &stream.samples);
+        let samples = self.console_stream().iter();
         let bytes: Vec<u8> = samples.flatten().flat_map(|v| v.to_le_bytes()).collect();
         Trace {
             writes: bytes.len() / 4,

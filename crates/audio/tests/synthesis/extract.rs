@@ -46,7 +46,12 @@ fn only_the_waves_the_bank_names_are_extracted() -> Result<(), ExtractError> {
     ];
     let archive = sdat(&held_note(BASE_KEY), &[playing(1), playing(1)], &waves);
     let sequence = extract(&archive, 0)?;
-    assert!(sequence.byte_len() < 4_000, "{}", sequence.byte_len());
+    let (programs, regions, wave, samples) = (2 * 4, 2 * 12, 20, (64 + 4 + 64) * 2);
+    let notes = held_note(BASE_KEY).len();
+    assert_eq!(
+        sequence.byte_len(),
+        32 + programs + regions + wave + notes + samples
+    );
     assert_eq!(sequence.bytecode(), held_note(BASE_KEY));
     let used = sequence.resolve(1, BASE_KEY).map(|patch| patch.wave);
     assert_eq!(used, Some(0));
