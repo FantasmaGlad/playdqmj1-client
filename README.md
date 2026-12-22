@@ -5,6 +5,10 @@
 <h1 align="center">playdqmj1-client</h1>
 
 <p align="center">
+  <b>English</b> · <a href="docs/README.fr.md">Français</a> · <a href="docs/README.ja.md">日本語</a>
+</p>
+
+<p align="center">
   Dragon Quest Monsters: Joker for desktop and browser, rendered and synthesized from your own ROM.
 </p>
 
