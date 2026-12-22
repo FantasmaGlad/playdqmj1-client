@@ -232,6 +232,10 @@ impl PlayDqmj1Session {
         }
     }
 
+    pub fn focus_lost(&mut self) {
+        self.frontend.focus_lost();
+    }
+
     pub fn is_f3_visible(&self) -> bool {
         self.frontend.flags.visible
     }
