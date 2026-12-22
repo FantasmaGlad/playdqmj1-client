@@ -1,7 +1,8 @@
-use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading, cause, measured_ms};
+use playdqmj1_engine::diagnostics::{GpuReading, PeriodConditions, cause, measured_ms};
+use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
     Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
-    SettingChange, ToolScene, Window,
+    SettingChange, SettingKind, ToolScene, Window,
 };
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -162,11 +163,17 @@ impl Frontend {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         display.measure_gpu(self.flags.visible || self.menu.open);
+        let loading = self.session.is_loading();
+        display.compare(self.menu.selected_setting().filter(|_| !loading));
         let overlays = Overlays {
             main: self.overlay.quads(),
             secondary: &[],
         };
         let stats = self.tool.render(display, &self.session, overlays);
+        if self.session.costs != *display.costs() {
+            self.session.costs = *display.costs();
+            self.overlay.invalidate();
+        }
         for event in display.take_events() {
             self.session.log.push(event);
         }
@@ -201,30 +208,26 @@ impl Frontend {
     pub fn end_frame(&mut self, size: (u32, u32), frame: RenderedFrame) {
         let session = &mut self.session;
         session.record_frame(frame);
-        if !self.menu.open || session.is_loading() {
+        if self.menu.selected_setting() != Some(SettingKind::Vsync) || session.is_loading() {
             return;
         }
-        let conditions = CostConditions {
+        let settings = *session.settings();
+        let conditions = PeriodConditions {
             rom: session.rom_generation(),
             model: session.model_index(),
             surface: size,
+            display: settings.display,
+            quality: settings.quality,
             debug_text: self.flags.visible,
             debug_graphs: self.flags.show_graphs,
         };
-        let settings = *session.settings();
-        session.costs.record(
-            settings,
-            conditions,
-            FrameCost {
-                frame_index: session.frame_index,
-                dt_ms: session.elapsed_ms(),
-                cpu_ms: session.cpu_ms,
-                gpu: GpuReading {
-                    ms: session.readings.gpu_ms,
-                    ..frame.gpu
-                },
-            },
-        );
+        let period_ms = match session.elapsed_ms() {
+            ms if ms >= PAUSE_MS => Err(cause::AFTER_PAUSE),
+            ms => measured_ms(ms),
+        };
+        session
+            .periods
+            .record(settings, conditions, session.frame_index, period_ms);
     }
 }
 

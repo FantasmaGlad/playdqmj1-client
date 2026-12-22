@@ -154,13 +154,15 @@ fn textures_are_upscaled_only_once_the_detailed_filter_is_set() -> Result<(), St
         (Some(FilterMode::Detailed), false),
     ] {
         if let Some(filter) = filter {
-            model.set_filter(&ctx, &mut pipeline, filter);
+            model.add_filter(&ctx, &mut pipeline, filter);
         }
         let mut cost = COST;
         let shared = (&mut pipeline, &mut cache);
         model.upscale_textures(&ctx, shared, &mut encoder, &mut cost);
         assert_eq!(cost < COST, upscales, "{filter:?}");
-        assert_eq!(model.material_group(0).is_some(), filter.is_some());
+        let bound = |filter| model.material_group(0, filter).is_some();
+        assert!(filter.is_none_or(bound), "{filter:?}");
+        assert_eq!(FilterMode::ALL.into_iter().any(bound), filter.is_some());
     }
     Ok(())
 }

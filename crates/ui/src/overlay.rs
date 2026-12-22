@@ -60,7 +60,6 @@ pub struct Overlay {
     text_quads: usize,
     charts_head: u64,
     period: Option<FrameReference>,
-    cpu_scope: &'static str,
     unlocked_gap: Option<&'static str>,
     log_revision: u64,
     banner_ms: f32,
@@ -79,7 +78,6 @@ impl Overlay {
             text_quads: 0,
             charts_head: 0,
             period: None,
-            cpu_scope: "",
             unlocked_gap: None,
             log_revision: 0,
             banner_ms: 0.0,
@@ -169,7 +167,8 @@ impl Overlay {
         MenuView {
             settings: *session.settings(),
             costs: &session.costs,
-            cpu_scope: self.cpu_scope,
+            periods: &session.periods,
+            picture: session.drawn_picture().ok(),
             unlocked_gap: self.unlocked_gap,
             rom: session.rom_title(),
             model: session.model_summary().map(|m| m.label.as_str()),
@@ -228,7 +227,6 @@ impl Overlay {
         layout: &SurfaceLayout,
         report: PlatformReport,
     ) {
-        self.cpu_scope = report.cpu_scope;
         self.unlocked_gap = report.unlocked_mode.err();
         sample_platform(session, &report);
         if flags.visible {

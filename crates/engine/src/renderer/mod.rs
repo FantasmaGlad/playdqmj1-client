@@ -1,11 +1,14 @@
 mod passes;
+mod rehearsal;
 
 use playdqmj1_gfx::{
     DrawStats, DsPipeline, FilterMode, GpuContext, GpuTimer, MaskImage, Mat4, ModelCache, ModelId,
-    OverlayLayer, OverlayPipeline, OverlayQuad, PaletteBuffer, PresentPipeline, SceneTarget,
-    SwapchainFrame, TimingState, WindowSurface, supports_multisampling, wgpu,
+    OverlayLayer, OverlayPipeline, OverlayQuad, PaletteBuffer, PresentPipeline, Scaling,
+    SceneTarget, SwapchainFrame, TimingState, WindowSurface, supports_multisampling, wgpu,
 };
 
+use self::passes::Picture;
+use self::rehearsal::Rehearsal;
 use crate::layout::{ScreenLayout, Window};
 use crate::model_catalog::LoadedModel;
 use crate::output::{DrawnPicture, OutputLimits, OutputMode, ScenePass, scene_passes};
@@ -61,6 +64,7 @@ pub struct WindowFrame<'a> {
     pub scene: &'a Scene,
     pub layout: ScreenLayout,
     pub mode: OutputMode,
+    pub filter: FilterMode,
     pub overlay: &'a [OverlayQuad],
 }
 
@@ -73,7 +77,14 @@ pub struct EncodedFrame {
 #[derive(Debug)]
 struct Target {
     scene: SceneTarget,
-    picture: Option<wgpu::BindGroup>,
+    picture: Option<(Scaling, wgpu::BindGroup)>,
+}
+
+impl Target {
+    fn fits(&self, pass: &ScenePass) -> bool {
+        let scaling = self.picture.as_ref().map(|(scaling, _)| *scaling);
+        self.scene.spec == pass.spec && scaling == pass.place.map(|(_, scaling)| scaling)
+    }
 }
 
 #[derive(Debug)]
@@ -88,6 +99,7 @@ pub struct Renderer {
     palettes: PaletteBuffer,
     matrices: Vec<Mat4>,
     timer: GpuTimer,
+    rehearsal: Option<Rehearsal>,
 }
 
 impl Renderer {
@@ -103,6 +115,7 @@ impl Renderer {
             palettes: PaletteBuffer::default(),
             matrices: Vec::new(),
             timer: GpuTimer::new(&ctx.device, &ctx.queue),
+            rehearsal: None,
             ctx,
         }
     }
@@ -193,28 +206,41 @@ impl Renderer {
                 ..wgpu::TextureViewDescriptor::default()
             });
         let span = self.timer.next_span();
-        let stats = self.encode(&mut encoded.encoder, &target, &passes, frame, span);
+        let picture = Picture {
+            frame,
+            passes: &passes,
+            targets: self.targets[window].each_ref().map(Option::as_ref),
+            overlay: Some(&self.layers[window]),
+            timer: self.timer.intervals().zip(span),
+        };
+        let stats = self.encode(&mut encoded.encoder, &target, &picture);
         encoded.targets.push(swapchain_frame);
         Some(stats)
     }
 
     fn ensure_target(&mut self, window: usize, index: usize, pass: Option<&ScenePass>) {
-        let slot = &mut self.targets[window][index];
         let Some(pass) = pass else {
-            *slot = None;
+            self.targets[window][index] = None;
             return;
         };
-        if slot.as_ref().is_some_and(|t| t.scene.spec == pass.spec) {
-            return;
+        let current = self.targets[window][index].as_ref();
+        if current.is_none_or(|target| !target.fits(pass)) {
+            self.targets[window][index] = Some(self.create_target(pass));
         }
+    }
+
+    fn create_target(&mut self, pass: &ScenePass) -> Target {
         let device = &self.ctx.device;
         self.pipeline.prepare(device, pass.spec.samples);
         let scene = SceneTarget::new(device, self.pipeline.format, pass.spec);
         let picture = scene.picture().zip(pass.place);
-        *slot = Some(Target {
-            picture: picture.map(|(view, (_, scaling))| self.present.bind(device, view, scaling)),
+        Target {
+            picture: picture.map(|(view, (_, scaling))| {
+                let group = self.present.bind(device, view, scaling);
+                (scaling, group)
+            }),
             scene,
-        });
+        }
     }
 
     pub fn submit(&mut self, mut encoded: EncodedFrame) -> Vec<SwapchainFrame> {
@@ -231,7 +257,9 @@ impl Renderer {
         let targets = || self.targets.iter().flatten().flatten();
         let attachments: u32 = targets().map(|t| t.scene.texture_count()).sum();
         let layers: u64 = self.layers.iter().map(OverlayLayer::buffer_bytes).sum();
-        let textures = self.models.texture_count() + attachments as usize + 1;
+        let rehearsal = self.rehearsal.as_ref();
+        let rehearsed = rehearsal.map_or((0, 0), |r| (r.textures(), r.bytes()));
+        let textures = self.models.texture_count() + (attachments + rehearsed.0) as usize + 1;
         (
             u32::try_from(textures).unwrap_or(u32::MAX),
             self.models.bytes()
@@ -239,6 +267,7 @@ impl Renderer {
                 + self.timer.allocated_bytes()
                 + targets().map(|t| t.scene.bytes()).sum::<u64>()
                 + layers
+                + rehearsed.1
                 + self.overlay.atlas_bytes
                 + self.pipeline.uniform_bytes(),
         )

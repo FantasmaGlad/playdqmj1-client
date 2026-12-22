@@ -52,6 +52,14 @@ impl Supersampling {
         !matches!(self.trial, Trial::Done { .. })
     }
 
+    pub fn is_trying(&self, load: Load) -> bool {
+        self.load.is_some_and(|known| known.is_like(load))
+    }
+
+    pub fn is_settled(&self, load: Load) -> bool {
+        self.is_trying(load) && !self.is_measuring()
+    }
+
     pub fn stop(&mut self) {
         self.load = None;
         self.enter(Trial::Done { double: false });
@@ -64,7 +72,7 @@ impl Supersampling {
     }
 
     pub fn observe(&mut self, load: Load, samples: u64, gpu_ms: Option<f32>) {
-        if !self.load.is_some_and(|known| known.is_like(load)) {
+        if !self.is_trying(load) {
             self.load = Some(load);
             self.seen = samples;
             self.enter(Trial::Single);

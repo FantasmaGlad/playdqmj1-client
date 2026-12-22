@@ -7,7 +7,7 @@ use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
     BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session, SettingChange,
-    VsyncMode, Window,
+    Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -256,7 +256,7 @@ impl PlayDqmj1Session {
             unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
         };
         let canvas = WatchedCanvas::new(canvas)?;
-        let display = Display::create(
+        let mut display = Display::create(
             canvas.source(),
             (self.width, self.height),
             config,
@@ -268,6 +268,9 @@ impl PlayDqmj1Session {
             .adapter()
             .map(|summary| gpu_json(&summary.backend, &summary.name))
             .ok_or_else(|| js_error("gpu not initialized"))?;
+        if let Some(clock) = web_sys::window().and_then(|window| window.performance()) {
+            display.set_stopwatch(Stopwatch::new(move || clock.now()));
+        }
         self.display = Some(display);
         self.canvas = Some(canvas);
         Ok(json)

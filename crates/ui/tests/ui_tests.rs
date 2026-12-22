@@ -1,9 +1,9 @@
 use playdqmj1_engine::diagnostics::{
-    CostConditions, CostTable, EventLog, FrameCost, GpuReading, Metric, ModelStats,
+    Costs, EventLog, FramePeriods, GpuReading, LineCosts, Metric, ModelStats, OptionCost,
 };
 use playdqmj1_engine::{
-    DisplayMode, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame, Session,
-    SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, DrawnPicture, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame,
+    Session, SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -437,22 +437,31 @@ fn bounds(quads: &[OverlayQuad]) -> [i32; 4] {
         })
 }
 
-fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> CostTable {
-    let mut costs = CostTable::default();
-    for frame_index in 0..100 {
-        let frame = FrameCost {
-            frame_index,
-            dt_ms: 20.0,
-            cpu_ms: Ok(cpu_ms),
-            gpu: GpuReading {
-                ms: gpu_ms.ok_or("pending"),
-                sample: frame_index,
-            },
-        };
-        costs.record(Settings::default(), CostConditions::default(), frame);
+const PICTURE: DrawnPicture = DrawnPicture {
+    drawn: (3_840, 2_160),
+    samples: 4,
+    shown: (1_920, 1_080),
+};
+
+fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> Costs {
+    let cost = OptionCost {
+        cpu_ms: Ok(cpu_ms),
+        gpu_ms: gpu_ms.ok_or("pending"),
+        picture: PICTURE,
+    };
+    let line = LineCosts {
+        values: [
+            Some(Ok(cost)),
+            Some(Ok(cost)),
+            Some(Ok(cost)),
+            Some(Err("no_window")),
+        ],
+        supersampling_gap: Some("picture_too_large"),
+    };
+    Costs {
+        display: Some(line),
+        quality: Some(line),
     }
-    assert!(costs.get(Settings::default()).is_some());
-    costs
 }
 
 const VOLUMES: [MasterVolume; 3] = [MasterVolume::MUTE, HALF_VOLUME, MasterVolume::FULL];
@@ -484,9 +493,10 @@ fn assert_menu_bounds(menu: &EscMenu, view: MenuView<'_>, size: (u32, u32)) {
 fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
     let measured = measured_costs(999.99, Some(999.99));
     let partial = measured_costs(0.01, None);
+    let periods = FramePeriods::default();
     let long = "data/monster/".repeat(20);
     for size in SURFACES {
-        for costs in [&CostTable::default(), &measured, &partial] {
+        for costs in [&Costs::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
                 for _ in 0..7 {
@@ -500,7 +510,8 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                     volume,
                                 },
                                 costs,
-                                cpu_scope: "below_clock_resolution",
+                                periods: &periods,
+                                picture: Some(PICTURE),
                                 unlocked_gap: None,
                                 rom: name,
                                 model: name,
@@ -520,7 +531,8 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
 fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
     const VOLUME_LINE: usize = 5;
     const VALUE_COLUMN: usize = 12;
-    let costs = CostTable::default();
+    let costs = Costs::default();
+    let periods = FramePeriods::default();
     for size in SURFACES {
         let layout = MenuLayout::for_surface(size);
         let (arrow, top) = layout
@@ -531,7 +543,8 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
             let view = MenuView {
                 settings: Settings::default().with(SettingChange::Volume(volume)),
                 costs: &costs,
-                cpu_scope: "tick_frame",
+                periods: &periods,
+                picture: None,
                 unlocked_gap: None,
                 rom: None,
                 model: None,
@@ -555,11 +568,13 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
 #[test]
 fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     let layout = MenuLayout::for_surface((320, 480));
-    let costs = CostTable::default();
+    let costs = Costs::default();
+    let periods = FramePeriods::default();
     let view = |model| MenuView {
         settings: Settings::default(),
         costs: &costs,
-        cpu_scope: "tick_frame",
+        periods: &periods,
+        picture: None,
         unlocked_gap: None,
         rom: None,
         model: Some(model),
@@ -576,24 +591,4 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     for display in DisplayMode::ALL {
         assert!(display.label().len() < layout.value_columns.min(19));
     }
-}
-
-#[test]
-fn costs_are_measured_only_while_the_menu_is_open() {
-    let mut ui = frontend();
-    let run = |ui: &mut Frontend, frames: u32| {
-        for sample in 0..frames {
-            draw(ui);
-            ui.end_frame((1280, 720), rendered(1.0, sample));
-        }
-    };
-    run(&mut ui, 100);
-    let settings = *ui.session.settings();
-    assert_eq!(ui.session.costs.get(settings), None);
-    ui.key_down(Key::Escape);
-    run(&mut ui, 30);
-    assert_eq!(ui.session.costs.get(settings), None);
-    run(&mut ui, 1);
-    let cost = ui.session.costs.get(settings).map(|c| (c.frames, c.cpu_ms));
-    assert_eq!(cost, Some((1, Ok(2.0))));
 }

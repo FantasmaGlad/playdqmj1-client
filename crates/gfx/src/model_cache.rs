@@ -19,6 +19,7 @@ pub struct ModelId {
 struct Entry {
     model: Option<GpuModel>,
     last_used: u64,
+    borrowed: [bool; FilterMode::ALL.len()],
 }
 
 #[derive(Debug)]
@@ -51,6 +52,7 @@ impl ModelCache {
         let entry = Entry {
             model: GpuModel::upload(ctx, &mut self.textures, id.rom, mesh, textures),
             last_used: self.frame,
+            borrowed: [false; FilterMode::ALL.len()],
         };
         self.entries.insert(id, entry);
         self.evict();
@@ -71,10 +73,57 @@ impl ModelCache {
             return false;
         };
         entry.last_used = self.frame;
+        entry.borrowed[filter.index()] = false;
         if let Some(model) = entry.model.as_mut() {
-            model.set_filter(ctx, pipeline, filter);
+            model.add_filter(ctx, pipeline, filter);
         }
         true
+    }
+
+    pub fn borrow_filter(
+        &mut self,
+        ctx: &GpuContext,
+        pipeline: &mut DsPipeline,
+        ids: impl Iterator<Item = ModelId> + Clone,
+        filter: FilterMode,
+    ) -> bool {
+        for id in ids.clone() {
+            let Some(entry) = self.entries.get_mut(&id) else {
+                return false;
+            };
+            if let Some(model) = entry.model.as_mut()
+                && !model.has_filter(filter)
+            {
+                model.add_filter(ctx, pipeline, filter);
+                entry.borrowed[filter.index()] = true;
+            }
+        }
+        if filter != FilterMode::Detailed {
+            return true;
+        }
+        let mut encoder = ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if self.upscale(ctx, pipeline, &mut encoder, ids.clone()) {
+            ctx.queue.submit([encoder.finish()]);
+        }
+        let mut models = ids.filter_map(|id| self.get(id));
+        models.all(GpuModel::is_detailed)
+    }
+
+    pub fn return_filters(&mut self) {
+        for entry in self.entries.values_mut() {
+            let borrowed = core::mem::take(&mut entry.borrowed);
+            let Some(model) = entry.model.as_mut() else {
+                continue;
+            };
+            for filter in FilterMode::ALL {
+                if borrowed[filter.index()] {
+                    model.drop_filter(filter);
+                }
+            }
+        }
+        self.textures.drop_unused();
     }
 
     pub fn upscale_textures(
@@ -84,6 +133,18 @@ impl ModelCache {
         encoder: &mut wgpu::CommandEncoder,
         ids: impl Iterator<Item = ModelId>,
     ) {
+        if self.upscale(ctx, pipeline, encoder, ids) {
+            self.evict();
+        }
+    }
+
+    fn upscale(
+        &mut self,
+        ctx: &GpuContext,
+        pipeline: &mut DsPipeline,
+        encoder: &mut wgpu::CommandEncoder,
+        ids: impl Iterator<Item = ModelId>,
+    ) -> bool {
         let mut cost = UPSCALE_COST_PER_FRAME;
         for id in ids {
             let model = self.entries.get_mut(&id);
@@ -92,9 +153,7 @@ impl ModelCache {
                 model.upscale_textures(ctx, shared, encoder, &mut cost);
             }
         }
-        if cost < UPSCALE_COST_PER_FRAME {
-            self.evict();
-        }
+        cost < UPSCALE_COST_PER_FRAME
     }
 
     pub fn get(&self, id: ModelId) -> Option<&GpuModel> {

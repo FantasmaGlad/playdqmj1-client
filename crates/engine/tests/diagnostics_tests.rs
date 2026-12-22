@@ -1,14 +1,11 @@
 use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    Bucket, CostConditions, CostTable, FrameCost, FrameTimes, GpuReading, HISTORY_BUCKETS, History,
-    JsonObject, Metric, OptionCost, Reading, Readings, SETTLE_FRAMES, SETTLE_MS, WINDOW_MS,
-    escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
+    Bucket, FrameTimes, GpuReading, HISTORY_BUCKETS, History, JsonObject, Metric, Readings,
+    WINDOW_MS, escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
-use playdqmj1_engine::{
-    DisplayMode, ModelSummary, QualityPreset, RenderedFrame, RomSummary, SettingChange, Settings,
-};
+use playdqmj1_engine::{ModelSummary, RenderedFrame, RomSummary};
 
 #[test]
 fn escape_json_keeps_control_characters_as_unicode_escapes() {
@@ -207,120 +204,8 @@ fn an_empty_window_reports_no_fps() {
     assert_eq!(FrameTimes::default().fps_stats(), None);
 }
 
-const NO_GPU: GpuReading = GpuReading {
-    ms: Err("pending"),
-    sample: 0,
-};
-
 const fn gpu(ms: f32, sample: u64) -> GpuReading {
     GpuReading { ms: Ok(ms), sample }
-}
-
-fn cost_frames(
-    costs: &mut CostTable,
-    settings: Settings,
-    first: u64,
-    samples: impl IntoIterator<Item = (f32, GpuReading)>,
-) -> u64 {
-    let mut frame_index = first;
-    for (cpu_ms, gpu) in samples {
-        costs.record(
-            settings,
-            CostConditions::default(),
-            FrameCost {
-                frame_index,
-                dt_ms: 20.0,
-                cpu_ms: measured_ms(cpu_ms),
-                gpu,
-            },
-        );
-        frame_index += 1;
-    }
-    frame_index
-}
-
-const SETTLE: usize = SETTLE_FRAMES as usize;
-
-#[test]
-fn a_cost_belongs_to_one_whole_configuration_after_it_settled() {
-    let mut costs = CostTable::default();
-    let adaptive = Settings::default();
-    let classic = adaptive.with(SettingChange::Display(DisplayMode::ClassicDs));
-    let next = cost_frames(&mut costs, adaptive, 0, vec![(1.0, NO_GPU); SETTLE + 10]);
-    let change = [(90.0, NO_GPU)].into_iter();
-    let change = change.chain(vec![(40.0, NO_GPU); SETTLE - 1]);
-    let next = cost_frames(&mut costs, classic, next, change);
-    assert_eq!(costs.get(classic), None);
-    cost_frames(&mut costs, classic, next, vec![(9.0, NO_GPU); 10]);
-    let measured = |settings: Settings| costs.get(settings).map(|c| (c.frames, c.cpu_ms));
-    assert_eq!(measured(adaptive), Some((10, Ok(1.0))));
-    assert_eq!(measured(classic), Some((10, Ok(9.0))));
-    let high = adaptive.with(SettingChange::Quality(QualityPreset::High));
-    assert_eq!(measured(high), None);
-}
-
-#[test]
-fn settling_lasts_half_a_second_even_at_high_frame_rates() {
-    let mut costs = CostTable::default();
-    let settings = Settings::default();
-    let mut elapsed_ms = 0.0;
-    for frame_index in 0..1_000 {
-        let frame = FrameCost {
-            frame_index,
-            dt_ms: 1.0,
-            cpu_ms: Ok(1.0),
-            gpu: NO_GPU,
-        };
-        costs.record(settings, CostConditions::default(), frame);
-        if costs.get(settings).is_some() {
-            break;
-        }
-        elapsed_ms += 1.0;
-    }
-    assert!(
-        (SETTLE_MS..SETTLE_MS + 3.0).contains(&elapsed_ms),
-        "{elapsed_ms}"
-    );
-}
-
-#[test]
-fn a_held_gpu_reading_is_averaged_once() {
-    let mut costs = CostTable::default();
-    let settings = Settings::default();
-    let next = cost_frames(
-        &mut costs,
-        settings,
-        0,
-        vec![(1.0, gpu(8.0, 1)); SETTLE + 5],
-    );
-    assert_eq!(costs.get(settings).map(|c| c.gpu_ms), Some(Err("pending")));
-    let held = vec![(1.0, gpu(1.0, 2)); 9].into_iter();
-    cost_frames(&mut costs, settings, next, held.chain([(1.0, gpu(3.0, 3))]));
-    let measured = costs.get(settings).map(|c| (c.gpu_frames, c.gpu_ms));
-    assert_eq!(measured, Some((2, Ok(2.0))));
-}
-
-fn cost_of_100_frames(reading: impl Fn(u64) -> Reading) -> Option<OptionCost> {
-    let mut costs = CostTable::default();
-    let samples = (1..=SETTLE as u64 + 100).map(|sample| {
-        let ms = reading(sample);
-        (ms.unwrap_or(0.0), GpuReading { ms, sample })
-    });
-    cost_frames(&mut costs, Settings::default(), 0, samples);
-    costs.get(Settings::default())
-}
-
-fn is_near(reading: Reading, expected: f32) -> bool {
-    reading.is_ok_and(|ms| (ms - expected).abs() < 1e-4)
-}
-
-#[test]
-fn equal_gpu_readings_each_weigh_in_the_mean() {
-    let constant = cost_of_100_frames(|_| Ok(0.2));
-    let constant = constant.map(|c| (c.gpu_frames, c.gpu_ms));
-    assert_eq!(constant, Some((100, Ok(0.2))));
-    let rounded = cost_of_100_frames(|n| Ok(if n % 10 == 9 { 1.0 } else { 0.1 }));
-    assert!(rounded.is_some_and(|c| is_near(c.gpu_ms, 0.19)));
 }
 
 #[test]
@@ -342,8 +227,6 @@ fn a_time_is_absent_unless_it_is_finite_and_above_the_clock_resolution() {
 #[test]
 fn a_mean_counts_the_frames_the_clock_did_not_see() {
     let rounded = |n: u64| measured_ms(if n.is_multiple_of(4) { 0.1 } else { 0.0 });
-    let cost = cost_of_100_frames(rounded);
-    assert!(cost.is_some_and(|c| is_near(c.cpu_ms, 0.025) && is_near(c.gpu_ms, 0.025)));
     let mut history = History::default();
     for frame in 1..=600 {
         history.advance(SECOND / 60);
@@ -355,11 +238,8 @@ fn a_mean_counts_the_frames_the_clock_did_not_see() {
 }
 
 #[test]
-fn a_time_the_clock_never_saw_is_absent_in_the_costs_and_the_graphs() {
+fn a_time_the_clock_never_saw_is_absent_in_the_graphs() {
     let unseen = Err("below_clock_resolution");
-    let cost = cost_of_100_frames(|_| unseen);
-    let cost = cost.map(|c| (c.frames, c.cpu_ms, c.gpu_frames, c.gpu_ms));
-    assert_eq!(cost, Some((100, unseen, 100, unseen)));
     let mut session = Session::new(0);
     for _ in 0..600 {
         session.advance(16.0, 0.0);
@@ -374,27 +254,6 @@ fn a_time_the_clock_never_saw_is_absent_in_the_costs_and_the_graphs() {
         assert_eq!((total.count, total.mean()), (0, None), "{metric:?}");
         assert_eq!(session.history.cause(metric), unseen.err());
     }
-}
-
-#[test]
-fn costs_settle_again_after_a_gap_and_restart_when_conditions_change() {
-    let mut costs = CostTable::default();
-    let settings = Settings::default();
-    let next = cost_frames(&mut costs, settings, 0, vec![(1.0, NO_GPU); SETTLE + 5]);
-    cost_frames(&mut costs, settings, next + 9, vec![(50.0, NO_GPU); SETTLE]);
-    assert_eq!(costs.get(settings).map(|c| c.cpu_ms), Some(Ok(1.0)));
-    let conditions = CostConditions {
-        model: Some(4),
-        ..CostConditions::default()
-    };
-    let frame = FrameCost {
-        frame_index: 0,
-        dt_ms: 20.0,
-        cpu_ms: Ok(1.0),
-        gpu: NO_GPU,
-    };
-    costs.record(settings, conditions, frame);
-    assert_eq!(costs.get(settings), None);
 }
 
 fn columns(history: &History, metric: Metric, group: usize) -> Vec<Bucket> {

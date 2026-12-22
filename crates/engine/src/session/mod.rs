@@ -17,8 +17,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, GpuReading, History, JsonObject, Metric, MissedRefreshes,
-    Reading, Readings, WINDOW_MS, cause, measured_ms,
+    Costs, EventLog, FramePeriods, FrameTimes, GpuReading, History, JsonObject, Metric,
+    MissedRefreshes, Reading, Readings, WINDOW_MS, cause, measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -113,7 +113,8 @@ pub struct Session {
     audio_rates: RateWindow,
     pub log: EventLog,
     pub frame_times: FrameTimes,
-    pub costs: CostTable,
+    pub costs: Costs,
+    pub periods: FramePeriods,
     pub history: History,
     pub readings: Readings,
     pub pauses: u32,
@@ -148,7 +149,8 @@ impl Session {
             audio_rates: RateWindow::default(),
             log: EventLog::default(),
             frame_times: FrameTimes::default(),
-            costs: CostTable::default(),
+            costs: Costs::default(),
+            periods: FramePeriods::default(),
             history: History::default(),
             readings: Readings::default(),
             pauses: 0,

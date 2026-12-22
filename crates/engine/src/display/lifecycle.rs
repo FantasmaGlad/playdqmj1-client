@@ -38,6 +38,7 @@ impl Display {
     fn drop_device(&mut self) {
         self.main.suspend();
         self.secondary.suspend();
+        self.comparisons.reset();
         if let Some(renderer) = self.renderer.take() {
             renderer.ctx.errors.drain(&mut self.events);
         }

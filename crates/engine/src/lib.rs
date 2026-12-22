@@ -1,4 +1,5 @@
 pub mod clock;
+pub mod comparison;
 pub mod contract;
 pub mod device;
 pub mod diagnostics;
@@ -13,11 +14,13 @@ pub mod rom_store;
 pub mod scene;
 pub mod session;
 pub mod settings;
+pub mod stopwatch;
 pub mod supersampling;
 pub mod tool_scene;
 pub mod windows;
 
 pub use clock::{DsClock, FrameSteps};
+pub use comparison::{Comparison, SAMPLES_PER_VALUE};
 pub use diagnostics::PlatformReport;
 pub use display::{Display, DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 pub use input::{Key, KeyPress};
@@ -34,6 +37,7 @@ pub use session::{
     ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, Session, SessionError,
 };
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
+pub use stopwatch::Stopwatch;
 pub use supersampling::{Load, Supersampling};
 pub use tool_scene::{Orbit, ToolScene};
 pub use windows::{SurfaceSource, WindowState};

@@ -1,12 +1,15 @@
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Reading, Words};
-use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings, VsyncMode};
+use playdqmj1_engine::diagnostics::{Costs, FramePeriods, OptionCost, Reading, Words};
+use playdqmj1_engine::{
+    DrawnPicture, Key, MasterVolume, SettingChange, SettingKind, Settings, VsyncMode,
+};
 
 use crate::figures::Hundredths;
 use crate::menu_layout::{
     ARROW_COLUMNS, COST_LINE, COST_LINES, CPU_COLUMNS, GPU_COLUMNS, HINT_LINE, LABEL_COLUMNS,
-    MARKER_COLUMNS, MIN_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES, TITLE_LINE,
+    MARKER_COLUMNS, MIN_COLUMNS, MenuLayout, NOTE_LINE, PICTURE_COLUMNS, SETTINGS_LINE,
+    SETTINGS_LINES, TITLE_LINE,
 };
 use crate::painter::{Painter, Rgba, columns_of};
 use crate::palette::{MUTED, TEXT};
@@ -19,6 +22,8 @@ const ROM_HINT: &str = "Up/Down row  Enter open a ROM";
 const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
 const NONE: &str = "n/a (no rom)";
 const NOT_MEASURED: &str = "not measured";
+const CPU_SCOPE: &str = "CPU: scene encoding";
+const PERIOD_NOTE: &str = "VSync changes the period only";
 const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
 const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
@@ -45,6 +50,8 @@ const _: () = assert!(ROWS.len() <= SETTINGS_LINES);
 const _: () = assert!(SELECT_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(ROM_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(CLOSE_HINT.len() <= MIN_COLUMNS);
+const _: () = assert!(CPU_SCOPE.len() <= MIN_COLUMNS);
+const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(NOT_MEASURED.len() < COST_COLUMNS);
 const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
 const _: () = assert!(SettingKind::Quality.changes().len() <= COST_LINES);
@@ -61,8 +68,9 @@ pub enum MenuAction {
 #[derive(Debug, Clone, Copy)]
 pub struct MenuView<'a> {
     pub settings: Settings,
-    pub costs: &'a CostTable,
-    pub cpu_scope: &'static str,
+    pub costs: &'a Costs,
+    pub periods: &'a FramePeriods,
+    pub picture: Option<DrawnPicture>,
     pub unlocked_gap: Option<&'static str>,
     pub rom: Option<&'a str>,
     pub model: Option<&'a str>,
@@ -91,6 +99,13 @@ pub struct EscMenu {
 impl EscMenu {
     pub const fn selected(&self) -> MenuRow {
         ROWS[self.selected]
+    }
+
+    pub const fn selected_setting(&self) -> Option<SettingKind> {
+        match self.selected() {
+            MenuRow::Setting(kind) if self.open => Some(kind),
+            _ => None,
+        }
     }
 
     pub fn handle(&mut self, key: Key, settings: Settings) -> Option<MenuAction> {
@@ -125,10 +140,12 @@ impl EscMenu {
             let selected = row == self.selected();
             page.setting(SETTINGS_LINE + index, row, view, selected);
         }
-        if let MenuRow::Setting(kind) = self.selected()
-            && SettingKind::RENDERING.contains(&kind)
-        {
-            page.costs(kind, view);
+        match self.selected() {
+            MenuRow::Setting(kind @ (SettingKind::Display | SettingKind::Quality)) => {
+                page.costs(kind, view);
+            }
+            MenuRow::Setting(SettingKind::Vsync) => page.periods(view),
+            _ => {}
         }
         let hint = match self.selected() {
             MenuRow::Rom => ROM_HINT,
@@ -205,55 +222,103 @@ impl Page<'_> {
         );
     }
 
+    fn option(&mut self, index: usize, change: SettingChange, view: MenuView<'_>) -> usize {
+        let line = COST_LINE + 1 + index;
+        let label = first_line(change.value_label(), self.layout.cost_label_columns);
+        let selected = view.settings.with(change) == view.settings;
+        let marker = if selected { '*' } else { ' ' };
+        self.print(line, 0, MUTED, format_args!("{marker} {label}"));
+        line
+    }
+
     fn costs(&mut self, kind: SettingKind, view: MenuView<'_>) {
         let label = kind.label();
         let title = MARKER_COLUMNS + self.layout.cost_label_columns;
-        self.print(
-            COST_LINE,
-            0,
-            MUTED,
-            format_args!(
-                "{label:<title$}{:>CPU_COLUMNS$}{:>GPU_COLUMNS$}",
-                "CPU ms", "GPU ms"
-            ),
+        let text = format_args!(
+            "{label:<title$}{:>CPU_COLUMNS$}{:>GPU_COLUMNS$}",
+            "CPU ms", "GPU ms"
         );
+        self.print(COST_LINE, 0, MUTED, text);
+        if self.layout.shows_pictures {
+            let text = format_args!("{:>PICTURE_COLUMNS$}", "Drawn");
+            self.print(COST_LINE, title + COST_COLUMNS, MUTED, text);
+        }
         for (index, change) in kind.changes().iter().enumerate() {
-            let line = COST_LINE + 1 + index;
-            let label = first_line(change.value_label(), self.layout.cost_label_columns);
-            let settings = view.settings.with(*change);
-            let marker = if settings == view.settings { '*' } else { ' ' };
-            self.print(line, 0, MUTED, format_args!("{marker} {label}"));
-            match view.gap(*change) {
-                Some(cause) => self.print(line, title, MUTED, format_args!("n/a ({cause})")),
-                None => self.cost((line, title), view.costs.get(settings)),
+            let line = self.option(index, *change, view);
+            match view.costs.get(*change) {
+                Some(Ok(cost)) => self.cost((line, title), cost),
+                Some(Err(cause)) => {
+                    let cause = Words(cause);
+                    self.print(line, title, MUTED, format_args!("n/a ({cause})"));
+                }
+                None => self.not_measured((line, title)),
             }
         }
         self.notes(kind, view);
     }
 
+    fn periods(&mut self, view: MenuView<'_>) {
+        let label = SettingKind::Vsync.label();
+        let title = MARKER_COLUMNS + self.layout.cost_label_columns;
+        let text = format_args!("{label:<title$}{:>COST_COLUMNS$}", "Frame ms");
+        self.print(COST_LINE, 0, MUTED, text);
+        for (index, vsync) in VsyncMode::ALL.into_iter().enumerate() {
+            let change = SettingChange::Vsync(vsync);
+            let line = self.option(index, change, view);
+            if let Some(cause) = view.gap(change) {
+                self.print(line, title, MUTED, format_args!("n/a ({cause})"));
+            } else if let Some(ms) = view.periods.get(vsync) {
+                self.time((line, title), COST_COLUMNS, Ok(ms));
+            } else {
+                self.not_measured((line, title));
+            }
+        }
+        self.print(NOTE_LINE, 0, MUTED, format_args!("{PERIOD_NOTE}"));
+        self.picture(view);
+    }
+
     fn notes(&mut self, kind: SettingKind, view: MenuView<'_>) {
         let measured = || {
-            let changes = kind.changes().iter().copied();
-            let offered = changes.filter(|change| view.gap(*change).is_none());
-            offered.filter_map(|change| view.costs.get(view.settings.with(change)))
+            let changes = kind.changes().iter();
+            changes.filter_map(|change| view.costs.get(*change)?.ok())
         };
-        let cause = measured().find_map(|cost| cost.cpu_ms.err());
-        let cpu = Words(cause.unwrap_or(view.cpu_scope));
-        self.print(NOTE_LINE, 0, MUTED, format_args!("CPU: {cpu}"));
+        match measured().find_map(|cost| cost.cpu_ms.err()) {
+            Some(cause) => {
+                let cpu = Words(cause);
+                self.print(NOTE_LINE, 0, MUTED, format_args!("CPU: {cpu}"));
+            }
+            None => self.print(NOTE_LINE, 0, MUTED, format_args!("{CPU_SCOPE}")),
+        }
+        let line = view.costs.line(kind);
         if let Some(cause) = measured().find_map(|cost| cost.gpu_ms.err()) {
             let gpu = Words(cause);
             self.print(NOTE_LINE + 1, 0, MUTED, format_args!("GPU: {gpu}"));
+        } else if let Some(cause) = line.and_then(|line| line.supersampling_gap) {
+            let gap = Words(cause);
+            self.print(NOTE_LINE + 1, 0, MUTED, format_args!("Ultra 2x: {gap}"));
+        }
+        self.picture(view);
+    }
+
+    fn picture(&mut self, view: MenuView<'_>) {
+        if let Some(picture) = view.picture {
+            self.print(NOTE_LINE + 2, 0, MUTED, format_args!("{picture}"));
         }
     }
 
-    fn cost(&mut self, (line, column): (usize, usize), cost: Option<OptionCost>) {
-        let Some(cost) = cost else {
-            let text = format_args!("{NOT_MEASURED:>COST_COLUMNS$}");
-            self.print(line, column, MUTED, text);
-            return;
-        };
+    fn not_measured(&mut self, (line, column): (usize, usize)) {
+        let text = format_args!("{NOT_MEASURED:>COST_COLUMNS$}");
+        self.print(line, column, MUTED, text);
+    }
+
+    fn cost(&mut self, (line, column): (usize, usize), cost: OptionCost) {
         self.time((line, column), CPU_COLUMNS, cost.cpu_ms);
         self.time((line, column + CPU_COLUMNS), GPU_COLUMNS, cost.gpu_ms);
+        if self.layout.shows_pictures {
+            let picture = Scaled(cost.picture);
+            let text = format_args!("{picture:>PICTURE_COLUMNS$}");
+            self.print(line, column + COST_COLUMNS, MUTED, text);
+        }
     }
 
     fn time(&mut self, (line, column): (usize, usize), width: usize, reading: Reading) {
@@ -261,6 +326,19 @@ impl Page<'_> {
             Ok(ms) => self.print(line, column, MUTED, format_args!("{ms:>width$}")),
             Err(_) => self.print(line, column, MUTED, format_args!("{:>width$}", "n/a")),
         }
+    }
+}
+
+struct Scaled(DrawnPicture);
+
+impl fmt::Display for Scaled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(picture) = self;
+        let (width, height) = picture.shown;
+        if picture.drawn == picture.shown {
+            return picture.size().fmt(f);
+        }
+        f.pad(&format!("{} to {width}x{height}", picture.size()))
     }
 }
 

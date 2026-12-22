@@ -38,7 +38,6 @@ struct GpuMaterial {
     upscaled: Option<Rc<GpuTexture>>,
     address_s: AddressMode,
     address_t: AddressMode,
-    group: Option<wgpu::BindGroup>,
 }
 
 impl GpuMaterial {
@@ -53,7 +52,6 @@ impl GpuMaterial {
             upscaled: None,
             address_s: material.map_or(AddressMode::Clamp, |m| m.address_s),
             address_t: material.map_or(AddressMode::Clamp, |m| m.address_t),
-            group: None,
         }
     }
 }
@@ -64,7 +62,7 @@ pub struct GpuModel {
     indices: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     materials: Vec<GpuMaterial>,
-    filter: Option<FilterMode>,
+    groups: [Vec<wgpu::BindGroup>; FilterMode::ALL.len()],
     pub opaque: Vec<GpuDraw>,
     pub translucent: Vec<GpuDraw>,
     pub skeleton: Skeleton,
@@ -111,22 +109,42 @@ impl GpuModel {
                 wgpu::BufferUsages::UNIFORM,
             ),
             materials,
-            filter: None,
+            groups: [const { Vec::new() }; FilterMode::ALL.len()],
             opaque: draws.opaque,
             translucent: draws.translucent,
             skeleton: mesh.skeleton.clone(),
         })
     }
 
-    pub fn set_filter(&mut self, ctx: &GpuContext, pipeline: &mut DsPipeline, filter: FilterMode) {
-        if self.filter == Some(filter) {
+    pub const fn has_filter(&self, filter: FilterMode) -> bool {
+        !self.groups[filter.index()].is_empty()
+    }
+
+    pub fn add_filter(&mut self, ctx: &GpuContext, pipeline: &mut DsPipeline, filter: FilterMode) {
+        if self.has_filter(filter) {
             return;
         }
-        for index in 0..self.materials.len() {
-            let group = self.bind(ctx, pipeline, index, filter);
-            self.materials[index].group = Some(group);
+        let groups = (0..self.materials.len())
+            .map(|index| self.bind(ctx, pipeline, index, filter))
+            .collect();
+        self.groups[filter.index()] = groups;
+    }
+
+    pub fn drop_filter(&mut self, filter: FilterMode) {
+        self.groups[filter.index()] = Vec::new();
+        if filter == FilterMode::Detailed {
+            for material in &mut self.materials {
+                material.upscaled = None;
+            }
         }
-        self.filter = Some(filter);
+    }
+
+    pub fn is_detailed(&self) -> bool {
+        self.has_filter(FilterMode::Detailed)
+            && self
+                .materials
+                .iter()
+                .all(|material| material.key.is_none() || material.upscaled.is_some())
     }
 
     fn bind(
@@ -181,7 +199,7 @@ impl GpuModel {
         encoder: &mut wgpu::CommandEncoder,
         cost: &mut u64,
     ) {
-        if self.filter != Some(FilterMode::Detailed) {
+        if !self.has_filter(FilterMode::Detailed) {
             return;
         }
         for index in 0..self.materials.len() {
@@ -207,7 +225,7 @@ impl GpuModel {
             });
             self.materials[index].upscaled = Some(upscaled);
             let group = self.bind(ctx, pipeline, index, FilterMode::Detailed);
-            self.materials[index].group = Some(group);
+            self.groups[FilterMode::Detailed.index()][index] = group;
         }
     }
 
@@ -220,8 +238,8 @@ impl GpuModel {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
     }
 
-    pub fn material_group(&self, material: usize) -> Option<&wgpu::BindGroup> {
-        self.materials.get(material)?.group.as_ref()
+    pub fn material_group(&self, material: usize, filter: FilterMode) -> Option<&wgpu::BindGroup> {
+        self.groups[filter.index()].get(material)
     }
 }
 

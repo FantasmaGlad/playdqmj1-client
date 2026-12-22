@@ -18,37 +18,60 @@ pub struct SceneTarget {
     depth: wgpu::TextureView,
 }
 
+fn attachment(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    spec: TargetSpec,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: spec.width,
+            height: spec.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: spec.samples,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 impl SceneTarget {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, spec: TargetSpec) -> Self {
-        let attachment = |label, format, sample_count, usage| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: spec.width,
-                    height: spec.height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            texture.create_view(&wgpu::TextureViewDescriptor::default())
-        };
         let none = wgpu::TextureUsages::empty();
         let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
+        let single = TargetSpec { samples: 1, ..spec };
         Self {
             spec,
             multisampled: (spec.samples > 1)
-                .then(|| attachment("scene_multisampled", format, spec.samples, none)),
+                .then(|| attachment(device, "scene_multisampled", format, spec, none)),
             picture: spec
                 .offscreen
-                .then(|| attachment("scene_picture", format, 1, sampled)),
-            depth: attachment("scene_depth", DEPTH_FORMAT, spec.samples, none),
+                .then(|| attachment(device, "scene_picture", format, single, sampled)),
+            depth: attachment(device, "scene_depth", DEPTH_FORMAT, spec, none),
         }
+    }
+
+    pub fn output(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        (width, height): (u32, u32),
+    ) -> wgpu::TextureView {
+        let spec = TargetSpec {
+            width,
+            height,
+            samples: 1,
+            offscreen: true,
+        };
+        let none = wgpu::TextureUsages::empty();
+        attachment(device, "scene_output", format, spec, none)
     }
 
     pub const fn picture(&self) -> Option<&wgpu::TextureView> {

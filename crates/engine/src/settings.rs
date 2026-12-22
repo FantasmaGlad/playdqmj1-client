@@ -114,7 +114,7 @@ pub enum SettingKind {
 
 impl SettingKind {
     pub const ALL: [Self; 4] = [Self::Display, Self::Quality, Self::Vsync, Self::Volume];
-    pub const RENDERING: [Self; 3] = [Self::Display, Self::Quality, Self::Vsync];
+    pub const COMPARED: [Self; 2] = [Self::Display, Self::Quality];
 
     pub const fn id(self) -> &'static str {
         match self {

@@ -1,8 +1,9 @@
+use playdqmj1_engine::diagnostics::FramePeriods;
 use playdqmj1_engine::{DisplayMode, FIFO_ONLY, Key, RomStage, SettingChange, Settings, VsyncMode};
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::{EscMenu, FontAtlas, HomeView, MenuLayout, MenuView, Painter, Rect, home};
 
-use crate::menu::{costs, measure};
+use crate::menu::{PICTURE, cost, costs};
 use crate::reader::{line, runs, text};
 
 const SMALLEST: (u32, u32) = (240, 160);
@@ -34,17 +35,15 @@ fn assert_readable(quads: &[OverlayQuad], panel: Rect) {
 
 fn menu(selected: usize, settings: Settings, size: (u32, u32)) -> (Vec<OverlayQuad>, Rect) {
     let mut costs = costs(Ok(1.11), Err("below_clock_resolution"));
-    let classic = SettingChange::Display(DisplayMode::ClassicDs);
-    measure(
-        &mut costs,
-        Settings::default().with(classic),
-        Ok(999.99),
-        Ok(4.44),
-    );
+    if let Some(line) = costs.display.as_mut() {
+        line.values[1] = Some(Ok(cost(Ok(999.99), Ok(4.44))));
+        line.values[3] = Some(Err("no_window"));
+    }
     let view = MenuView {
         settings,
         costs: &costs,
-        cpu_scope: "tick_frame",
+        periods: &FramePeriods::default(),
+        picture: Some(PICTURE),
         unlocked_gap: Some(FIFO_ONLY),
         rom: Some("eur AJRP"),
         model: Some("data/monster/m000b.nsbmd"),
@@ -88,9 +87,10 @@ fn the_menu_reads_whole_at_240_by_160() {
         ("* Adaptive", "* Adaptive  1.11  n/a"),
         ("Classic DS", "Classic DS  999.99  4.44"),
         ("Split Screen", "Split Screen  not measured"),
-        ("Dual Window", "Dual Window  not measured"),
-        ("CPU:", "CPU: tick frame"),
+        ("Dual Window", "Dual Window n/a (no window)"),
+        ("CPU:", "CPU: scene encoding"),
         ("GPU:", "GPU: below clock resolution"),
+        ("256x192,", "256x192, enlarged to 768x576"),
         ("Up/Down", "Up/Down row  Left/Right value"),
         ("Esc", "Esc close  Ctrl+O open a ROM"),
     ] {

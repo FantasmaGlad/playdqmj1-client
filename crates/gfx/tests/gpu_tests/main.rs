@@ -1,4 +1,5 @@
 mod overlay;
+mod timing;
 
 use core::future::Future;
 use core::pin::pin;

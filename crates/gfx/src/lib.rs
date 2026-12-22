@@ -43,6 +43,8 @@ pub use surface::{
 };
 pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
 pub use targets::{MSAA_SAMPLES, SceneTarget, TargetSpec, supports_multisampling};
-pub use timing::{GpuTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms};
+pub use timing::{
+    GpuTimer, IntervalTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms,
+};
 pub use upscale::{UPSCALE_SHADER_WGSL, Upscaler};
 pub use wgpu;

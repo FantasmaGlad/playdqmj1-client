@@ -1,3 +1,4 @@
+mod comparison;
 mod fidelity;
 mod models;
 mod quality;

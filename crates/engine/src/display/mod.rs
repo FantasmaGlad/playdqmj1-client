@@ -1,9 +1,11 @@
+mod comparison;
 mod lifecycle;
 mod presentation;
 mod state;
 
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 
+use comparison::{Comparisons, filter_of};
 use lifecycle::{configure, open_surface};
 
 use playdqmj1_gfx::{
@@ -19,7 +21,7 @@ use crate::output::{OutputMode, effective_quality, output_mode};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
-use crate::supersampling::{Load, Supersampling};
+use crate::supersampling::Supersampling;
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 
 #[derive(Debug)]
@@ -40,6 +42,7 @@ pub struct Display {
     supersampling: Supersampling,
     multisampling_reported: bool,
     drawn_triangles: Option<u32>,
+    comparisons: Comparisons,
 }
 
 impl Display {
@@ -72,6 +75,7 @@ impl Display {
             supersampling: Supersampling::default(),
             multisampling_reported: false,
             drawn_triangles: None,
+            comparisons: Comparisons::default(),
         })
     }
 
@@ -215,12 +219,10 @@ impl Display {
         let Some(mode) = self.choose_output(settings) else {
             return FrameStats::default();
         };
-        let filter = match effective_quality(settings) {
-            QualityPreset::Classic => FilterMode::NearestDs,
-            QualityPreset::High => FilterMode::LinearSmooth,
-            QualityPreset::Ultra => FilterMode::Detailed,
-        };
-        let timed = self.measure_gpu || self.supersampling.is_measuring();
+        let quality = effective_quality(settings);
+        let filter = filter_of(quality);
+        let tried = quality == QualityPreset::Ultra && self.supersampling.is_measuring();
+        let timed = self.measure_gpu || tried;
         let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();
@@ -235,7 +237,7 @@ impl Display {
             let drawn = self.draw_window(
                 &mut encoded,
                 scene,
-                (settings.display, mode),
+                (settings.display, mode, filter),
                 window,
                 overlay,
             );
@@ -245,27 +247,32 @@ impl Display {
             self.drawn = renderer.submit(encoded);
         }
         self.drawn_triangles = stats.scene.map(|scene| scene.triangles);
+        self.continue_comparison(scene, settings);
         stats
+    }
+
+    const fn sizes(&self) -> [Option<(u32, u32)>; 2] {
+        [self.main.size(), self.secondary.size()]
+    }
+
+    fn fits_supersampling(&self) -> bool {
+        let Some(limits) = self.renderer.as_ref().map(Renderer::limits) else {
+            return false;
+        };
+        let mut sizes = self.sizes().into_iter().flatten();
+        sizes.all(|size| limits.allows_supersampling(size))
     }
 
     fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
         let renderer = self.renderer.as_ref()?;
         let limits = renderer.limits();
         let quality = effective_quality(settings);
-        let sizes = [self.main.size(), self.secondary.size()];
-        let fits = sizes
-            .into_iter()
-            .flatten()
-            .all(|size| limits.allows_supersampling(size));
-        if quality == QualityPreset::Ultra && fits {
-            let load = Load {
-                sizes,
-                triangles: self.drawn_triangles,
-            };
+        if quality == QualityPreset::Ultra && self.fits_supersampling() {
             let timer = renderer.timer();
+            let load = self.load();
             self.supersampling
                 .observe(load, timer.samples(), timer.last_ms());
-        } else {
+        } else if quality == QualityPreset::Ultra {
             self.supersampling.stop();
         }
         if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
@@ -296,7 +303,7 @@ impl Display {
         &mut self,
         encoded: &mut EncodedFrame,
         scene: &Scene,
-        (display, mode): (DisplayMode, OutputMode),
+        (display, mode, filter): (DisplayMode, OutputMode, FilterMode),
         window: Window,
         overlay: &[OverlayQuad],
     ) -> Option<FrameStats> {
@@ -312,6 +319,7 @@ impl Display {
             scene,
             layout: screen_layout(display, window, width, height),
             mode,
+            filter,
             overlay,
         };
         let stats = self.renderer.as_mut()?.draw(encoded, surface, &frame)?;

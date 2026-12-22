@@ -88,8 +88,11 @@ impl WindowSlot {
         }
     }
 
-    pub fn size(&self) -> Option<(u32, u32)> {
-        self.0.as_ref().map(|attached| attached.size)
+    pub const fn size(&self) -> Option<(u32, u32)> {
+        match &self.0 {
+            Some(attached) => Some(attached.size),
+            None => None,
+        }
     }
 
     pub fn surface(&self) -> Option<&WindowSurface> {

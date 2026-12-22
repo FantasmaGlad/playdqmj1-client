@@ -1,38 +1,55 @@
-use playdqmj1_gfx::{Camera, DrawStats, GpuDraw, GpuModel, PassEnds, SceneUniforms, wgpu};
+use playdqmj1_gfx::{
+    Camera, DrawStats, FilterMode, GpuDraw, GpuModel, IntervalTimer, OverlayLayer, PassEnds,
+    SceneUniforms, wgpu,
+};
 
 use super::{FrameStats, Renderer, Target, VIEWS_PER_WINDOW, WindowFrame};
 use crate::layout::ViewportRect;
 use crate::output::{DrawnPicture, ScenePass, ScreenView};
 use crate::scene::{Scene, SceneParams};
 
+#[derive(Debug)]
+pub(super) struct Picture<'a> {
+    pub(super) frame: &'a WindowFrame<'a>,
+    pub(super) passes: &'a [Option<ScenePass>; 2],
+    pub(super) targets: [Option<&'a Target>; 2],
+    pub(super) overlay: Option<&'a OverlayLayer>,
+    pub(super) timer: Option<(&'a IntervalTimer, usize)>,
+}
+
+impl Picture<'_> {
+    fn pass_writes(&self, ends: PassEnds) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let (timer, span) = self.timer?;
+        timer.pass_writes(span, ends)
+    }
+}
+
 impl Renderer {
     pub(super) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         surface: &wgpu::TextureView,
-        passes: &[Option<ScenePass>; 2],
-        frame: &WindowFrame<'_>,
-        span: Option<usize>,
+        picture: &Picture<'_>,
     ) -> FrameStats {
-        let targets = &self.targets[frame.window.index()];
+        let frame = picture.frame;
         let drawn = || {
-            let pairs = passes.iter().zip(targets);
-            pairs.filter_map(|(pass, target)| Some((pass.as_ref()?, target.as_ref()?)))
+            let pairs = picture.passes.iter().zip(picture.targets);
+            pairs.filter_map(|(pass, target)| Some((pass.as_ref()?, target?)))
         };
         let direct = drawn().any(|(pass, _)| pass.place.is_none());
-        let finish = !direct || !frame.overlay.is_empty();
+        let finish = !direct || (picture.overlay.is_some() && !frame.overlay.is_empty());
         let last = drawn().count();
         let mut stats = FrameStats {
             scene: None,
             overlay_triangles: Some(0),
-            picture: DrawnPicture::of(passes),
+            picture: DrawnPicture::of(picture.passes),
         };
         for (index, (pass, target)) in drawn().enumerate() {
             let ends = PassEnds {
                 first: index == 0,
                 last: !finish && index + 1 == last,
             };
-            let writes = span.and_then(|span| self.timer.pass_writes(span, ends));
+            let writes = picture.pass_writes(ends);
             self.draw_scene(encoder, surface, (pass, target), frame, writes, &mut stats);
         }
         if finish {
@@ -40,17 +57,18 @@ impl Renderer {
                 first: last == 0,
                 last: true,
             };
-            let writes = span.and_then(|span| self.timer.pass_writes(span, ends));
+            let writes = picture.pass_writes(ends);
             let mut pass = finish_pass(encoder, surface, direct, writes);
             for (scene, target) in drawn() {
-                if let (Some((rect, _)), Some(picture)) = (scene.place, &target.picture) {
+                if let (Some((rect, _)), Some((_, group))) = (scene.place, &target.picture) {
                     set_viewport(&mut pass, rect);
-                    self.present.draw(&mut pass, picture);
+                    self.present.draw(&mut pass, group);
                 }
             }
             set_viewport(&mut pass, ViewportRect::full(frame.size.0, frame.size.1));
-            let layer = &self.layers[frame.window.index()];
-            stats.overlay_triangles = Some(layer.draw(&mut pass, &self.overlay));
+            if let Some(layer) = picture.overlay {
+                stats.overlay_triangles = Some(layer.draw(&mut pass, &self.overlay));
+            }
         }
         stats
     }
@@ -95,8 +113,8 @@ impl Renderer {
         });
         let first_slot = frame.window.index() * VIEWS_PER_WINDOW;
         for view in scene_pass.views.iter().flatten() {
-            let samples = scene_pass.spec.samples;
-            self.draw_screen(&mut pass, first_slot, view, frame.scene, samples, stats);
+            let drawing = (scene_pass.spec.samples, frame.filter);
+            self.draw_screen(&mut pass, first_slot, view, frame.scene, drawing, stats);
         }
         let spec = scene_pass.spec;
         set_viewport(&mut pass, ViewportRect::full(spec.width, spec.height));
@@ -108,7 +126,7 @@ impl Renderer {
         first_slot: usize,
         view: &ScreenView,
         scene: &Scene,
-        samples: u32,
+        drawing: (u32, FilterMode),
         stats: &mut FrameStats,
     ) {
         let uniforms = view_uniforms(&view.camera, view.rect, &scene.params);
@@ -118,14 +136,14 @@ impl Renderer {
         };
         set_viewport(pass, view.rect);
         pass.set_bind_group(0, group, &[]);
-        self.draw_instances(pass, scene, samples, &mut stats.scene);
+        self.draw_instances(pass, scene, drawing, &mut stats.scene);
     }
 
     fn draw_instances(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         scene: &Scene,
-        samples: u32,
+        drawing: (u32, FilterMode),
         stats: &mut Option<DrawStats>,
     ) {
         let models = || {
@@ -135,11 +153,11 @@ impl Renderer {
         };
         for (index, model) in models() {
             let stats = stats.get_or_insert_default();
-            self.draw_model(pass, (index, model), &model.opaque, samples, stats);
+            self.draw_model(pass, (index, model), &model.opaque, drawing, stats);
         }
         for (index, model) in models() {
             let stats = stats.get_or_insert_default();
-            self.draw_model(pass, (index, model), &model.translucent, samples, stats);
+            self.draw_model(pass, (index, model), &model.translucent, drawing, stats);
         }
     }
 
@@ -148,7 +166,7 @@ impl Renderer {
         pass: &mut wgpu::RenderPass<'_>,
         (instance, model): (usize, &GpuModel),
         draws: &[GpuDraw],
-        samples: u32,
+        (samples, filter): (u32, FilterMode),
         stats: &mut DrawStats,
     ) {
         if draws.is_empty() {
@@ -166,7 +184,7 @@ impl Renderer {
                 bound_key = Some(draw.key);
             }
             if bound_material != Some(draw.material) {
-                let Some(material) = model.material_group(draw.material) else {
+                let Some(material) = model.material_group(draw.material, filter) else {
                     continue;
                 };
                 pass.set_bind_group(1, material, &[]);

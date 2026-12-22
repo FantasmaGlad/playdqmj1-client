@@ -65,23 +65,115 @@ struct Readback {
     resolve: wgpu::Buffer,
     buffer: wgpu::Buffer,
     state: Arc<AtomicU8>,
-    sequence: u64,
+    label: u64,
     bytes: u64,
+    last_tick: u64,
 }
 
 #[derive(Debug)]
-struct Queries {
+pub struct IntervalTimer {
     set: wgpu::QuerySet,
     readbacks: Vec<Readback>,
     period_ns: f32,
+    current: Option<usize>,
+    spans: usize,
+}
+
+impl IntervalTimer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("ds_frame_timestamps"),
+            ty: wgpu::QueryType::Timestamp,
+            count: (READBACKS * QUERIES_PER_READBACK) as u32,
+        });
+        Some(Self {
+            set,
+            readbacks: (0..READBACKS)
+                .map(|index| Readback::new(device, (index * QUERIES_PER_READBACK) as u32))
+                .collect(),
+            period_ns: queue.get_timestamp_period(),
+            current: None,
+            spans: 0,
+        })
+    }
+
+    pub fn allocated_bytes(&self) -> u64 {
+        let readbacks = self.readbacks.iter();
+        readbacks
+            .map(|readback| readback.resolve.size() + readback.buffer.size())
+            .sum()
+    }
+
+    pub fn begin(&mut self, label: u64) -> bool {
+        self.spans = 0;
+        self.current = self
+            .readbacks
+            .iter()
+            .position(|readback| readback.state.load(Ordering::Acquire) == IDLE);
+        if let Some(index) = self.current {
+            self.readbacks[index].label = label;
+        }
+        self.current.is_some()
+    }
+
+    pub const fn cancel(&mut self) {
+        self.current = None;
+    }
+
+    pub fn collect(&mut self, mut each: impl FnMut(u64, Option<f32>)) {
+        for readback in &mut self.readbacks {
+            let sample = match readback.state.load(Ordering::Acquire) {
+                READY => {
+                    let sample = readback.read(self.period_ns);
+                    readback.buffer.unmap();
+                    sample
+                }
+                FAILED => None,
+                _ => continue,
+            };
+            readback.state.store(IDLE, Ordering::Release);
+            each(readback.label, sample);
+        }
+    }
+
+    pub const fn next_span(&mut self) -> Option<usize> {
+        let span = self.spans;
+        if self.current.is_none() || span == TIMED_SPANS {
+            return None;
+        }
+        self.spans += 1;
+        Some(span)
+    }
+
+    pub fn pass_writes(
+        &self,
+        span: usize,
+        ends: PassEnds,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let first = (self.current? * QUERIES_PER_READBACK + span * 2) as u32;
+        (ends.first || ends.last).then_some(wgpu::RenderPassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: ends.first.then_some(first),
+            end_of_pass_write_index: ends.last.then_some(first + 1),
+        })
+    }
+
+    pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(index) = self.current.take()
+            && self.spans > 0
+        {
+            self.readbacks[index].resolve(&self.set, encoder, self.spans);
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct GpuTimer {
-    queries: Option<Queries>,
+    intervals: Option<IntervalTimer>,
     state: TimingState,
-    current: Option<usize>,
-    spans: usize,
     sequence: u64,
     collected: u64,
     samples: u64,
@@ -90,19 +182,14 @@ pub struct GpuTimer {
 
 impl GpuTimer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let queries = device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
-            .then(|| Queries::new(device, queue));
+        let intervals = IntervalTimer::new(device, queue);
         Self {
-            state: if queries.is_some() {
+            state: if intervals.is_some() {
                 TimingState::Idle
             } else {
                 TimingState::Unsupported
             },
-            queries,
-            current: None,
-            spans: 0,
+            intervals,
             sequence: 0,
             collected: 0,
             samples: 0,
@@ -111,10 +198,8 @@ impl GpuTimer {
     }
 
     pub fn allocated_bytes(&self) -> u64 {
-        let readbacks = self.queries.iter().flat_map(|queries| &queries.readbacks);
-        readbacks
-            .map(|readback| readback.resolve.size() + readback.buffer.size())
-            .sum()
+        let intervals = self.intervals.as_ref();
+        intervals.map_or(0, IntervalTimer::allocated_bytes)
     }
 
     pub const fn state(&self) -> TimingState {
@@ -129,14 +214,17 @@ impl GpuTimer {
         self.samples
     }
 
+    pub const fn intervals(&self) -> Option<&IntervalTimer> {
+        self.intervals.as_ref()
+    }
+
     pub fn begin_frame(&mut self, wanted: bool) {
         self.collect(wanted);
-        self.spans = 0;
-        self.current = None;
-        let Some(queries) = self.queries.as_mut() else {
+        let Some(intervals) = self.intervals.as_mut() else {
             return;
         };
         if !wanted {
+            intervals.cancel();
             self.state = TimingState::Idle;
             self.last_ms = None;
             return;
@@ -144,35 +232,20 @@ impl GpuTimer {
         if self.state == TimingState::Idle {
             self.state = TimingState::Pending;
         }
-        self.current = queries
-            .readbacks
-            .iter()
-            .position(|readback| readback.state.load(Ordering::Acquire) == IDLE);
-        if let Some(readback) = self.current.map(|index| &mut queries.readbacks[index]) {
+        if intervals.begin(self.sequence + 1) {
             self.sequence += 1;
-            readback.sequence = self.sequence;
         }
     }
 
     fn collect(&mut self, wanted: bool) {
-        let Some(queries) = self.queries.as_ref() else {
+        let Some(intervals) = self.intervals.as_mut() else {
             return;
         };
-        for readback in &queries.readbacks {
-            let sample = match readback.state.load(Ordering::Acquire) {
-                READY => {
-                    let sample = readback.read(queries.period_ns);
-                    readback.buffer.unmap();
-                    sample
-                }
-                FAILED => None,
-                _ => continue,
-            };
-            readback.state.store(IDLE, Ordering::Release);
-            if !wanted || readback.sequence < self.collected {
-                continue;
+        intervals.collect(|sequence, sample| {
+            if !wanted || sequence < self.collected {
+                return;
             }
-            self.collected = readback.sequence;
+            self.collected = sequence;
             self.last_ms = sample;
             self.samples += u64::from(sample.is_some());
             self.state = if sample.is_some() {
@@ -180,56 +253,16 @@ impl GpuTimer {
             } else {
                 TimingState::Failed
             };
-        }
+        });
     }
 
     pub fn next_span(&mut self) -> Option<usize> {
-        let span = self.spans;
-        if self.current.is_none() || span == TIMED_SPANS {
-            return None;
-        }
-        self.spans += 1;
-        Some(span)
-    }
-
-    pub fn pass_writes(
-        &self,
-        span: usize,
-        ends: PassEnds,
-    ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        let queries = self.queries.as_ref()?;
-        let first = (self.current? * QUERIES_PER_READBACK + span * 2) as u32;
-        (ends.first || ends.last).then_some(wgpu::RenderPassTimestampWrites {
-            query_set: &queries.set,
-            beginning_of_pass_write_index: ends.first.then_some(first),
-            end_of_pass_write_index: ends.last.then_some(first + 1),
-        })
+        self.intervals.as_mut()?.next_span()
     }
 
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let (Some(queries), Some(index)) = (self.queries.as_mut(), self.current.take()) else {
-            return;
-        };
-        if self.spans == 0 {
-            return;
-        }
-        queries.readbacks[index].resolve(&queries.set, encoder, self.spans);
-    }
-}
-
-impl Queries {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let set = device.create_query_set(&wgpu::QuerySetDescriptor {
-            label: Some("ds_frame_timestamps"),
-            ty: wgpu::QueryType::Timestamp,
-            count: (READBACKS * QUERIES_PER_READBACK) as u32,
-        });
-        Self {
-            set,
-            readbacks: (0..READBACKS)
-                .map(|index| Readback::new(device, (index * QUERIES_PER_READBACK) as u32))
-                .collect(),
-            period_ns: queue.get_timestamp_period(),
+        if let Some(intervals) = self.intervals.as_mut() {
+            intervals.resolve(encoder);
         }
     }
 }
@@ -255,8 +288,9 @@ impl Readback {
                 wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             ),
             state: Arc::new(AtomicU8::new(IDLE)),
-            sequence: 0,
+            label: 0,
             bytes: 0,
+            last_tick: 0,
         }
     }
 
@@ -278,8 +312,12 @@ impl Readback {
         );
     }
 
-    fn read(&self, period_ns: f32) -> Option<f32> {
+    fn read(&mut self, period_ns: f32) -> Option<f32> {
         let view = self.buffer.get_mapped_range(0..self.bytes).ok()?;
+        let first = u64::from_le_bytes(*view.first_chunk()?);
+        if core::mem::replace(&mut self.last_tick, first) == first {
+            return None;
+        }
         timestamps_total_ms(&view, period_ns)
     }
 }

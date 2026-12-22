@@ -60,6 +60,16 @@ pub enum FilterMode {
 }
 
 impl FilterMode {
+    pub const ALL: [Self; 3] = [Self::NearestDs, Self::LinearSmooth, Self::Detailed];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::NearestDs => 0,
+            Self::LinearSmooth => 1,
+            Self::Detailed => 2,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NearestDs => "nearest",

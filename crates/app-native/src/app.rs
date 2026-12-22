@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, SurfaceSource,
-    VsyncMode, Window as Screen,
+    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, Stopwatch,
+    SurfaceSource, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend};
@@ -115,13 +115,15 @@ impl NativeApp {
             adapter: AdapterChoice::Fastest,
             unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
         };
-        let display = pollster::block_on(Display::create(
+        let mut display = pollster::block_on(Display::create(
             window_source(&main),
             (size.width, size.height),
             config,
             self.frontend.atlas(),
         ))
         .map_err(|err| err.to_string())?;
+        let start = Instant::now();
+        display.set_stopwatch(Stopwatch::new(move || milliseconds(start.elapsed())));
         self.windows = Some(Windows {
             main,
             secondary: None,

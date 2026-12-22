@@ -66,6 +66,9 @@ pub mod cause {
     pub const NOT_REPORTED: &str = "not_reported";
     pub const NATIVE_TARGET: &str = "native_target";
     pub const F3_CLOSED: &str = "f3_closed";
+    pub const NO_WINDOW: &str = "no_window";
+    pub const OVER_GPU_BUDGET: &str = "over_gpu_budget";
+    pub const PICTURE_TOO_LARGE: &str = "picture_too_large";
 
     const OWN: [&str; 17] = [
         NO_FRAME,
