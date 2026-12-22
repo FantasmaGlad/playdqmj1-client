@@ -2,8 +2,9 @@ mod rom_source;
 mod surfaces;
 
 use core::time::Duration;
+use std::collections::VecDeque;
 
-use playdqmj1_audio::PlayerReport;
+use playdqmj1_audio::{AudioCommand, CommandMemory, PlayerReport};
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
@@ -25,6 +26,8 @@ const CPU_SCOPE: &str = "tick_frame";
 #[derive(Debug)]
 pub struct PlayDqmj1Session {
     frontend: Frontend,
+    sounds: CommandMemory,
+    replayed: VecDeque<AudioCommand>,
     display: Option<Display>,
     canvas: Option<WatchedCanvas>,
     width: u32,
@@ -60,6 +63,8 @@ impl PlayDqmj1Session {
     pub fn new(instance_id: u8) -> Self {
         Self {
             frontend: Frontend::in_page(Session::new(instance_id)),
+            sounds: CommandMemory::default(),
+            replayed: VecDeque::new(),
             display: None,
             canvas: None,
             width: 1280,
@@ -125,8 +130,13 @@ impl PlayDqmj1Session {
     }
 
     pub fn next_audio_command(&mut self) -> Option<AudioMessage> {
-        let (tag, payload) = self.session().next_audio_command()?.into_parts();
+        let command = self.replayed.pop_front().or_else(|| self.new_command())?;
+        let (tag, payload) = command.into_parts();
         Some(AudioMessage { tag, payload })
+    }
+
+    pub fn replay_audio(&mut self) {
+        self.replayed = self.sounds.replay().collect();
     }
 
     pub fn report_audio(&mut self, words: &[u32], latency_seconds: Option<f64>) -> bool {
@@ -296,6 +306,12 @@ impl PlayDqmj1Session {
 impl PlayDqmj1Session {
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
+    }
+
+    fn new_command(&mut self) -> Option<AudioCommand> {
+        let command = self.session().next_audio_command()?;
+        self.sounds.remember(&command);
+        Some(command)
     }
 
     fn event_json(&self, event: UiEvent) -> String {
