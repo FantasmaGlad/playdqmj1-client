@@ -1,6 +1,7 @@
 use playdqmj1_gfx::{
     DrawStats, DsPipeline, FilterMode, GpuContext, GpuModel, GpuTimer, MaskImage, Mat4,
-    OverlayPipeline, OverlayVertex, SceneUniforms, WindowSurface, wgpu,
+    OverlayPipeline, OverlayVertex, PassEnds, SceneUniforms, SwapchainFrame, TimingState,
+    WindowSurface, wgpu,
 };
 
 use crate::layout::ViewportRect;
@@ -31,24 +32,22 @@ pub struct ScreenView {
 pub struct WindowFrame<'a> {
     pub views: &'a [ScreenView],
     pub params: &'a SceneParams,
+    pub first_slot: usize,
     pub overlay: &'a [OverlayVertex],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimingState {
-    Measured,
-    Pending,
-    Unsupported,
+pub const fn timing_id(state: TimingState) -> &'static str {
+    match state {
+        TimingState::Measured => "timestamp_query",
+        TimingState::Idle | TimingState::Pending => "pending",
+        TimingState::Failed | TimingState::Unsupported => "unsupported",
+    }
 }
 
-impl TimingState {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Measured => "timestamp_query",
-            Self::Pending => "pending",
-            Self::Unsupported => "unsupported",
-        }
-    }
+#[derive(Debug)]
+pub struct EncodedFrame {
+    encoder: wgpu::CommandEncoder,
+    targets: Vec<SwapchainFrame>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -87,7 +86,7 @@ pub struct Renderer {
     pipeline: DsPipeline,
     overlay: OverlayPipeline,
     model: Option<GpuModel>,
-    timer: Option<GpuTimer>,
+    timer: GpuTimer,
 }
 
 impl Renderer {
@@ -120,15 +119,26 @@ impl Renderer {
         });
     }
 
-    pub fn render(
+    pub fn begin(&mut self, timed: bool) -> EncodedFrame {
+        self.timer.begin_frame(timed);
+        let encoder = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ds_frame"),
+            });
+        EncodedFrame {
+            encoder,
+            targets: Vec::new(),
+        }
+    }
+
+    pub fn draw(
         &mut self,
+        encoded: &mut EncodedFrame,
         surface: &mut WindowSurface,
         frame: &WindowFrame<'_>,
-        timed: bool,
     ) -> Option<FrameStats> {
-        if timed && let Some(timer) = self.timer.as_mut() {
-            timer.collect();
-        }
         let swapchain_frame = surface.take_frame()?;
         self.overlay
             .prepare(&self.ctx, frame.overlay, surface.size());
@@ -138,19 +148,23 @@ impl Renderer {
                 format: Some(surface.format()),
                 ..wgpu::TextureViewDescriptor::default()
             });
-        let mut encoder = self
-            .ctx
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ds_frame"),
-            });
-        let stats = self.encode(&mut encoder, &target, surface, frame, timed);
-        if timed && let Some(timer) = self.timer.as_ref() {
-            timer.resolve(&mut encoder);
-        }
-        self.ctx.queue.submit(core::iter::once(encoder.finish()));
-        swapchain_frame.present(&self.ctx.queue);
+        let span = self.timer.next_span();
+        let stats = self.encode(&mut encoded.encoder, &target, surface, frame, span);
+        encoded.targets.push(swapchain_frame);
         Some(stats)
+    }
+
+    pub fn submit(&mut self, mut encoded: EncodedFrame) {
+        if encoded.targets.is_empty() {
+            return;
+        }
+        self.timer.resolve(&mut encoded.encoder);
+        self.ctx
+            .queue
+            .submit(core::iter::once(encoded.encoder.finish()));
+        for target in encoded.targets {
+            target.present(&self.ctx.queue);
+        }
     }
 
     fn begin_pass<'e>(
@@ -159,7 +173,7 @@ impl Renderer {
         target: &wgpu::TextureView,
         surface: &WindowSurface,
         clear: [f64; 4],
-        timed: bool,
+        span: Option<usize>,
     ) -> wgpu::RenderPass<'e> {
         let [r, g, b, a] = clear;
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -182,11 +196,7 @@ impl Renderer {
                 stencil_ops: None,
             }),
             occlusion_query_set: None,
-            timestamp_writes: self
-                .timer
-                .as_ref()
-                .filter(|_| timed)
-                .and_then(GpuTimer::pass_writes),
+            timestamp_writes: span.and_then(|span| self.timer.pass_writes(span, PassEnds::ONLY)),
             multiview_mask: None,
         })
     }
@@ -197,9 +207,9 @@ impl Renderer {
         target: &wgpu::TextureView,
         surface: &WindowSurface,
         frame: &WindowFrame<'_>,
-        timed: bool,
+        span: Option<usize>,
     ) -> FrameStats {
-        let mut pass = self.begin_pass(encoder, target, surface, frame.params.clear, timed);
+        let mut pass = self.begin_pass(encoder, target, surface, frame.params.clear, span);
         let scene = self
             .model
             .as_ref()
@@ -228,7 +238,9 @@ impl Renderer {
                 fog_params: frame.params.fog_params,
                 light_dir: frame.params.light_dir,
             };
-            let Some(bind_group) = self.pipeline.write_view(&self.ctx.queue, slot, &uniforms)
+            let Some(bind_group) =
+                self.pipeline
+                    .write_view(&self.ctx.queue, frame.first_slot + slot, &uniforms)
             else {
                 continue;
             };
@@ -249,22 +261,14 @@ impl Renderer {
         stats
     }
 
-    pub fn gpu_ms(&self) -> Option<f32> {
-        self.timer.as_ref().and_then(GpuTimer::last_ms)
-    }
-
-    pub fn timing_state(&self) -> TimingState {
-        match self.timer.as_ref() {
-            None => TimingState::Unsupported,
-            Some(timer) if timer.last_ms().is_some() => TimingState::Measured,
-            Some(_) => TimingState::Pending,
-        }
+    pub const fn timer(&self) -> &GpuTimer {
+        &self.timer
     }
 
     pub fn memory(&self, surfaces: &[&WindowSurface]) -> (u32, u64) {
         let model_buffers = self.model.as_ref().map_or(0, GpuModel::buffer_bytes);
         let model_textures = self.model.as_ref().map_or(0, |m| m.texture_bytes);
-        let timer = self.timer.as_ref().map_or(0, GpuTimer::allocated_bytes);
+        let timer = self.timer.allocated_bytes();
         let depth: u64 = surfaces.iter().map(|s| s.depth().bytes).sum();
         let textures = self.model.as_ref().map_or(0, |m| m.texture_count) + surfaces.len() as u32;
         let overlay = self.overlay.buffer_bytes() + self.overlay.atlas_bytes;

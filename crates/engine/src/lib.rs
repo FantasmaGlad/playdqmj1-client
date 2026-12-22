@@ -23,7 +23,7 @@ pub use model_catalog::{
 };
 pub use recovery::Recovery;
 pub use renderer::{
-    FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState, WindowFrame,
+    FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, WindowFrame, timing_id,
 };
 pub use rom_store::{RomSource, RomStore};
 pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};

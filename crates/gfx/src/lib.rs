@@ -30,5 +30,5 @@ pub use surface::{
     select_present_mode,
 };
 pub use swapchain::{Acquired, Swapchain, SwapchainFrame};
-pub use timing::{GpuTimer, timestamp_delta_ms};
+pub use timing::{GpuTimer, PassEnds, TimingState, timestamp_delta_ms, timestamps_total_ms};
 pub use wgpu;

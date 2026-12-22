@@ -59,7 +59,7 @@ pub struct PipelineKey {
 }
 
 const CULL_MODES: [CullMode; 3] = [CullMode::None, CullMode::Back, CullMode::Front];
-pub const VIEW_SLOTS: usize = 2;
+pub const VIEW_SLOTS: usize = 4;
 
 #[derive(Debug)]
 pub struct ViewUniform {

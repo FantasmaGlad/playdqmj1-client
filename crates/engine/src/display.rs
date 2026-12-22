@@ -2,13 +2,15 @@ use core::fmt;
 
 use playdqmj1_gfx::{
     AdapterChoice, AdapterSummary, GpuContext, MaskImage, OverlayVertex, SurfaceCounters,
-    Swapchain, WindowSurface, present_mode_id,
+    Swapchain, TimingState, WindowSurface, present_mode_id,
 };
 
 use crate::device::{DeviceRecovery, OpenedDevice, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::layout::{Window, screen_layout};
-use crate::renderer::{FrameStats, Renderer, ScreenView, TOOL_SCENE, WindowFrame};
+use crate::renderer::{
+    EncodedFrame, FrameStats, Renderer, ScreenView, TOOL_SCENE, WindowFrame, timing_id,
+};
 use crate::session::Session;
 use crate::settings::{DisplayMode, VsyncMode};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
@@ -69,6 +71,7 @@ pub struct Display {
     scene_revision: Option<u32>,
     events: Vec<String>,
     acquire_wait_ms: Option<f32>,
+    measure_gpu: bool,
 }
 
 impl Display {
@@ -95,6 +98,7 @@ impl Display {
             scene_revision: None,
             events,
             acquire_wait_ms: None,
+            measure_gpu: false,
         })
     }
 
@@ -131,7 +135,23 @@ impl Display {
 
     pub fn gpu_ms(&self) -> Reading {
         let renderer = self.renderer.as_ref().ok_or(cause::NO_SURFACE)?;
-        renderer.gpu_ms().ok_or(renderer.timing_state().id())
+        let timer = renderer.timer();
+        timer.last_ms().ok_or(timing_id(timer.state()))
+    }
+
+    pub fn gpu_timing(&self) -> Option<TimingState> {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.timer().state())
+    }
+
+    pub fn gpu_samples(&self) -> u64 {
+        let renderer = self.renderer.as_ref();
+        renderer.map_or(0, |renderer| renderer.timer().samples())
+    }
+
+    pub const fn measure_gpu(&mut self, wanted: bool) {
+        self.measure_gpu = wanted;
     }
 
     pub fn attach(
@@ -292,21 +312,29 @@ impl Display {
 
     pub fn render(&mut self, session: &Session, overlay: &[OverlayVertex]) -> FrameStats {
         self.sync(session);
-        let main = self.render_window(session, Window::Main, overlay);
-        let secondary = self.render_window(session, Window::Secondary, &[]);
+        let Some(renderer) = self.renderer.as_mut() else {
+            return FrameStats::default();
+        };
+        let mut encoded = renderer.begin(self.measure_gpu);
+        let main = self.draw_window(&mut encoded, session, Window::Main, overlay);
+        let secondary = self.draw_window(&mut encoded, session, Window::Secondary, &[]);
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.submit(encoded);
+        }
         main.unwrap_or_default()
             .merged(secondary.unwrap_or_default())
     }
 
-    fn render_window(
+    fn draw_window(
         &mut self,
+        encoded: &mut EncodedFrame,
         session: &Session,
         window: Window,
         overlay: &[OverlayVertex],
     ) -> Option<FrameStats> {
-        let slot = match window {
-            Window::Main => &mut self.main,
-            Window::Secondary => &mut self.secondary,
+        let (slot, first_slot) = match window {
+            Window::Main => (&mut self.main, 0),
+            Window::Secondary => (&mut self.secondary, 2),
         };
         let surface = slot.surface_mut()?;
         let (width, height) = surface.size();
@@ -320,10 +348,10 @@ impl Display {
         let frame = WindowFrame {
             views: &self.views,
             params: &TOOL_SCENE,
+            first_slot,
             overlay,
         };
-        let renderer = self.renderer.as_mut()?;
-        let stats = renderer.render(surface, &frame, window == Window::Main)?;
+        let stats = self.renderer.as_mut()?.draw(encoded, surface, &frame)?;
         slot.presented();
         self.device.reset();
         Some(stats)
@@ -353,8 +381,8 @@ impl Display {
         Some(GpuReport {
             backend: summary.backend.clone(),
             adapter: summary.name.clone(),
-            gpu_ms: renderer.gpu_ms(),
-            timing: renderer.timing_state().id(),
+            gpu_ms: renderer.timer().last_ms(),
+            timing: timing_id(renderer.timer().state()),
             memory: GpuMemoryStats {
                 textures,
                 allocated_bytes,

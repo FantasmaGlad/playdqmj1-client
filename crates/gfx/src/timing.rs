@@ -5,7 +5,10 @@ const IDLE: u8 = 0;
 const PENDING: u8 = 1;
 const READY: u8 = 2;
 const FAILED: u8 = 3;
-const QUERY_BYTES: u64 = 2 * wgpu::QUERY_SIZE as u64;
+const READBACKS: usize = 3;
+pub const TIMED_SPANS: usize = 2;
+const QUERIES_PER_READBACK: usize = TIMED_SPANS * 2;
+const READBACK_BYTES: u64 = QUERIES_PER_READBACK as u64 * wgpu::QUERY_SIZE as u64;
 
 pub fn timestamp_delta_ms(begin: u64, end: u64, period_ns: f32) -> Option<f32> {
     let ticks = end.checked_sub(begin)?;
@@ -16,97 +19,267 @@ pub fn timestamp_delta_ms(begin: u64, end: u64, period_ns: f32) -> Option<f32> {
     Some(ms as f32)
 }
 
+pub fn timestamps_total_ms(ticks: &[u8], period_ns: f32) -> Option<f32> {
+    let (values, rest) = ticks.as_chunks::<8>();
+    let (spans, odd) = values.as_chunks::<2>();
+    if spans.is_empty() || !odd.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    spans
+        .iter()
+        .map(|[begin, end]| {
+            timestamp_delta_ms(
+                u64::from_le_bytes(*begin),
+                u64::from_le_bytes(*end),
+                period_ns,
+            )
+        })
+        .sum()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimingState {
+    Unsupported,
+    Idle,
+    Pending,
+    Measured,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassEnds {
+    pub first: bool,
+    pub last: bool,
+}
+
+impl PassEnds {
+    pub const ONLY: Self = Self {
+        first: true,
+        last: true,
+    };
+}
+
+#[derive(Debug)]
+struct Readback {
+    queries: u32,
+    resolve: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+    sequence: u64,
+    bytes: u64,
+}
+
+#[derive(Debug)]
+struct Queries {
+    set: wgpu::QuerySet,
+    readbacks: Vec<Readback>,
+    period_ns: f32,
+}
+
 #[derive(Debug)]
 pub struct GpuTimer {
-    query_set: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    readback: wgpu::Buffer,
-    period_ns: f32,
-    state: Arc<AtomicU8>,
+    queries: Option<Queries>,
+    state: TimingState,
+    current: Option<usize>,
+    spans: usize,
+    sequence: u64,
+    collected: u64,
+    samples: u64,
     last_ms: Option<f32>,
 }
 
 impl GpuTimer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
-        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-            return None;
-        }
-        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
-            label: Some("ds_frame_timestamps"),
-            ty: wgpu::QueryType::Timestamp,
-            count: 2,
-        });
-        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ds_timestamp_resolve"),
-            size: QUERY_BYTES,
-            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ds_timestamp_readback"),
-            size: QUERY_BYTES,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Some(Self {
-            query_set,
-            resolve,
-            readback,
-            period_ns: queue.get_timestamp_period(),
-            state: Arc::new(AtomicU8::new(IDLE)),
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let queries = device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+            .then(|| Queries::new(device, queue));
+        Self {
+            state: if queries.is_some() {
+                TimingState::Idle
+            } else {
+                TimingState::Unsupported
+            },
+            queries,
+            current: None,
+            spans: 0,
+            sequence: 0,
+            collected: 0,
+            samples: 0,
             last_ms: None,
-        })
+        }
     }
 
     pub fn allocated_bytes(&self) -> u64 {
-        self.resolve.size() + self.readback.size()
+        let readbacks = self.queries.iter().flat_map(|queries| &queries.readbacks);
+        readbacks
+            .map(|readback| readback.resolve.size() + readback.buffer.size())
+            .sum()
     }
 
-    pub fn last_ms(&self) -> Option<f32> {
+    pub const fn state(&self) -> TimingState {
+        self.state
+    }
+
+    pub const fn last_ms(&self) -> Option<f32> {
         self.last_ms
     }
 
-    pub fn collect(&mut self) {
-        match self.state.load(Ordering::Acquire) {
-            READY => {
-                self.last_ms = self.read_mapped();
-                self.readback.unmap();
-                self.state.store(IDLE, Ordering::Release);
-            }
-            FAILED => {
-                self.last_ms = None;
-                self.state.store(IDLE, Ordering::Release);
-            }
-            _ => {}
+    pub const fn samples(&self) -> u64 {
+        self.samples
+    }
+
+    pub fn begin_frame(&mut self, wanted: bool) {
+        self.collect(wanted);
+        self.spans = 0;
+        self.current = None;
+        let Some(queries) = self.queries.as_mut() else {
+            return;
+        };
+        if !wanted {
+            self.state = TimingState::Idle;
+            self.last_ms = None;
+            return;
+        }
+        if self.state == TimingState::Idle {
+            self.state = TimingState::Pending;
+        }
+        self.current = queries
+            .readbacks
+            .iter()
+            .position(|readback| readback.state.load(Ordering::Acquire) == IDLE);
+        if let Some(readback) = self.current.map(|index| &mut queries.readbacks[index]) {
+            self.sequence += 1;
+            readback.sequence = self.sequence;
         }
     }
 
-    pub fn pass_writes(&self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        (self.state.load(Ordering::Acquire) == IDLE).then_some(wgpu::RenderPassTimestampWrites {
-            query_set: &self.query_set,
-            beginning_of_pass_write_index: Some(0),
-            end_of_pass_write_index: Some(1),
+    fn collect(&mut self, wanted: bool) {
+        let Some(queries) = self.queries.as_ref() else {
+            return;
+        };
+        for readback in &queries.readbacks {
+            let sample = match readback.state.load(Ordering::Acquire) {
+                READY => {
+                    let sample = readback.read(queries.period_ns);
+                    readback.buffer.unmap();
+                    sample
+                }
+                FAILED => None,
+                _ => continue,
+            };
+            readback.state.store(IDLE, Ordering::Release);
+            if !wanted || readback.sequence < self.collected {
+                continue;
+            }
+            self.collected = readback.sequence;
+            self.last_ms = sample;
+            self.samples += u64::from(sample.is_some());
+            self.state = if sample.is_some() {
+                TimingState::Measured
+            } else {
+                TimingState::Failed
+            };
+        }
+    }
+
+    pub fn next_span(&mut self) -> Option<usize> {
+        let span = self.spans;
+        if self.current.is_none() || span == TIMED_SPANS {
+            return None;
+        }
+        self.spans += 1;
+        Some(span)
+    }
+
+    pub fn pass_writes(
+        &self,
+        span: usize,
+        ends: PassEnds,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let queries = self.queries.as_ref()?;
+        let first = (self.current? * QUERIES_PER_READBACK + span * 2) as u32;
+        (ends.first || ends.last).then_some(wgpu::RenderPassTimestampWrites {
+            query_set: &queries.set,
+            beginning_of_pass_write_index: ends.first.then_some(first),
+            end_of_pass_write_index: ends.last.then_some(first + 1),
         })
     }
 
-    pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        if self.state.load(Ordering::Acquire) != IDLE {
+    pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let (Some(queries), Some(index)) = (self.queries.as_mut(), self.current.take()) else {
+            return;
+        };
+        if self.spans == 0 {
             return;
         }
-        encoder.resolve_query_set(&self.query_set, 0..2, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, QUERY_BYTES);
-        self.state.store(PENDING, Ordering::Release);
-        let state = Arc::clone(&self.state);
-        encoder.map_buffer_on_submit(&self.readback, wgpu::MapMode::Read, .., move |result| {
-            let next = if result.is_ok() { READY } else { FAILED };
-            state.store(next, Ordering::Release);
+        queries.readbacks[index].resolve(&queries.set, encoder, self.spans);
+    }
+}
+
+impl Queries {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("ds_frame_timestamps"),
+            ty: wgpu::QueryType::Timestamp,
+            count: (READBACKS * QUERIES_PER_READBACK) as u32,
         });
+        Self {
+            set,
+            readbacks: (0..READBACKS)
+                .map(|index| Readback::new(device, (index * QUERIES_PER_READBACK) as u32))
+                .collect(),
+            period_ns: queue.get_timestamp_period(),
+        }
+    }
+}
+
+impl Readback {
+    fn new(device: &wgpu::Device, queries: u32) -> Self {
+        let buffer = |label, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: READBACK_BYTES,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            queries,
+            resolve: buffer(
+                "ds_timestamp_resolve",
+                wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            ),
+            buffer: buffer(
+                "ds_timestamp_readback",
+                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            ),
+            state: Arc::new(AtomicU8::new(IDLE)),
+            sequence: 0,
+            bytes: 0,
+        }
     }
 
-    fn read_mapped(&self) -> Option<f32> {
-        let view = self.readback.get_mapped_range(..).ok()?;
-        let begin = u64::from_le_bytes(view.get(0..8)?.try_into().ok()?);
-        let end = u64::from_le_bytes(view.get(8..16)?.try_into().ok()?);
-        timestamp_delta_ms(begin, end, self.period_ns)
+    fn resolve(&mut self, set: &wgpu::QuerySet, encoder: &mut wgpu::CommandEncoder, spans: usize) {
+        let count = (spans * 2) as u32;
+        self.bytes = u64::from(count) * u64::from(wgpu::QUERY_SIZE);
+        encoder.resolve_query_set(set, self.queries..self.queries + count, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.buffer, 0, self.bytes);
+        self.state.store(PENDING, Ordering::Release);
+        let state = Arc::clone(&self.state);
+        encoder.map_buffer_on_submit(
+            &self.buffer,
+            wgpu::MapMode::Read,
+            0..self.bytes,
+            move |result| {
+                let next = if result.is_ok() { READY } else { FAILED };
+                state.store(next, Ordering::Release);
+            },
+        );
+    }
+
+    fn read(&self, period_ns: f32) -> Option<f32> {
+        let view = self.buffer.get_mapped_range(0..self.bytes).ok()?;
+        timestamps_total_ms(&view, period_ns)
     }
 }
