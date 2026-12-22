@@ -82,6 +82,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     let mut textured = [0u32; 3];
     let mut wide_indices = 0usize;
     let mut ignored = 0u32;
+    let mut draws = [0usize; 2];
     for (path, data) in &blobs {
         if !data.starts_with(b"BMD0") {
             continue;
@@ -95,6 +96,8 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite()),
                 "{path}"
             );
+            draws[0] += mesh.draws.len();
+            draws[1] += mesh.draws.iter().filter(|d| mesh.is_drawn(d)).count();
             for draw in &mesh.draws {
                 assert!(draw.indices.end as usize <= mesh.indices.len(), "{path}");
             }
@@ -122,6 +125,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     println!("models {models} wide {wide_indices} ignored {ignored} bound {textured:?}");
     assert_eq!(models, 1_069);
     assert_eq!(wide_indices, 0);
+    assert_eq!(draws, [9_542, 7_688]);
     assert_eq!(textured[0], textured[2]);
     Ok(())
 }

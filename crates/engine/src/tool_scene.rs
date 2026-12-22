@@ -88,6 +88,7 @@ impl Orbit {
         let view = |rect: ViewportRect, camera: Camera| ScreenView {
             viewport: rect,
             view_projection: camera.view_projection(rect.width, rect.height),
+            toward_viewer: (camera.eye - camera.target).normalize(),
         };
         out.clear();
         if let Some(rect) = layout.top {

@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::model::{AddressMode, CullMode, Vertex};
+use crate::model::{AddressMode, CullMode, MaterialState, Vertex};
 
 pub const DS_SHADER_WGSL: &str = include_str!("shader.wgsl");
 pub const COLOR_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -17,10 +17,43 @@ pub struct DepthTarget {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct SceneUniforms {
-    pub mvp: [[f32; 4]; 4],
+    pub view_projection: [[f32; 4]; 4],
     pub fog_color: [f32; 4],
     pub fog_params: [f32; 4],
-    pub light_dir: [f32; 4],
+    pub light_direction: [[f32; 4]; 4],
+    pub light_half: [[f32; 4]; 4],
+    pub light_color: [[f32; 4]; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct MaterialUniforms {
+    pub diffuse: [f32; 4],
+    pub ambient: [f32; 4],
+    pub specular: [f32; 4],
+    pub emission: [f32; 4],
+    pub lights: [f32; 4],
+    pub fog: [f32; 4],
+}
+
+impl MaterialUniforms {
+    pub fn new(material: Option<&MaterialState>) -> Self {
+        let color = |raw: [u8; 3]| {
+            let [r, g, b] = raw.map(|v| f32::from(v) / 31.0);
+            [r, g, b, 0.0]
+        };
+        let Some(material) = material else {
+            return Self::zeroed();
+        };
+        Self {
+            diffuse: color(material.diffuse),
+            ambient: color(material.ambient),
+            specular: color(material.specular),
+            emission: color(material.emission),
+            lights: [0, 1, 2, 3].map(|light| f32::from(material.lights >> light & 1)),
+            fog: [f32::from(u8::from(material.fog)), 0.0, 0.0, 0.0],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,9 +86,28 @@ pub struct SamplerKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Phase {
+    Opaque,
+    Solid,
+    Blended,
+}
+
+impl Phase {
+    const ALL: [Self; 3] = [Self::Opaque, Self::Solid, Self::Blended];
+
+    const fn entry_point(self) -> &'static str {
+        match self {
+            Self::Opaque => "fs_opaque",
+            Self::Solid => "fs_solid",
+            Self::Blended => "fs_blended",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PipelineKey {
     pub cull: CullMode,
-    pub translucent: bool,
+    pub phase: Phase,
 }
 
 const CULL_MODES: [CullMode; 3] = [CullMode::None, CullMode::Back, CullMode::Front];
@@ -90,8 +142,8 @@ impl DsPipeline {
         });
         let mut pipelines = Vec::new();
         for cull in CULL_MODES {
-            for translucent in [false, true] {
-                let key = PipelineKey { cull, translucent };
+            for phase in Phase::ALL {
+                let key = PipelineKey { cull, phase };
                 let pipeline = create_render_pipeline(device, &layout, &shader, target_format, key);
                 pipelines.push((key, pipeline));
             }
@@ -205,16 +257,27 @@ fn create_bind_group_layouts(
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
     (uniform_layout, texture_layout)
 }
 
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x3,
     1 => Float32x3,
     2 => Float32x2,
     3 => Unorm8x4,
+    4 => Uint8x4,
 ];
 
 fn create_render_pipeline(
@@ -250,18 +313,19 @@ fn create_render_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
-            depth_write_enabled: Some(!key.translucent),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_write_enabled: Some(key.phase != Phase::Blended),
+            depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(key.phase.entry_point()),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: (key.phase == Phase::Blended)
+                    .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),

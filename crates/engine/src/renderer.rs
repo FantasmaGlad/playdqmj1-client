@@ -1,6 +1,6 @@
 use playdqmj1_gfx::{
     DrawStats, DsPipeline, FilterMode, GpuContext, GpuModel, GpuTimer, MaskImage, Mat4,
-    OverlayPipeline, OverlayVertex, PassEnds, SceneUniforms, SwapchainFrame, TimingState,
+    OverlayPipeline, OverlayVertex, PassEnds, SceneUniforms, SwapchainFrame, TimingState, Vec3,
     WindowSurface, wgpu,
 };
 
@@ -12,20 +12,42 @@ pub struct SceneParams {
     pub clear: [f64; 4],
     pub fog_color: [f32; 4],
     pub fog_params: [f32; 4],
-    pub light_dir: [f32; 4],
+    pub lights: [Light; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Light {
+    pub toward: Vec3,
+    pub color: [f32; 3],
+}
+
+impl Light {
+    pub const OFF: Self = Self {
+        toward: Vec3::ZERO,
+        color: [0.0; 3],
+    };
 }
 
 pub const TOOL_SCENE: SceneParams = SceneParams {
     clear: [0.0, 0.0, 0.0, 1.0],
     fog_color: [0.0, 0.0, 0.0, 1.0],
     fog_params: [0.0, 1.0, 0.0, 0.0],
-    light_dir: [0.45, 0.85, 0.55, 0.0],
+    lights: [
+        Light {
+            toward: Vec3::new(0.45, 0.85, 0.55),
+            color: [1.0; 3],
+        },
+        Light::OFF,
+        Light::OFF,
+        Light::OFF,
+    ],
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenView {
     pub viewport: ViewportRect,
     pub view_projection: Mat4,
+    pub toward_viewer: Vec3,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -232,12 +254,7 @@ impl Renderer {
     ) -> DrawStats {
         let mut stats = DrawStats::default();
         for (slot, view) in frame.views.iter().enumerate() {
-            let uniforms = SceneUniforms {
-                mvp: view.view_projection.to_cols_array_2d(),
-                fog_color: frame.params.fog_color,
-                fog_params: frame.params.fog_params,
-                light_dir: frame.params.light_dir,
-            };
+            let uniforms = view_uniforms(view, frame.params);
             let Some(bind_group) =
                 self.pipeline
                     .write_view(&self.ctx.queue, frame.first_slot + slot, &uniforms)
@@ -281,5 +298,19 @@ impl Renderer {
                 + overlay
                 + self.pipeline.uniform_bytes(),
         )
+    }
+}
+
+fn view_uniforms(view: &ScreenView, params: &SceneParams) -> SceneUniforms {
+    let directions = params.lights.map(|light| light.toward.normalize());
+    let extend = |[x, y, z]: [f32; 3]| [x, y, z, 0.0];
+    SceneUniforms {
+        view_projection: view.view_projection.to_cols_array_2d(),
+        fog_color: params.fog_color,
+        fog_params: params.fog_params,
+        light_direction: directions.map(|toward| extend(toward.to_array())),
+        light_half: directions
+            .map(|toward| extend((toward + view.toward_viewer).scale(0.5).to_array())),
+        light_color: params.lights.map(|light| extend(light.color)),
     }
 }

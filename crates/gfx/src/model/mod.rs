@@ -12,7 +12,7 @@ use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
 use playdqmj1_core::formats::g3d::nsbtx::Tex0;
 use playdqmj1_core::formats::g3d::texture::{Rgba8Image, decode_texture};
 
-pub use material::{AddressMode, CullMode, MaterialState};
+pub use material::{AddressMode, CullMode, MaterialState, OPAQUE_ALPHA};
 
 pub const MATRIX_STACK_SLOTS: usize = 32;
 
@@ -23,6 +23,7 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub color: [u8; 4],
+    pub flags: [u8; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +50,13 @@ impl IndexData {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    fn at(&self, index: u32) -> usize {
+        match self {
+            Self::U16(v) => usize::from(v[index as usize]),
+            Self::U32(v) => v[index as usize] as usize,
+        }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -79,6 +87,16 @@ pub struct ModelMesh {
     pub materials: Vec<MaterialState>,
     pub bounds: Option<Bounds>,
     pub ignored_commands: u32,
+}
+
+impl ModelMesh {
+    pub fn material(&self, draw: &Draw) -> Option<&MaterialState> {
+        self.materials.get(usize::from(draw.material?))
+    }
+
+    pub fn is_drawn(&self, draw: &Draw) -> bool {
+        self.material(draw).is_none_or(MaterialState::is_drawn)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

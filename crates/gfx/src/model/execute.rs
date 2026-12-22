@@ -3,7 +3,7 @@ use playdqmj1_core::formats::g3d::model::Polygon;
 use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
 use playdqmj1_core::formats::g3d::sbc::RenderCommand;
 
-use super::material::{MaterialState, rgb555};
+use super::material::{MaterialState, OPAQUE_ALPHA, expand5};
 use super::primitive::PrimitiveAssembler;
 use super::skeleton::{MatrixStack, fx, inverse_bind_matrix, node_matrix};
 use super::{Bounds, Draw, IndexData, MeshError, ModelMesh, Vertex};
@@ -13,7 +13,8 @@ const GX_MTX_RESTORE: u8 = 0x14;
 const GX_MTX_SCALE: u8 = 0x1B;
 const GX_NORMAL_ONE: f32 = 512.0;
 const GX_TEXCOORD_ONE: f32 = 16.0;
-const POLY_ALPHA_MAX: u8 = 31;
+const LIT: u8 = 1;
+const WHITE: [u8; 3] = [31; 3];
 
 struct Executor<'a> {
     polygons: Vec<Polygon<'a>>,
@@ -52,16 +53,17 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
     for command in info.render_commands()? {
         exec.apply(command?)?;
     }
-    let bounds = bounds_of(&exec.vertices);
     let vertex_count = exec.vertices.len();
-    Ok(ModelMesh {
+    let mut mesh = ModelMesh {
         vertices: exec.vertices,
         indices: IndexData::from_wide(exec.indices, vertex_count),
         draws: exec.draws,
         materials: exec.materials,
-        bounds,
+        bounds: None,
         ignored_commands: exec.ignored,
-    })
+    };
+    mesh.bounds = drawn_bounds(&mesh);
+    Ok(mesh)
 }
 
 impl Executor<'_> {
@@ -173,6 +175,7 @@ struct ShapeState {
     normal: [f32; 3],
     uv: [f32; 2],
     color: [u8; 4],
+    lit: bool,
     inv_size: [f32; 2],
     assembler: PrimitiveAssembler,
     ignored: u32,
@@ -180,15 +183,18 @@ struct ShapeState {
 
 impl ShapeState {
     fn new(matrix: Mat4, material: Option<&MaterialState>) -> Self {
-        let alpha = material.map_or(POLY_ALPHA_MAX, |m| m.alpha.min(POLY_ALPHA_MAX));
-        let [r, g, b] = material.and_then(|m| m.diffuse).unwrap_or([255; 3]);
+        let alpha = material.map_or(OPAQUE_ALPHA, |m| m.alpha.min(OPAQUE_ALPHA));
+        let [r, g, b] = material
+            .filter(|m| m.diffuse_is_vertex_color)
+            .map_or(WHITE, |m| m.diffuse);
         let inv = |v: u16| if v == 0 { 0.0 } else { f32::from(v).recip() };
         Self {
             matrix,
             position: [0.0; 3],
             normal: [0.0, 1.0, 0.0],
             uv: [0.0; 2],
-            color: [r, g, b, super::material::expand5(alpha)],
+            color: [r, g, b, alpha].map(expand5),
+            lit: false,
             inv_size: material.map_or([0.0; 2], |m| [inv(m.width), inv(m.height)]),
             assembler: PrimitiveAssembler::default(),
             ignored: 0,
@@ -205,11 +211,12 @@ impl ShapeState {
         let p = |v: i16| f32::from(v) / 4096.0;
         match command {
             GxCommand::Color { r, g, b } => {
-                let [cr, cg, cb] = rgb555(u16::from(r) | u16::from(g) << 5 | u16::from(b) << 10);
-                self.color = [cr, cg, cb, self.color[3]];
+                self.color = [expand5(r), expand5(g), expand5(b), self.color[3]];
+                self.lit = false;
             }
             GxCommand::Normal { x, y, z } => {
                 self.normal = [x, y, z].map(|v| f32::from(v) / GX_NORMAL_ONE);
+                self.lit = true;
             }
             GxCommand::TexCoord { s, t } => {
                 self.uv = [
@@ -261,21 +268,30 @@ impl ShapeState {
             normal: self.matrix.transform_vector(self.normal),
             uv: self.uv,
             color: self.color,
+            flags: [u8::from(self.lit) * LIT, 0, 0, 0],
         });
         self.assembler.push_vertex();
     }
 }
 
-fn bounds_of(vertices: &[Vertex]) -> Option<Bounds> {
-    let first = vertices.first()?.position;
+fn drawn_bounds(mesh: &ModelMesh) -> Option<Bounds> {
+    let drawn = mesh.draws.iter().filter(|draw| mesh.is_drawn(draw));
+    bounds_of(mesh, drawn).or_else(|| bounds_of(mesh, mesh.draws.iter()))
+}
+
+fn bounds_of<'a>(mesh: &ModelMesh, draws: impl Iterator<Item = &'a Draw>) -> Option<Bounds> {
+    let mut indices = draws.flat_map(|draw| draw.indices.clone());
+    let position = |index| mesh.vertices[mesh.indices.at(index)].position;
+    let first = position(indices.next()?);
     let mut bounds = Bounds {
         min: first,
         max: first,
     };
-    for vertex in vertices {
+    for index in indices {
+        let position = position(index);
         for axis in 0..3 {
-            bounds.min[axis] = bounds.min[axis].min(vertex.position[axis]);
-            bounds.max[axis] = bounds.max[axis].max(vertex.position[axis]);
+            bounds.min[axis] = bounds.min[axis].min(position[axis]);
+            bounds.max[axis] = bounds.max[axis].max(position[axis]);
         }
     }
     Some(bounds)
