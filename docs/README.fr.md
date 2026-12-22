@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Dragon Quest Monsters: Joker sur ordinateur et navigateur, image et son produits depuis votre propre ROM.
+  Les monstres et la musique de Dragon Quest Monsters: Joker, sur ordinateur et dans le navigateur, à partir de votre propre ROM.
 </p>
 
 <p align="center">
@@ -59,4 +59,4 @@ Lisez d'abord le [guide de contribution](CONTRIBUTING.md) et le [code de conduit
 
 ## Licence
 
-MIT : [LICENSE](../LICENSE). Cette licence ne couvre ni la jaquette ni le jeu Dragon Quest Monsters: Joker, dont tous les droits sont réservés à SQUARE ENIX. PlayDQMJ1 est un projet de fans non officiel, sans lien avec SQUARE ENIX.
+MIT : [LICENSE](../LICENSE). Cette licence ne couvre ni la jaquette ni le jeu Dragon Quest Monsters: Joker : tous les droits sur les deux appartiennent à SQUARE ENIX. PlayDQMJ1 est un projet de fans non officiel, sans lien avec SQUARE ENIX.

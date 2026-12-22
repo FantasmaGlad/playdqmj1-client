@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Dragon Quest Monsters: Joker for desktop and browser, rendered and synthesized from your own ROM.
+  The monsters and the music of Dragon Quest Monsters: Joker, on the desktop and in the browser, from your own ROM.
 </p>
 
 <p align="center">
