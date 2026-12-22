@@ -103,7 +103,6 @@ impl Session {
         self.model = None;
         self.model_summary = None;
         self.model_index = None;
-        self.scene_revision = self.scene_revision.wrapping_add(1);
         RomSummary {
             region,
             game_code,

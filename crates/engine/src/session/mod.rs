@@ -117,7 +117,6 @@ pub struct Session {
     pub history: History,
     pub readings: Readings,
     pub pauses: u32,
-    scene_revision: u32,
     steps: FrameSteps,
     pub frame_index: u64,
     elapsed_ms: f32,
@@ -152,7 +151,6 @@ impl Session {
             history: History::default(),
             readings: Readings::default(),
             pauses: 0,
-            scene_revision: 0,
             steps: FrameSteps::default(),
             frame_index: 0,
             elapsed_ms: 0.0,
@@ -202,7 +200,6 @@ impl Session {
         self.model = Some(loaded);
         self.model_summary = Some(summary.clone());
         self.model_index = Some(index);
-        self.scene_revision = self.scene_revision.wrapping_add(1);
         Ok(summary)
     }
 
@@ -223,7 +220,6 @@ impl Session {
     }
 
     pub fn apply(&mut self, change: SettingChange) {
-        let filter = self.filter();
         self.settings.apply(change);
         match change {
             SettingChange::Quality(preset) => self
@@ -235,13 +231,6 @@ impl Session {
             }
             SettingChange::Display(_) | SettingChange::Vsync(_) => {}
         }
-        if self.filter() != filter {
-            self.scene_revision = self.scene_revision.wrapping_add(1);
-        }
-    }
-
-    pub const fn scene_revision(&self) -> u32 {
-        self.scene_revision
     }
 
     pub const fn filter(&self) -> FilterMode {
