@@ -45,7 +45,7 @@
     },
     "frame_limit": {
       "type": "string",
-      "pattern": "^(ds|unlimited|[1-9][0-9]{1,3})$"
+      "pattern": "^(ds|stable|unlimited|[1-9][0-9]{1,3})$"
     },
     "master_volume": {
       "type": "string",
@@ -104,6 +104,7 @@
             "shown_height",
             "render_percent",
             "auto_target_ms",
+            "stable_fps",
             "draw_calls",
             "triangles",
             "overlay_triangles",
@@ -171,6 +172,8 @@
             "native_target",
             "console_picture",
             "fixed_resolution",
+            "other_limit",
+            "follows_screen",
             "output_closed",
             "first_window_incomplete",
             "no_playback_timestamp",
@@ -433,6 +436,13 @@
             "null"
           ],
           "minimum": 0
+        },
+        "stable_fps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 30
         },
         "draw_calls": {
           "type": [
@@ -841,6 +851,7 @@
         "shown_height",
         "render_percent",
         "auto_target_ms",
+        "stable_fps",
         "draw_calls",
         "triangles",
         "overlay_triangles",

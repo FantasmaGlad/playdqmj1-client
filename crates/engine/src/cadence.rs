@@ -22,6 +22,10 @@ impl FrameRate {
         Some(Self(rate))
     }
 
+    pub fn nearest(rate: f32) -> Option<Self> {
+        Self::new((rate.floor() as u16).clamp(MIN_RATE, MAX_RATE))
+    }
+
     pub const fn per_second(self) -> u16 {
         self.0
     }
@@ -31,6 +35,7 @@ impl FrameRate {
 pub enum FrameLimit {
     DsNative,
     Rate(FrameRate),
+    Stable,
     #[default]
     Unlimited,
 }
@@ -41,7 +46,7 @@ const fn rate(rate: u16) -> FrameLimit {
 }
 
 impl FrameLimit {
-    pub const LISTED: [Self; 15] = [
+    pub const LISTED: [Self; 16] = [
         Self::DsNative,
         rate(60),
         rate(75),
@@ -56,12 +61,14 @@ impl FrameLimit {
         rate(500),
         rate(1_000),
         rate(2_000),
+        Self::Stable,
         Self::Unlimited,
     ];
 
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "ds" => Some(Self::DsNative),
+            "stable" => Some(Self::Stable),
             "unlimited" => Some(Self::Unlimited),
             _ => {
                 let rate = FrameRate::new(id.parse().ok()?)?;
@@ -74,6 +81,7 @@ impl FrameLimit {
         match self {
             Self::DsNative => ValueId::Name("ds"),
             Self::Rate(rate) => ValueId::Rate(rate),
+            Self::Stable => ValueId::Name("stable"),
             Self::Unlimited => ValueId::Name("unlimited"),
         }
     }
@@ -82,6 +90,7 @@ impl FrameLimit {
         match self {
             Self::DsNative => ValueId::Name("DS 29.91"),
             Self::Rate(rate) => ValueId::Rate(rate),
+            Self::Stable => ValueId::Name("Stable"),
             Self::Unlimited => ValueId::Name("Unlimited"),
         }
     }
@@ -90,7 +99,7 @@ impl FrameLimit {
         let from = match self {
             Self::DsNative => MIN_RATE,
             Self::Rate(rate) => rate.0,
-            Self::Unlimited => MAX_RATE,
+            Self::Stable | Self::Unlimited => MAX_RATE,
         };
         FrameRate::new(from.checked_add_signed(change)?).map(Self::Rate)
     }
@@ -99,7 +108,7 @@ impl FrameLimit {
         match self {
             Self::DsNative => Some(DS_PICTURE),
             Self::Rate(rate) => Some(Duration::from_secs(1) / u32::from(rate.0)),
-            Self::Unlimited => None,
+            Self::Stable | Self::Unlimited => None,
         }
     }
 }

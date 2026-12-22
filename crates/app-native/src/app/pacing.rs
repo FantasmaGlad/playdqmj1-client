@@ -76,7 +76,11 @@ impl NativeApp {
 
     fn visibility(&self, event_loop: &ActiveEventLoop, window: &Window) -> Visibility {
         let unpaced = self.is_unpaced(event_loop);
-        let limit = self.frontend.session.settings().limit;
+        let settings = *self.frontend.session.settings();
+        let limit = self
+            .windows
+            .as_ref()
+            .map_or(settings.limit, |windows| windows.display.limit(settings));
         let follows_screen = !unpaced && limit != FrameLimit::Unlimited;
         Visibility {
             minimized: !self.focused && window.is_minimized() == Some(true),

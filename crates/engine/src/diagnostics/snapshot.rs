@@ -2,6 +2,7 @@ use core::fmt::Display;
 
 use playdqmj1_audio::{AudioRates, MeasureGap, OutputReport, SynthesisLoad};
 
+use crate::cadence::FrameRate;
 use crate::diagnostics::frame_times::FpsStats;
 use crate::diagnostics::measure::{Measure, Reading, cause, finite, measured_ms, measured_percent};
 use crate::diagnostics::platform::PlatformReport;
@@ -257,6 +258,10 @@ impl DebugSnapshot {
         .picture(self.picture)
         .number("render_percent", self.resolution.scale.map(Scale::id))
         .fixed("auto_target_ms", self.resolution.target_ms, 3)
+        .number(
+            "stable_fps",
+            self.resolution.stable.map(FrameRate::per_second),
+        )
         .number("draw_calls", self.draw_calls)
         .number("triangles", self.triangles)
         .number("overlay_triangles", self.overlay_triangles)

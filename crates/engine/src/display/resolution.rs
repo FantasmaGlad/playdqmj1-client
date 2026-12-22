@@ -2,13 +2,15 @@ use playdqmj1_gfx::TimingState;
 
 use super::Display;
 use crate::auto_resolution::{AutoResolution, FrameLoad, target_ms};
-use crate::cadence::FrameLimit;
-use crate::diagnostics::{Reading, Words, cause, in_mean};
+use crate::cadence::{FrameLimit, FrameRate};
+use crate::diagnostics::{Measure, Reading, Words, cause, in_mean};
 use crate::format::PictureFormat;
 use crate::output::{OutputLimits, Sizing, effective_quality};
 use crate::resolution::{Refusals, Resolution, ResolutionReport, Scale};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
+use crate::stable_rate::StableRate;
 
+const USUAL_SCREEN_MS: f32 = 1_000.0 / 60.0;
 const SETTLE_READINGS: u32 = 8;
 const SMOOTHING_READINGS: u32 = 120;
 
@@ -82,6 +84,9 @@ pub(super) struct ResolutionControl {
     kept: Resolution,
     reverted: Option<Resolution>,
     lowered: Option<(Scale, Scale)>,
+    stable: StableRate,
+    stable_gap: Option<&'static str>,
+    floor_ms: f32,
 }
 
 impl Default for ResolutionControl {
@@ -99,6 +104,9 @@ impl Default for ResolutionControl {
             kept: Resolution::default(),
             reverted: None,
             lowered: None,
+            stable: StableRate::default(),
+            stable_gap: Some(cause::NO_FRAME),
+            floor_ms: USUAL_SCREEN_MS,
         }
     }
 }
@@ -120,6 +128,7 @@ impl ResolutionControl {
             return;
         }
         self.auto.rearm();
+        self.stable.rearm();
         self.costs = ScaleCosts::default();
         if known.sizes != conditions.sizes || known.quality != conditions.quality {
             self.refusals = Refusals::default();
@@ -140,19 +149,44 @@ impl ResolutionControl {
         Some(ms)
     }
 
-    fn steer(&mut self, gpu_ms: Option<f32>) {
-        let pace = self.pace.take();
-        match (self.target_ms, pace) {
-            (Ok(target_ms), Some(pace)) => {
-                let load = FrameLoad {
-                    period_ms: pace.period_ms,
-                    cpu_ms: in_mean(pace.cpu_ms).ok(),
-                    gpu_ms,
-                };
-                self.auto.observe(target_ms, load);
-            }
+    fn load(&mut self, gpu_ms: Option<f32>) -> Option<FrameLoad> {
+        let pace = self.pace.take()?;
+        Some(FrameLoad {
+            period_ms: pace.period_ms,
+            cpu_ms: in_mean(pace.cpu_ms).ok(),
+            gpu_ms,
+        })
+    }
+
+    fn steer(&mut self, load: Option<FrameLoad>) {
+        match (self.target_ms, load) {
+            (Ok(target_ms), Some(load)) => self.auto.observe(target_ms, load),
             (Err(cause::CONSOLE_PICTURE) | Ok(_), _) => {}
             (Err(_), _) => self.auto.reset(),
+        }
+    }
+
+    fn hold(&mut self, settings: Settings, follows_screen: bool, load: Option<FrameLoad>) {
+        self.floor_ms = self.refresh_hz.map_or(USUAL_SCREEN_MS, |hz| 1_000.0 / hz);
+        self.stable_gap = if settings.limit != FrameLimit::Stable {
+            Some(cause::OTHER_LIMIT)
+        } else if follows_screen || settings.vsync == VsyncMode::Auto {
+            Some(cause::FOLLOWS_SCREEN)
+        } else {
+            None
+        };
+        let is_lowered = self.target_ms.is_ok() && self.auto.scale() < Scale::Whole;
+        if self.stable_gap.is_some() || is_lowered {
+            self.stable.wait_at_the_floor();
+        } else if let Some(load) = load {
+            self.stable.observe(self.floor_ms, load);
+        }
+    }
+
+    fn held(&self) -> Measure<FrameRate> {
+        match self.stable_gap {
+            Some(cause) => Err(cause),
+            None => self.stable.rate(self.floor_ms).ok_or(cause::NOT_FINITE),
         }
     }
 
@@ -201,13 +235,24 @@ impl Display {
         ResolutionReport {
             scale: control.scale,
             target_ms: control.target_ms,
+            stable: control.held(),
+            is_gpu_timed: control.stable.is_gpu_timed(),
             gaps: Scale::ALL.map(gap),
             gpu_ms: control.costs.ms(),
         }
     }
 
-    pub(super) fn needs_gpu_for_resolution(&self) -> bool {
-        self.resolution.target_ms.is_ok() && self.resolution.auto.needs_gpu()
+    pub fn limit(&self, settings: Settings) -> FrameLimit {
+        match self.resolution.held() {
+            Ok(rate) if settings.limit == FrameLimit::Stable => FrameLimit::Rate(rate),
+            _ => settings.limit,
+        }
+    }
+
+    pub(super) fn needs_gpu_for_pace(&self) -> bool {
+        let control = &self.resolution;
+        let lowers = control.target_ms.is_ok() && control.auto.needs_gpu();
+        lowers || control.stable_gap.is_none()
     }
 
     pub(super) fn scale_for(&self, settings: Settings, limits: OutputLimits) -> Scale {
@@ -241,7 +286,9 @@ impl Display {
         };
         control.follow(conditions);
         let gpu_ms = control.reading(readings, last_ms, self.drawn_triangles);
-        control.steer(gpu_ms);
+        let load = control.load(gpu_ms);
+        control.steer(load);
+        control.hold(settings, follows_screen, load);
         if quality == QualityPreset::Classic {
             control.scale = Err(cause::CONSOLE_PICTURE);
             return Sizing::Fixed(Scale::Whole);
@@ -319,5 +366,51 @@ mod tests {
         control.scale = Ok(Scale::Whole);
         control.settle(whole, Some(cause::OUT_OF_MEMORY));
         assert_eq!(control.reverted, None);
+    }
+
+    #[test]
+    fn the_stable_rate_waits_at_the_floor_until_the_resolution_is_whole() {
+        let settings = Settings {
+            limit: FrameLimit::Stable,
+            vsync: VsyncMode::Unlocked,
+            ..Settings::default()
+        };
+        let mut control = ResolutionControl {
+            refresh_hz: Ok(50.0),
+            target_ms: Ok(20.0),
+            ..ResolutionControl::default()
+        };
+        let load = |period_ms, gpu_ms| FrameLoad {
+            period_ms,
+            cpu_ms: Some(0.5),
+            gpu_ms: Some(gpu_ms),
+        };
+        for _ in 0..200 {
+            control.steer(Some(load(30.0, 28.0)));
+            control.hold(settings, false, Some(load(30.0, 28.0)));
+        }
+        assert!(control.auto.scale() < Scale::Whole);
+        let rate = |control: &ResolutionControl| control.held().map(FrameRate::per_second);
+        for _ in 0..1_000 {
+            control.hold(settings, false, Some(load(20.0, 1.0)));
+        }
+        assert_eq!(rate(&control), Ok(50));
+        control.auto.reset();
+        for _ in 0..1_000 {
+            control.hold(settings, false, Some(load(20.0, 1.0)));
+        }
+        assert!(rate(&control).is_ok_and(|rate| (700..=800).contains(&rate)));
+        control.hold(settings, true, None);
+        assert_eq!(rate(&control), Err(cause::FOLLOWS_SCREEN));
+        let locked = Settings {
+            vsync: VsyncMode::Auto,
+            ..settings
+        };
+        control.hold(settings, false, None);
+        assert_eq!(rate(&control), Ok(50));
+        control.hold(locked, false, None);
+        assert_eq!(rate(&control), Err(cause::FOLLOWS_SCREEN));
+        control.hold(Settings::default(), false, None);
+        assert_eq!(rate(&control), Err(cause::OTHER_LIMIT));
     }
 }

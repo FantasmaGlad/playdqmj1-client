@@ -11,6 +11,7 @@ pub mod input;
 pub mod layout;
 pub mod model_catalog;
 pub mod output;
+mod patience;
 pub mod recovery;
 pub mod renderer;
 pub mod resolution;
@@ -19,6 +20,7 @@ pub mod scene;
 pub mod screen_rate;
 pub mod session;
 pub mod settings;
+pub mod stable_rate;
 pub mod stopwatch;
 pub mod tool_scene;
 pub mod windows;
@@ -52,6 +54,7 @@ pub use session::{
 pub use settings::{
     DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, ValueId, VsyncMode,
 };
+pub use stable_rate::StableRate;
 pub use stopwatch::Stopwatch;
 pub use tool_scene::{Orbit, ToolScene};
 pub use windows::{SurfaceSource, WindowState};

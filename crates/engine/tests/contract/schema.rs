@@ -89,9 +89,9 @@ fn known_pattern_matches(pattern: &str, text: &str) -> bool {
                     .split_once(':')
                     .is_some_and(|(wide, tall)| term(wide) && term(tall))
         }
-        "^(ds|unlimited|[1-9][0-9]{1,3})$" => {
+        "^(ds|stable|unlimited|[1-9][0-9]{1,3})$" => {
             let rate = text.parse::<u16>().ok();
-            matches!(text, "ds" | "unlimited")
+            matches!(text, "ds" | "stable" | "unlimited")
                 || rate.is_some_and(|n| (10..=9_999).contains(&n) && n.to_string() == text)
         }
         _ => unreachable!("unsupported pattern {pattern}"),

@@ -1,10 +1,10 @@
 use core::fmt;
 
-use playdqmj1_engine::Scale;
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
     Reading, Shown, Words, kilobits, mebibytes,
 };
+use playdqmj1_engine::{FrameRate, Scale};
 
 use crate::figures::Hundredths;
 use crate::painter::{Painter, Rect, pixels};
@@ -133,6 +133,7 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 }
 
 fn chosen(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    let stable = s.resolution.stable.map(FrameRate::per_second);
     flow.line()
         .item(
             TEXT,
@@ -153,6 +154,7 @@ fn chosen(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         )
         .item(TEXT, format_args!("vsync {}", s.settings.vsync.id()))
         .item(TEXT, format_args!("limit {}", s.settings.limit.id()))
+        .item(TEXT, format_args!("stable {}", Shown(&stable)))
         .item(TEXT, format_args!("format {}", s.settings.format.id()))
         .item(TEXT, format_args!("filter {}", s.texture_filter));
 }

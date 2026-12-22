@@ -1,4 +1,5 @@
-use crate::diagnostics::{Reading, cause};
+use crate::cadence::FrameRate;
+use crate::diagnostics::{Measure, Reading, cause};
 use crate::layout::ViewportRect;
 use crate::output::OutputLimits;
 use crate::settings::ValueId;
@@ -179,8 +180,10 @@ impl Refusals {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolutionReport {
-    pub scale: Result<Scale, &'static str>,
+    pub scale: Measure<Scale>,
     pub target_ms: Reading,
+    pub stable: Measure<FrameRate>,
+    pub is_gpu_timed: bool,
     pub gaps: [Option<&'static str>; Scale::ALL.len()],
     pub gpu_ms: [Option<f32>; Scale::ALL.len()],
 }
@@ -190,6 +193,8 @@ impl Default for ResolutionReport {
         Self {
             scale: Err(cause::NO_FRAME),
             target_ms: Err(cause::NO_FRAME),
+            stable: Err(cause::NO_FRAME),
+            is_gpu_timed: false,
             gaps: [None; Scale::ALL.len()],
             gpu_ms: [None; Scale::ALL.len()],
         }

@@ -5,8 +5,8 @@ use playdqmj1_engine::diagnostics::{
     ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
 use playdqmj1_engine::{
-    DrawnPicture, PlatformReport, ResolutionReport, Scale, Session, SettingChange, Settings,
-    VsyncMode, timing_id,
+    DrawnPicture, FrameRate, PlatformReport, ResolutionReport, Scale, Session, SettingChange,
+    Settings, VsyncMode, timing_id,
 };
 use playdqmj1_gfx::{
     SurfaceCounters, TimingState, backend_id, present_mode_id, select_present_mode, wgpu,
@@ -72,6 +72,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
         resolution: ResolutionReport {
             scale: Ok(Scale::Double),
             target_ms: Ok(16.68),
+            stable: FrameRate::new(480).ok_or(cause::OTHER_LIMIT),
             ..ResolutionReport::default()
         },
         draw_calls: Ok(1),
@@ -183,6 +184,7 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"shown_width\":1280",
         "\"shown_height\":720",
         "\"render_percent\":200",
+        "\"stable_fps\":480",
         "\"fps_mean\":48.00",
         "\"auto_target_ms\":16.680",
         "\"render_resolution\":\"auto\"",
@@ -228,6 +230,7 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
     }
     snap.draw_calls = Err(cause::NO_MODEL);
     snap.resolution.scale = Err(cause::CONSOLE_PICTURE);
+    snap.resolution.stable = Err(cause::FOLLOWS_SCREEN);
     snap.resolution.target_ms = Err(cause::FIXED_RESOLUTION);
     snap.triangles = Err(cause::NO_MODEL);
     snap.platform.surface = None;
@@ -251,6 +254,7 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
         "\"wasm_memory_bytes\":null",
         "\"camera_target\":null",
         "{\"field\":\"gpu_ms\",\"cause\":\"unsupported\"}",
+        "{\"field\":\"stable_fps\",\"cause\":\"follows_screen\"}",
         "\"fps_mean\":null",
         "{\"field\":\"render_percent\",\"cause\":\"console_picture\"}",
         "{\"field\":\"auto_target_ms\",\"cause\":\"fixed_resolution\"}",

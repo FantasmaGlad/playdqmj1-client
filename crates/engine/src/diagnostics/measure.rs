@@ -66,8 +66,10 @@ pub mod cause {
     pub const REFUSED: &str = "refused";
     pub const CONSOLE_PICTURE: &str = "console_picture";
     pub const FIXED_RESOLUTION: &str = "fixed_resolution";
+    pub const OTHER_LIMIT: &str = "other_limit";
+    pub const FOLLOWS_SCREEN: &str = "follows_screen";
 
-    const OWN: [&str; 19] = [
+    const OWN: [&str; 21] = [
         NO_FRAME,
         AFTER_PAUSE,
         NOT_ENOUGH_FRAMES,
@@ -87,6 +89,8 @@ pub mod cause {
         NATIVE_TARGET,
         CONSOLE_PICTURE,
         FIXED_RESOLUTION,
+        OTHER_LIMIT,
+        FOLLOWS_SCREEN,
     ];
 
     pub fn snapshot() -> impl Iterator<Item = &'static str> {

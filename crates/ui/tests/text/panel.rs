@@ -2,7 +2,7 @@ use playdqmj1_engine::diagnostics::{
     AudioRates, AudioStats, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReport, History,
     Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
 };
-use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Scale, Session};
+use playdqmj1_engine::{FrameRate, Key, PlatformReport, RenderedFrame, Scale, Session};
 use playdqmj1_gfx::SurfaceCounters;
 use playdqmj1_ui::f3_panel::draw_panel;
 use playdqmj1_ui::{Charts, ChartsLayout, FontAtlas, FrameTiming, Frontend, Painter};
@@ -53,6 +53,7 @@ fn every_measure_is_printed_under_its_own_name() {
     (snapshot.ds_frames, snapshot.ds_frames_dropped) = (1_000, 7);
     snapshot.resolution.scale = Ok(Scale::ThreeQuarters);
     snapshot.resolution.target_ms = Ok(16.68);
+    snapshot.resolution.stable = FrameRate::new(480).ok_or("other_limit");
     snapshot.draw_calls = Ok(12);
     snapshot.triangles = Ok(345);
     snapshot.overlay_triangles = Ok(678);
@@ -92,6 +93,7 @@ fn every_measure_is_printed_under_its_own_name() {
         "| GPU 0.50 ms",
         "DS frames 1000 | dropped 7",
         "render auto (75%)",
+        "stable 480",
         "auto target 16.68 ms",
         "GPU vulkan | Test GPU",
         "Draws 12 | tris 345 | overlay tris 678",

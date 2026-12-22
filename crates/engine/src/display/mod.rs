@@ -232,7 +232,7 @@ impl Display {
         };
         let quality = effective_quality(settings);
         let filter = filter_of(quality);
-        let timed = self.measure_gpu || self.needs_gpu_for_resolution();
+        let timed = self.measure_gpu || self.needs_gpu_for_pace();
         let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();

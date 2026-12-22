@@ -19,6 +19,8 @@ fn a_limit_accepts_only_its_stable_ids_between_its_bounds() {
         ("10000", false),
         ("060", false),
         ("+60", false),
+        ("stable", true),
+        ("Stable", false),
         ("DS", false),
         ("", false),
     ] {

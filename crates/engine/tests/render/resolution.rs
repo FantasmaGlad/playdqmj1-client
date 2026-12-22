@@ -2,12 +2,12 @@ use std::rc::Rc;
 
 use playdqmj1_engine::diagnostics::cause;
 use playdqmj1_engine::{
-    Display, DisplayMode, Instance, OutputMode, Overlays, Pace, PictureFormat, QualityPreset,
-    Renderer, Resolution, Scale, Scene, SettingChange, Settings, Sizing, VsyncMode, Window,
-    WindowFrame, screen_layout,
+    Display, DisplayMode, FrameLimit, Instance, OutputMode, Overlays, Pace, PictureFormat,
+    QualityPreset, Renderer, Resolution, Scale, Scene, SettingChange, Settings, Sizing, VsyncMode,
+    Window, WindowFrame, screen_layout,
 };
 use playdqmj1_gfx::{
-    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface,
+    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface, wgpu,
 };
 
 use crate::models::{Quad, RED, camera, model, scene};
@@ -287,5 +287,42 @@ fn auto_falls_when_the_gpu_misses_its_target_and_a_fixed_value_stops_it() -> Res
     assert_eq!(display.output(), Some(OutputMode::Classic));
     assert_eq!(display.resolution().scale, Err(cause::CONSOLE_PICTURE));
     assert_eq!(display.take_events(), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_stable_limit_holds_a_rate_only_without_vsync() -> Result<(), String> {
+    let (mut display, scene) = ready(SIZE)?;
+    let stable = SettingChange::Limit(FrameLimit::Stable);
+    let free = at(Resolution::Fixed(Scale::Whole)).with(stable);
+    let gap = |display: &Display| display.resolution().stable.err();
+    frame(&mut display, &scene, at(Resolution::Auto));
+    assert_eq!(gap(&display), Some(cause::OTHER_LIMIT));
+    assert_eq!(display.limit(free), FrameLimit::Stable);
+    display.set_refresh_hz(Ok(50.0));
+    frame(&mut display, &scene, free);
+    let floor = FrameLimit::from_id("50").ok_or("50")?;
+    assert_eq!(gap(&display), Some(cause::FOLLOWS_SCREEN));
+    let screen = Rc::new(Screen::default());
+    screen
+        .present_modes
+        .replace(vec![wgpu::PresentMode::Immediate]);
+    let mut display = crate::support::display(&screen, SIZE)?;
+    display.insert_model(ID, &model(&[Quad::plain(RED, 31)])?);
+    display.set_refresh_hz(Ok(50.0));
+    for _ in 0..2 {
+        frame(&mut display, &scene, free);
+    }
+    assert_eq!(display.limit(free), floor);
+    assert_eq!(display.limit(at(Resolution::Auto)), FrameLimit::Unlimited);
+    for _ in 0..2 {
+        frame(
+            &mut display,
+            &scene,
+            free.with(SettingChange::Vsync(VsyncMode::Auto)),
+        );
+    }
+    assert_eq!(gap(&display), Some(cause::FOLLOWS_SCREEN));
     Ok(())
 }

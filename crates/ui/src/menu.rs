@@ -2,7 +2,8 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Reading, Words};
 use playdqmj1_engine::{
-    DrawnPicture, Key, KeyPress, ResolutionReport, SettingChange, SettingKind, Settings, VsyncMode,
+    DrawnPicture, FrameLimit, Key, KeyPress, ResolutionReport, SettingChange, SettingKind,
+    Settings, VsyncMode,
 };
 
 use crate::menu_layout::{MIN_COLUMNS, MenuLayout, ROW_COUNT, SETTINGS_LINE, TITLE_LINE};
@@ -69,6 +70,10 @@ impl MenuView<'_> {
         let cause = match change {
             SettingChange::Vsync(VsyncMode::Unlocked) => self.unlocked_gap,
             SettingChange::Resolution(resolution) => self.resolution.gap(resolution),
+            SettingChange::Limit(FrameLimit::Stable) => {
+                let follows_screen = self.settings.vsync == VsyncMode::Auto;
+                self.unlocked_gap.or(follows_screen.then_some("vsync_on"))
+            }
             _ => None,
         };
         cause.map(Words)
@@ -81,6 +86,9 @@ impl MenuView<'_> {
             }
             MenuRow::Setting(SettingKind::Resolution) => {
                 self.gap(SettingChange::Resolution(self.settings.resolution))
+            }
+            MenuRow::Setting(SettingKind::Limit) => {
+                self.gap(SettingChange::Limit(self.settings.limit))
             }
             _ => None,
         }

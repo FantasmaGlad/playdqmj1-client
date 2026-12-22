@@ -1,5 +1,6 @@
 use crate::cadence::FrameLimit;
 use crate::diagnostics::Reading;
+use crate::patience::Patience;
 use crate::resolution::Scale;
 use crate::settings::{Settings, VsyncMode};
 
@@ -11,13 +12,11 @@ const SETTLE_FRAMES: u32 = 8;
 const MISSED: f32 = 1.02;
 const GPU_BOUND: f32 = 0.9;
 const COMFORT: f32 = 0.75;
-const FIRST_DELAY_MS: f32 = 2_000.0;
-const LONGEST_DELAY_MS: f32 = FIRST_DELAY_MS * 256.0;
 
 pub fn target_ms(settings: Settings, follows_screen: bool, refresh_hz: Reading) -> Reading {
     let screen = refresh_hz.map(|hz| 1_000.0 / hz);
     match (settings.vsync, settings.limit) {
-        (_, FrameLimit::Unlimited) => screen,
+        (_, FrameLimit::Stable | FrameLimit::Unlimited) => screen,
         (VsyncMode::Unlocked, limit) if !follows_screen => limit_ms(limit).map_or(screen, Ok),
         (_, limit) => screen.map(|ms| limit_ms(limit).map_or(ms, |limit| limit.max(ms))),
     }
@@ -110,9 +109,7 @@ pub struct AutoResolution {
     settling: u32,
     missing: bool,
     suspected: bool,
-    raised: bool,
-    rested_ms: f32,
-    delay_ms: f32,
+    patience: Patience,
 }
 
 impl Default for AutoResolution {
@@ -123,9 +120,7 @@ impl Default for AutoResolution {
             settling: SETTLE_FRAMES,
             missing: false,
             suspected: false,
-            raised: false,
-            rested_ms: 0.0,
-            delay_ms: FIRST_DELAY_MS,
+            patience: Patience::default(),
         }
     }
 }
@@ -143,8 +138,7 @@ impl AutoResolution {
         self.settle();
         self.missing = false;
         self.suspected = false;
-        self.raised = false;
-        self.delay_ms = FIRST_DELAY_MS;
+        self.patience = Patience::default();
     }
 
     pub fn reset(&mut self) {
@@ -155,7 +149,7 @@ impl AutoResolution {
     fn settle(&mut self) {
         self.window.clear();
         self.settling = SETTLE_FRAMES;
-        self.rested_ms = 0.0;
+        self.patience.restart();
     }
 
     pub fn observe(&mut self, target_ms: f32, frame: FrameLoad) {
@@ -178,7 +172,7 @@ impl AutoResolution {
         let gpu_ms = self.window.gpu_ms();
         let period_ms = self.window.period_ms();
         if period_ms > target_ms * MISSED {
-            self.rested_ms = 0.0;
+            self.patience.restart();
             let bound = gpu_ms.zip(self.window.cpu_ms());
             let longest = |gpu: f32| gpu / GPU_BOUND + target_ms;
             let is_gpu = bound.is_some_and(|(gpu, cpu)| {
@@ -199,22 +193,20 @@ impl AutoResolution {
             gpu * higher.pixels() / self.scale.pixels() <= target_ms * COMFORT
         });
         if !rests {
-            self.rested_ms = 0.0;
+            self.patience.restart();
             return;
         }
-        self.rested_ms += self.window.elapsed_ms;
-        if let Some(higher) = higher.filter(|_| self.rested_ms >= self.delay_ms) {
+        let rested = self.patience.rests(self.window.elapsed_ms);
+        if let Some(higher) = higher.filter(|_| rested) {
             self.scale = higher;
-            self.raised = true;
+            self.patience.rise();
             self.settle();
         }
     }
 
     fn fall_to(&mut self, lower: Scale) {
         self.scale = lower;
-        if core::mem::take(&mut self.raised) {
-            self.delay_ms = (self.delay_ms * 2.0).min(LONGEST_DELAY_MS);
-        }
+        self.patience.fall();
         self.settle();
     }
 }

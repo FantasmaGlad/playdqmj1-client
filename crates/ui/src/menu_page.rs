@@ -2,7 +2,7 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{OptionCost, Reading, Words, cause};
 use playdqmj1_engine::{
-    DrawnPicture, MasterVolume, Resolution, SettingChange, SettingKind, VsyncMode,
+    DrawnPicture, FrameLimit, MasterVolume, Resolution, SettingChange, SettingKind, VsyncMode,
 };
 
 use crate::figures::Hundredths;
@@ -23,6 +23,8 @@ const FORMAT_NOTE: &str = "Shift+arrows set any x:y";
 const FORMAT_SCOPE: &str = "More of the scene is drawn";
 const LIMIT_NOTE: &str = "Shift+arrows by 1 or 10";
 const SCREEN_NOTE: &str = "VSync follows the screen";
+const STABLE_NOTE: &str = "Stable needs VSync off";
+const CPU_ONLY_NOTE: &str = "GPU not timed: CPU time only";
 const MENU_NOTE: &str = "Menus keep the screen size";
 const CONSOLE_NOTE: &str = "Classic keeps console pixels";
 const PERIOD_NOTE: &str = "VSync changes the period only";
@@ -35,6 +37,8 @@ const _: () = assert!(FORMAT_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(FORMAT_SCOPE.len() <= MIN_COLUMNS);
 const _: () = assert!(LIMIT_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(SCREEN_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(STABLE_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(CPU_ONLY_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(MENU_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(CONSOLE_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
@@ -83,20 +87,20 @@ impl Page<'_> {
         if row == MenuRow::Setting(SettingKind::Volume) {
             self.volume(line, color, view.settings.volume);
         } else if let Some(cause) = view.gap_of(row) {
-            self.unavailable(line, color, value, cause);
+            self.unavailable(line, value, cause);
         } else {
             self.print(line, VALUE_COLUMN, color, format_args!("{value}"));
         }
         self.print(line, VALUE_COLUMN + width, color, format_args!(" {right}"));
     }
 
-    fn unavailable(&mut self, line: usize, color: Rgba, value: RowValue<'_>, cause: Words<'_>) {
+    fn unavailable(&mut self, line: usize, value: RowValue<'_>, cause: Words<'_>) {
         let columns = columns_of(format_args!("{value} n/a ({cause})"));
         if columns <= self.layout.value_columns {
             let text = format_args!("{value} n/a ({cause})");
-            self.print(line, VALUE_COLUMN, color, text);
+            self.print(line, VALUE_COLUMN, REFUSED, text);
         } else {
-            self.print(line, VALUE_COLUMN, color, format_args!("{value} n/a"));
+            self.print(line, VALUE_COLUMN, REFUSED, format_args!("{value} n/a"));
         }
     }
 
@@ -220,17 +224,13 @@ impl Page<'_> {
     }
 
     pub fn limit(&mut self, view: MenuView<'_>) {
-        self.print(
-            self.layout.cost_line(),
-            0,
-            MUTED,
-            format_args!("{LIMIT_NOTE}"),
-        );
-        let line = self.layout.cost_line() + 1;
+        let line = self.layout.cost_line();
+        self.print(line, 0, MUTED, format_args!("{LIMIT_NOTE}"));
         match view.rate.map(Hundredths) {
-            Ok(rate) => self.print(line, 0, MUTED, format_args!("Reached: {rate} FPS")),
-            Err(_) => self.print(line, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
+            Ok(rate) => self.print(line + 1, 0, MUTED, format_args!("Reached: {rate} FPS")),
+            Err(_) => self.print(line + 1, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
         }
+        self.stable(line + 2, view);
         if view.settings.vsync == VsyncMode::Auto {
             self.print(
                 self.layout.note_line(),
@@ -240,6 +240,18 @@ impl Page<'_> {
             );
         }
         self.picture(view);
+    }
+
+    fn stable(&mut self, line: usize, view: MenuView<'_>) {
+        if view.gap(SettingChange::Limit(FrameLimit::Stable)).is_some() {
+            self.print(line, 0, REFUSED, format_args!("{STABLE_NOTE}"));
+        } else if let Ok(rate) = view.resolution.stable {
+            let rate = rate.per_second();
+            self.print(line, 0, MUTED, format_args!("Stable holds {rate} FPS"));
+            if !view.resolution.is_gpu_timed {
+                self.print(line + 1, 0, MUTED, format_args!("{CPU_ONLY_NOTE}"));
+            }
+        }
     }
 
     pub fn periods(&mut self, view: MenuView<'_>) {
