@@ -1,59 +1,57 @@
 mod app;
 mod audio_out;
+mod cli;
 mod keys;
 mod probe;
 
 use std::env;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use playdqmj1_engine::BUILD_VERSION;
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::app::NativeApp;
+use crate::cli::Command;
 
-const USAGE: &str =
-    "usage: playdqmj1-native [--rom <rom.nds>] | --probe --rom <rom.nds> [--classic] | --probe-gpu";
+const USAGE_FAILURE: u8 = 2;
 
-fn rom_argument(args: &[String]) -> Option<&String> {
-    args.iter()
-        .position(|a| a == "--rom")
-        .and_then(|idx| args.get(idx + 1))
-}
-
-fn run_window(rom: Option<PathBuf>) -> Result<(), String> {
+fn run_window(rom: Option<PathBuf>, fullscreen: bool) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|err| format!("event loop failed: {err}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = NativeApp::new(rom);
+    let mut app = NativeApp::new(rom, fullscreen);
     event_loop
         .run_app(&mut app)
         .map_err(|err| format!("event loop stopped: {err}"))?;
     app.into_failure().map_or(Ok(()), Err)
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}");
-        return Ok(());
+fn print(text: &str) -> Result<(), String> {
+    writeln!(io::stdout(), "{text}").map_err(|err| format!("output failed: {err}"))
+}
+
+fn run(command: Command) -> Result<(), String> {
+    match command {
+        Command::Help => print(cli::HELP),
+        Command::Version => print(&format!("playdqmj1 {BUILD_VERSION}")),
+        Command::Probe(rom) => print(&probe::probe_rom(&rom)?),
+        Command::Play { rom, fullscreen } => run_window(rom, fullscreen),
     }
-    if args.first().map(String::as_str) == Some("--probe-gpu") {
-        println!("{}", probe::probe_gpu());
-        return Ok(());
-    }
-    if args.iter().any(|a| a == "--probe") {
-        let rom = rom_argument(&args).ok_or_else(|| USAGE.to_owned())?;
-        let classic = args.iter().any(|a| a == "--classic");
-        println!("{}", probe::probe_rom(rom, classic)?);
-        return Ok(());
-    }
-    run_window(rom_argument(&args).map(PathBuf::from))
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let command = match cli::parse(env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(err) => {
+            eprintln!("error: {err}\n\n{}", cli::HELP);
+            return ExitCode::from(USAGE_FAILURE);
+        }
+    };
+    match run(command) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(msg) => {
-            eprintln!("error: {msg}");
+        Err(message) => {
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
     }

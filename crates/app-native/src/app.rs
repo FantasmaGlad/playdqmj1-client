@@ -13,7 +13,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio_out::AudioOutput;
 use crate::keys::map_key;
@@ -38,13 +38,14 @@ pub struct NativeApp {
     audio: Option<AudioOutput>,
     windows: Option<Windows>,
     pending_rom: Option<PathBuf>,
+    fullscreen: bool,
     last_frame: Option<Instant>,
     cpu_ms: f32,
     failed: Option<String>,
 }
 
 impl NativeApp {
-    pub fn new(rom: Option<PathBuf>) -> Self {
+    pub fn new(rom: Option<PathBuf>, fullscreen: bool) -> Self {
         let mut frontend = Frontend::new(Session::new(0));
         let audio = match AudioOutput::open() {
             Ok(audio) => Some(audio),
@@ -58,6 +59,7 @@ impl NativeApp {
             audio,
             windows: None,
             pending_rom: rom,
+            fullscreen,
             last_frame: None,
             cpu_ms: 0.0,
             failed: None,
@@ -71,7 +73,8 @@ impl NativeApp {
     fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         let attributes = Window::default_attributes()
             .with_title(TITLE)
-            .with_inner_size(MAIN_SIZE);
+            .with_inner_size(MAIN_SIZE)
+            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)));
         let main = Arc::new(
             event_loop
                 .create_window(attributes)

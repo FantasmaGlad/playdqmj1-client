@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[[bin]]
+name = "playdqmj1"
+path = "src/main.rs"
+
 [dependencies]
 playdqmj1-core.workspace = true
 playdqmj1-engine = { version = "0.1.0", path = "../engine" }
