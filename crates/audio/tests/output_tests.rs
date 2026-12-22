@@ -225,6 +225,18 @@ fn a_replay_restores_the_streams_that_never_end() -> Result<(), String> {
 }
 
 #[test]
+fn a_latency_that_is_absent_or_too_long_to_count_is_named_and_never_cut() {
+    let mut output = OutputReport::worklet();
+    assert_eq!(output.latency_us, Err(MeasureGap::NoTimestamp));
+    output.set_latency(Some(Duration::from_micros(21_333)));
+    assert_eq!(output.latency_us, Ok(21_333));
+    for latency in [None, Some(Duration::from_secs(4_295))] {
+        output.set_latency(latency);
+        assert_eq!(output.latency_us, Err(MeasureGap::NoTimestamp));
+    }
+}
+
+#[test]
 fn output_reports_round_trip_through_words_and_refuse_unknown_codes() {
     use OutputFault as Fault;
     let load = SynthesisLoad {
@@ -265,7 +277,7 @@ fn output_reports_round_trip_through_words_and_refuse_unknown_codes() {
         assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
     }
     let words = PlayerReport::default().to_words();
-    for (index, code) in [(18, 10), (19, 3), (20, 6), (23, 6), (18, u32::MAX)] {
+    for (index, code) in [(18, 10), (19, 3), (20, 5), (23, 5), (18, u32::MAX)] {
         let mut unknown = words;
         unknown[index] = code;
         assert_eq!(PlayerReport::from_words(&unknown), None);

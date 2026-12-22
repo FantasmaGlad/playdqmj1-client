@@ -150,7 +150,6 @@
             "first_window_incomplete",
             "no_playback_timestamp",
             "no_clock_in_audio_worklet",
-            "measured_by_page",
             "no_default_device",
             "device_unavailable",
             "device_busy",

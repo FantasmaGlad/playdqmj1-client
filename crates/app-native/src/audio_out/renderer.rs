@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use playdqmj1_audio::{
-    AudioCommand, AudioPlayer, LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport,
-    OutputState, PlayerReport, Retired, spread_stereo,
+    AudioCommand, AudioPlayer, LoadMeter, OutputFault, OutputNotice, OutputReport, OutputState,
+    PlayerReport, Retired, spread_stereo,
 };
 
 const STEREO: usize = 2;
@@ -131,9 +131,7 @@ impl Renderer {
             metrics.output_channels = self.channels.get();
         }
         report.output.load = self.load.load();
-        report.output.latency_us = latency
-            .and_then(|delay| u32::try_from(delay.as_micros()).ok())
-            .ok_or(MeasureGap::NoTimestamp);
+        report.output.set_latency(latency);
         if let Ok(mut live) = self.shared.live.try_lock() {
             *live = report;
         }
@@ -142,6 +140,8 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use playdqmj1_audio::MeasureGap;
+
     use super::*;
 
     const RATE: u32 = 48_000;

@@ -73,6 +73,6 @@ fn the_report_counts_frames_and_names_the_measures_a_worklet_cannot_take() {
     );
     assert_eq!(
         output.map(|o| o.latency_us),
-        Some(Err(MeasureGap::MeasuredByPage))
+        Some(Err(MeasureGap::NoTimestamp))
     );
 }

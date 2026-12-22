@@ -86,16 +86,14 @@ pub enum MeasureGap {
     FirstWindow,
     NoTimestamp,
     NoWorkletClock,
-    MeasuredByPage,
 }
 
 impl MeasureGap {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::OutputClosed,
         Self::FirstWindow,
         Self::NoTimestamp,
         Self::NoWorkletClock,
-        Self::MeasuredByPage,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -104,7 +102,6 @@ impl MeasureGap {
             Self::FirstWindow => "first_window_incomplete",
             Self::NoTimestamp => "no_playback_timestamp",
             Self::NoWorkletClock => "no_clock_in_audio_worklet",
-            Self::MeasuredByPage => "measured_by_page",
         }
     }
 }
@@ -138,8 +135,14 @@ impl OutputReport {
             state: OutputState::Live,
             notice: None,
             load: Err(MeasureGap::NoWorkletClock),
-            latency_us: Err(MeasureGap::MeasuredByPage),
+            latency_us: Err(MeasureGap::NoTimestamp),
         }
+    }
+
+    pub fn set_latency(&mut self, latency: Option<Duration>) {
+        self.latency_us = latency
+            .and_then(|delay| u32::try_from(delay.as_micros()).ok())
+            .ok_or(MeasureGap::NoTimestamp);
     }
 
     pub(crate) fn to_words(self) -> [u32; OUTPUT_WORDS] {

@@ -1,6 +1,8 @@
 mod rom_source;
 mod surfaces;
 
+use core::time::Duration;
+
 use playdqmj1_audio::PlayerReport;
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
@@ -134,10 +136,12 @@ impl PlayDqmj1Session {
         Some(AudioMessage { tag, payload })
     }
 
-    pub fn report_audio(&mut self, words: &[u32]) -> bool {
-        let Some(report) = PlayerReport::from_words(words) else {
+    pub fn report_audio(&mut self, words: &[u32], latency_seconds: Option<f64>) -> bool {
+        let Some(mut report) = PlayerReport::from_words(words) else {
             return false;
         };
+        let latency = latency_seconds.map(Duration::try_from_secs_f64);
+        report.output.set_latency(latency.and_then(Result::ok));
         self.session().report_audio(report, None);
         true
     }
