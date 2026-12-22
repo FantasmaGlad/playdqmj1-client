@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::{
-    Display, DisplayMode, Instance, Load, OutputLimits, OutputMode, Overlays, QualityPreset, Scene,
-    SettingChange, Settings, Supersampling, effective_quality, output_mode,
+    Display, DisplayMode, DrawnPicture, Instance, Load, OutputLimits, OutputMode, Overlays,
+    QualityPreset, Scene, SettingChange, Settings, Supersampling, effective_quality, output_mode,
 };
 use playdqmj1_gfx::{Mat4, ModelId};
 
@@ -33,6 +33,29 @@ fn each_quality_has_its_own_output() {
     assert_eq!(mode(QualityPreset::Ultra, plain, false), window(1, 1));
     let classic_screens = Settings::default().with(SettingChange::Display(DisplayMode::ClassicDs));
     assert_eq!(effective_quality(classic_screens), QualityPreset::Classic);
+}
+
+#[test]
+fn a_drawn_picture_tells_its_size_its_samples_and_its_scaling() {
+    let picture = |drawn, samples, shown| DrawnPicture {
+        drawn,
+        samples,
+        shown,
+    };
+    for (picture, text) in [
+        (
+            picture((256, 192), 1, (768, 576)),
+            "256x192, enlarged to 768x576",
+        ),
+        (picture((1_280, 720), 1, (1_280, 720)), "1280x720"),
+        (picture((1_280, 720), 4, (1_280, 720)), "1280x720x4"),
+        (
+            picture((2_560, 1_440), 4, (1_280, 720)),
+            "2560x1440x4, reduced to 1280x720",
+        ),
+    ] {
+        assert_eq!(picture.to_string(), text);
+    }
 }
 
 #[test]

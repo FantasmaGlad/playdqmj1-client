@@ -1,3 +1,5 @@
+use core::fmt;
+
 use playdqmj1_gfx::{Camera, MSAA_SAMPLES, Scaling, TargetSpec};
 
 use crate::layout::{DS_SCREEN_HEIGHT, DS_SCREEN_WIDTH, ScreenLayout, ViewportRect, ds_rect};
@@ -68,6 +70,61 @@ pub struct ScenePass {
     pub spec: TargetSpec,
     pub views: [Option<ScreenView>; 2],
     pub place: Option<(ViewportRect, Scaling)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrawnPicture {
+    pub drawn: (u32, u32),
+    pub samples: u32,
+    pub shown: (u32, u32),
+}
+
+impl DrawnPicture {
+    pub fn of(passes: &[Option<ScenePass>; 2]) -> Option<Self> {
+        let pass = passes.iter().flatten().next()?;
+        let drawn = (pass.spec.width, pass.spec.height);
+        Some(Self {
+            drawn,
+            samples: pass.spec.samples,
+            shown: pass
+                .place
+                .map_or(drawn, |(rect, _)| (rect.width, rect.height)),
+        })
+    }
+
+    pub const fn size(self) -> DrawnSize {
+        DrawnSize(self)
+    }
+}
+
+impl fmt::Display for DrawnPicture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (width, height) = self.shown;
+        write!(f, "{}", self.size())?;
+        if self.drawn == self.shown {
+            return Ok(());
+        }
+        let change = if width > self.drawn.0 {
+            "enlarged"
+        } else {
+            "reduced"
+        };
+        write!(f, ", {change} to {width}x{height}")
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DrawnSize(DrawnPicture);
+
+impl fmt::Display for DrawnSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (width, height) = self.0.drawn;
+        let text = match self.0.samples {
+            0 | 1 => format!("{width}x{height}"),
+            samples => format!("{width}x{height}x{samples}"),
+        };
+        f.pad(&text)
+    }
 }
 
 pub fn scene_passes(

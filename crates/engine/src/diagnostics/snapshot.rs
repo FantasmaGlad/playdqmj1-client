@@ -7,6 +7,7 @@ use crate::diagnostics::measure::{Measure, Reading, cause, finite, measured_ms, 
 use crate::diagnostics::platform::PlatformReport;
 use crate::diagnostics::report::JsonObject;
 use crate::diagnostics::units::kilobits;
+use crate::output::DrawnPicture;
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,7 @@ pub struct DebugSnapshot {
     pub cpu_ms: Reading,
     pub acquire_wait_ms: Reading,
     pub present_wait_ms: Reading,
+    pub picture: Measure<DrawnPicture>,
     pub draw_calls: Measure<u32>,
     pub triangles: Measure<u32>,
     pub overlay_triangles: Measure<u32>,
@@ -111,6 +113,14 @@ impl Fields {
         self.measure(key, value.and_then(finite), |json, value| {
             json.fixed(key, value, digits)
         })
+    }
+
+    fn picture(self, picture: Measure<DrawnPicture>) -> Self {
+        self.number("drawn_width", picture.map(|p| p.drawn.0))
+            .number("drawn_height", picture.map(|p| p.drawn.1))
+            .number("drawn_samples", picture.map(|p| p.samples))
+            .number("shown_width", picture.map(|p| p.shown.0))
+            .number("shown_height", picture.map(|p| p.shown.1))
     }
 
     fn audio(self, s: &DebugSnapshot) -> Self {
@@ -241,6 +251,7 @@ impl DebugSnapshot {
             "gpu_timing",
             Ok(gpu.map_or_else(|cause| cause, |g| g.timing)),
         )
+        .picture(self.picture)
         .number("draw_calls", self.draw_calls)
         .number("triangles", self.triangles)
         .number("overlay_triangles", self.overlay_triangles)

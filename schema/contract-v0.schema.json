@@ -76,6 +76,11 @@
             "acquire_wait_ms",
             "present_wait_ms",
             "gpu_ms",
+            "drawn_width",
+            "drawn_height",
+            "drawn_samples",
+            "shown_width",
+            "shown_height",
             "draw_calls",
             "triangles",
             "overlay_triangles",
@@ -340,6 +345,41 @@
             "failed",
             "no_surface"
           ]
+        },
+        "drawn_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "drawn_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "drawn_samples": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "shown_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "shown_height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
         },
         "draw_calls": {
           "type": [
@@ -731,6 +771,11 @@
         "present_wait_ms",
         "gpu_ms",
         "gpu_timing",
+        "drawn_width",
+        "drawn_height",
+        "drawn_samples",
+        "shown_width",
+        "shown_height",
         "draw_calls",
         "triangles",
         "overlay_triangles",

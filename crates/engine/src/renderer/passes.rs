@@ -2,7 +2,7 @@ use playdqmj1_gfx::{Camera, DrawStats, GpuDraw, GpuModel, PassEnds, SceneUniform
 
 use super::{FrameStats, Renderer, Target, VIEWS_PER_WINDOW, WindowFrame};
 use crate::layout::ViewportRect;
-use crate::output::{ScenePass, ScreenView};
+use crate::output::{DrawnPicture, ScenePass, ScreenView};
 use crate::scene::{Scene, SceneParams};
 
 impl Renderer {
@@ -25,6 +25,7 @@ impl Renderer {
         let mut stats = FrameStats {
             scene: None,
             overlay_triangles: Some(0),
+            picture: DrawnPicture::of(passes),
         };
         for (index, (pass, target)) in drawn().enumerate() {
             let ends = PassEnds {

@@ -57,6 +57,7 @@ fn one_snapshot_groups_the_measures_of_one_frame() -> Result<(), String> {
             triangles: draw_calls * 10,
         }),
         overlay_triangles: Some(draw_calls),
+        picture: None,
     };
     let frame = |draw_calls, ms: Reading, acquire_ms| RenderedFrame {
         stats: stats(draw_calls),

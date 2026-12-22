@@ -2,6 +2,7 @@ use playdqmj1_audio::MasterVolume;
 
 use crate::BUILD_VERSION;
 use crate::diagnostics::{AudioStats, DebugSnapshot, Measure, ModelStats, PlatformReport, cause};
+use crate::output::DrawnPicture;
 use crate::session::Session;
 
 const NO_REGION: &str = "unloaded";
@@ -21,6 +22,7 @@ impl Session {
             cpu_ms: self.cpu_ms,
             acquire_wait_ms: self.last_frame.acquire_ms,
             present_wait_ms: self.present_wait_ms,
+            picture: self.drawn_picture(),
             draw_calls: self.scene_count(|scene| scene.draw_calls),
             triangles: self.scene_count(|scene| scene.triangles),
             overlay_triangles: self.presented(),
@@ -49,6 +51,11 @@ impl Session {
         self.measured_frame()?;
         let presented = self.last_frame.stats.overlay_triangles;
         presented.ok_or(cause::NOT_PRESENTED)
+    }
+
+    pub fn drawn_picture(&self) -> Measure<DrawnPicture> {
+        self.presented()?;
+        self.last_frame.stats.picture.ok_or(cause::NOT_PRESENTED)
     }
 
     fn scene_count(&self, count: impl FnOnce(playdqmj1_gfx::DrawStats) -> u32) -> Measure<u32> {

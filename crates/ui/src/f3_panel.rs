@@ -65,6 +65,7 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         .item(TEXT, format_args!("acquire {}", time(s.acquire_wait_ms)))
         .item(TEXT, format_args!("present {}", time(s.present_wait_ms)))
         .item(TEXT, format_args!("GPU {}", time(s.platform.gpu_ms())))
+        .item(TEXT, format_args!("drawn {}", Shown(&s.picture)))
         .item(TEXT, format_args!("DS frames {}", s.ds_frames))
         .item(TEXT, format_args!("dropped {}", s.ds_frames_dropped));
 }

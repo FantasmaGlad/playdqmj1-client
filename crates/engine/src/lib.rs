@@ -25,7 +25,7 @@ pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{
     AssetLocation, CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError,
 };
-pub use output::{OutputLimits, OutputMode, effective_quality, output_mode};
+pub use output::{DrawnPicture, OutputLimits, OutputMode, effective_quality, output_mode};
 pub use recovery::Recovery;
 pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
 pub use rom_store::{RomSource, RomStore};

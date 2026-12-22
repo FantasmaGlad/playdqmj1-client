@@ -4,7 +4,9 @@ use playdqmj1_engine::diagnostics::{
     AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure,
     ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
-use playdqmj1_engine::{PlatformReport, Session, SettingChange, Settings, VsyncMode, timing_id};
+use playdqmj1_engine::{
+    DrawnPicture, PlatformReport, Session, SettingChange, Settings, VsyncMode, timing_id,
+};
 use playdqmj1_gfx::{
     SurfaceCounters, TimingState, backend_id, present_mode_id, select_present_mode, wgpu,
 };
@@ -61,6 +63,11 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
         cpu_ms: Ok(1.25),
         acquire_wait_ms: Ok(14.5),
         present_wait_ms: Ok(0.125),
+        picture: Ok(DrawnPicture {
+            drawn: (2_560, 1_440),
+            samples: 4,
+            shown: (1_280, 720),
+        }),
         draw_calls: Ok(1),
         triangles: Ok(4_096),
         overlay_triangles: Ok(640),
@@ -163,6 +170,11 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"present_wait_ms\":0.125",
         "\"gpu_ms\":0.750",
         "\"gpu_timing\":\"timestamp_query\"",
+        "\"drawn_width\":2560",
+        "\"drawn_height\":1440",
+        "\"drawn_samples\":4",
+        "\"shown_width\":1280",
+        "\"shown_height\":720",
         "\"draw_calls\":1",
         "\"gpu_allocated_bytes\":3686512",
         "\"audio_underruns\":2",

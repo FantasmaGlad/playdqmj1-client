@@ -8,7 +8,7 @@ use playdqmj1_gfx::{
 
 use crate::layout::{ScreenLayout, Window};
 use crate::model_catalog::LoadedModel;
-use crate::output::{OutputLimits, OutputMode, ScenePass, scene_passes};
+use crate::output::{DrawnPicture, OutputLimits, OutputMode, ScenePass, scene_passes};
 use crate::scene::Scene;
 
 const VIEWS_PER_WINDOW: usize = 2;
@@ -26,6 +26,7 @@ pub const fn timing_id(state: TimingState) -> &'static str {
 pub struct FrameStats {
     pub scene: Option<DrawStats>,
     pub overlay_triangles: Option<u32>,
+    pub picture: Option<DrawnPicture>,
 }
 
 impl FrameStats {
@@ -48,6 +49,7 @@ impl FrameStats {
         Self {
             scene,
             overlay_triangles: add(self.overlay_triangles, other.overlay_triangles),
+            picture: self.picture.or(other.picture),
         }
     }
 }
