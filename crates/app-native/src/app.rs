@@ -1,4 +1,6 @@
 mod files;
+mod keyboard;
+mod pacing;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -7,27 +9,23 @@ use std::time::Instant;
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayMode, KeyPress, PlatformReport, Session, SettingChange, VsyncMode,
-    Window as Screen,
+    Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::{GpuContext, wgpu};
-use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
+use playdqmj1_ui::{FrameTiming, Frontend};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::audio_out::AudioOutput;
 use crate::clipboard::Clipboard;
-use crate::keys::map_key;
+use crate::pacer::Pacer;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
-use crate::window::{main_attributes, remember_geometry};
+use crate::window::{main_attributes, remember_geometry, secondary_attributes};
 use storage::Storage;
 
-const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
-const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
 const TARGET: &str = "native";
 const CPU_SCOPE: &str = "frame_with_present_wait";
 
@@ -57,6 +55,8 @@ pub struct NativeApp {
     reader: RomReader,
     choosing: bool,
     modifiers: ModifiersState,
+    focused: bool,
+    pacer: Pacer,
     last_frame: Option<Instant>,
     cpu_ms: f32,
     failed: Option<String>,
@@ -86,6 +86,8 @@ impl NativeApp {
             reader: RomReader::default(),
             choosing: false,
             modifiers: ModifiersState::empty(),
+            focused: true,
+            pacer: Pacer::default(),
             last_frame: None,
             cpu_ms: 0.0,
             failed: None,
@@ -192,38 +194,6 @@ impl NativeApp {
         self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
     }
 
-    fn key(&mut self, event: &KeyEvent) {
-        let Some(key) = map_key(event.physical_key) else {
-            return;
-        };
-        if event.state == ElementState::Released {
-            self.frontend.key_up(key);
-            return;
-        }
-        if self.modifiers.alt_key() {
-            return;
-        }
-        let event = self.frontend.key_down(KeyPress {
-            key,
-            repeat: event.repeat,
-            command: self.modifiers.control_key() || self.modifiers.super_key(),
-        });
-        self.act(event);
-    }
-
-    fn act(&mut self, event: Option<UiEvent>) {
-        match event {
-            Some(UiEvent::OpenRom) => self.choose_rom(),
-            Some(UiEvent::CopySnapshot) => {
-                let snapshot = self.snapshot_json();
-                let dir = self.storage.dir.as_ref();
-                let line = self.clipboard.deliver(&snapshot, dir);
-                self.frontend.session.log.push(line);
-            }
-            Some(UiEvent::SettingChanged(_)) | None => {}
-        }
-    }
-
     fn snapshot_json(&self) -> String {
         let report = self.windows.as_ref().map_or_else(
             || platform_report_without_display(None),
@@ -301,7 +271,19 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 ..
             } if screen == Screen::Main => self.act(self.frontend.pointer_down()),
             WindowEvent::DroppedFile(path) => self.open_rom(path),
-            WindowEvent::RedrawRequested if screen == Screen::Main => self.redraw(),
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    self.frontend.focus_lost();
+                }
+            }
+            WindowEvent::Occluded(occluded) if screen == Screen::Main => {
+                self.pacer.set_occluded(occluded);
+            }
+            WindowEvent::RedrawRequested if screen == Screen::Main => {
+                self.pacer.redraw_signaled(Instant::now());
+                self.draw_frame();
+            }
             _ => {}
         }
     }
@@ -309,19 +291,14 @@ impl ApplicationHandler<AppEvent> for NativeApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
         self.save_changes();
-        if let Some(windows) = self.windows.as_ref() {
-            windows.main.request_redraw();
-        }
+        self.schedule_frame(event_loop);
     }
 }
 
 fn open_secondary(windows: &mut Windows, event_loop: &ActiveEventLoop) -> Result<(), String> {
-    let attributes = Window::default_attributes()
-        .with_title(SECONDARY_TITLE)
-        .with_inner_size(SECONDARY_SIZE);
     let window = Arc::new(
         event_loop
-            .create_window(attributes)
+            .create_window(secondary_attributes())
             .map_err(|err| format!("secondary window failed: {err}"))?,
     );
     let surface = create_surface(&windows.display, &window)?;

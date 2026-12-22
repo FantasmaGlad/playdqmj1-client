@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, process};
 
-const APPLICATION_ID: &str = "wiki.dqmj1.PlayDQMJ1";
+use crate::window::APPLICATION_ID;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir(PathBuf);

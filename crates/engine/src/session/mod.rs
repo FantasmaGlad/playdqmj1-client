@@ -271,6 +271,10 @@ impl Session {
         self.steps.alpha
     }
 
+    pub const fn frame_presented(&self) -> bool {
+        self.rendered.overlay_triangles.is_some()
+    }
+
     pub const fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
         self.rendered = stats;
         self.readings.gpu_ms = gpu_ms;

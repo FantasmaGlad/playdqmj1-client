@@ -135,6 +135,12 @@ fn ctrl_o_asks_for_a_rom_everywhere_and_a_held_key_asks_once() {
     ui.key_up(Key::F3);
     assert!(ui.flags.show_graphs);
     assert!(!ui.flags.visible);
+    ui.key_down(Key::F3);
+    ui.focus_lost();
+    assert_eq!(ui.key_down(Key::Letter(b'P')), None);
+    ui.key_up(Key::F3);
+    assert!(ui.flags.show_graphs);
+    assert!(!ui.flags.visible);
 }
 
 #[test]

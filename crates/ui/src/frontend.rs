@@ -112,6 +112,10 @@ impl Frontend {
         }
     }
 
+    pub fn focus_lost(&mut self) {
+        self.chord = F3Chord::default();
+    }
+
     pub fn rom_reading(&mut self, done: u64, total: u64) {
         self.menu.open &= done > 0;
         self.session.rom_reading(done, total);

@@ -17,8 +17,8 @@ const GUIDE: [&str; 5] = [
     "Open a Dragon Quest Monsters: Joker",
     "ROM file (.nds) to start",
     "",
-    "Enter or click to choose the file",
-    "or drop it on this window",
+    "Press Enter or Ctrl+O, or click,",
+    "or drop the file on this window",
 ];
 const REFUSED: &str = "The file was not opened";
 

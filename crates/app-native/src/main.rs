@@ -4,6 +4,7 @@ mod cli;
 mod clipboard;
 mod config_dir;
 mod keys;
+mod pacer;
 mod preferences;
 mod probe;
 mod rom_file;
@@ -18,7 +19,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use playdqmj1_engine::BUILD_VERSION;
-use winit::event_loop::{ControlFlow, EventLoop};
+use winit::event_loop::EventLoop;
 
 use crate::app::{AppEvent, NativeApp};
 use crate::cli::Command;
@@ -29,7 +30,6 @@ fn run_window(rom: Option<PathBuf>, fullscreen: bool) -> Result<(), String> {
     let event_loop = EventLoop::<AppEvent>::with_user_event()
         .build()
         .map_err(|err| format!("event loop failed: {err}"))?;
-    event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = NativeApp::new(rom, fullscreen, event_loop.create_proxy());
     event_loop
         .run_app(&mut app)
