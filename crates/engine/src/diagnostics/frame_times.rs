@@ -1,3 +1,5 @@
+use crate::diagnostics::measure::{Reading, cause, measured_ms};
+
 const SLICES: usize = 6;
 const SLICE_MS: f32 = 5_000.0;
 const FINE_CLASSES: usize = 2_000;
@@ -10,12 +12,12 @@ pub const POINT_ONE_PERCENT_SAMPLES: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FpsStats {
-    pub instant: Option<f32>,
+    pub instant: Reading,
     pub min: f32,
     pub one_percent_low: Option<f32>,
     pub point_one_percent_low: Option<f32>,
     pub median_ms: f32,
-    pub jitter_ms: Option<f32>,
+    pub jitter_ms: Reading,
     pub samples: usize,
 }
 
@@ -43,7 +45,7 @@ pub struct FrameTimes {
     slices: Vec<Slice>,
     current: usize,
     elapsed_ms: f32,
-    last_ms: Option<f32>,
+    last_ms: Reading,
 }
 
 impl Default for FrameTimes {
@@ -52,7 +54,7 @@ impl Default for FrameTimes {
             slices: vec![Slice::EMPTY; SLICES],
             current: 0,
             elapsed_ms: 0.0,
-            last_ms: None,
+            last_ms: Err(cause::NO_FRAME),
         }
     }
 }
@@ -61,7 +63,7 @@ impl FrameTimes {
     pub fn push(&mut self, frame_ms: f32) {
         self.elapse(frame_ms);
         let change = self.last_ms.map(|last| (frame_ms - last).abs());
-        self.last_ms = Some(frame_ms);
+        self.last_ms = Ok(frame_ms);
         let slice = &mut self.slices[self.current];
         let class = &mut slice.classes[class_of(frame_ms)];
         if let Some(count) = class.checked_add(1) {
@@ -69,7 +71,7 @@ impl FrameTimes {
             slice.samples += 1;
         }
         slice.longest_ms = slice.longest_ms.max(frame_ms);
-        if let Some(change) = change {
+        if let Ok(change) = change {
             slice.change_ms += change;
             slice.changes += 1;
         }
@@ -77,7 +79,11 @@ impl FrameTimes {
 
     pub fn pause(&mut self, pause_ms: f32) {
         self.elapse(pause_ms.min(SLICES as f32 * SLICE_MS));
-        self.last_ms = None;
+        self.last_ms = Err(cause::AFTER_PAUSE);
+    }
+
+    pub const fn miss(&mut self, cause: &'static str) {
+        self.last_ms = Err(cause);
     }
 
     pub fn fps_stats(&self) -> Option<FpsStats> {
@@ -99,7 +105,11 @@ impl FrameTimes {
             one_percent_low: low(10, ONE_PERCENT_SAMPLES),
             point_one_percent_low: low(1, POINT_ONE_PERCENT_SAMPLES),
             median_ms: self.slower_than_all_but(samples, 500),
-            jitter_ms: (changes > 0).then(|| change_ms / changes as f32),
+            jitter_ms: if changes == 0 {
+                Err(cause::NOT_ENOUGH_FRAMES)
+            } else {
+                measured_ms(change_ms / changes as f32)
+            },
             samples,
         })
     }

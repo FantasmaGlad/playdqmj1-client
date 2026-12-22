@@ -1,8 +1,9 @@
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Words};
+use playdqmj1_engine::diagnostics::{CostTable, OptionCost, Reading, Words};
 use playdqmj1_engine::{Key, MasterVolume, SettingChange, SettingKind, Settings};
 
+use crate::figures::Hundredths;
 use crate::menu_layout::{
     ARROW_COLUMNS, COST_COLUMNS, COST_LABEL_COLUMNS, COST_LINE, COST_LINES, HINT_LINE,
     LABEL_COLUMNS, MARKER_COLUMNS, MenuLayout, NOTE_LINE, SETTINGS_LINE, SETTINGS_LINES,
@@ -18,7 +19,6 @@ const ROM_HINT: &str = "Up/Down select  Enter open a ROM";
 const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
 const NONE: &str = "n/a (no rom loaded)";
 const NOT_MEASURED: &str = "not measured yet";
-const NO_TIMESTAMP: &str = "GPU n/a: no timestamp received";
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
 const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 
@@ -183,25 +183,28 @@ impl Page<'_> {
                 "CPU ms", "GPU ms"
             ),
         );
-        let mut without_gpu = false;
         for (index, change) in kind.changes().iter().enumerate() {
             let line = COST_LINE + 1 + index;
             let label = change.value_label();
             let settings = view.settings.with(*change);
             let marker = if settings == view.settings { '*' } else { ' ' };
             self.print(line, 0, MUTED, format_args!("{marker} {label}"));
-            let cost = view.costs.get(settings);
-            self.cost(line, cost);
-            without_gpu |= cost.is_some_and(|c| c.gpu_ms.is_none());
+            self.cost(line, view.costs.get(settings));
         }
-        self.print(
-            NOTE_LINE,
-            0,
-            MUTED,
-            format_args!("CPU: {}", Words(view.cpu_scope)),
-        );
-        if without_gpu {
-            self.print(NOTE_LINE + 1, 0, MUTED, format_args!("{NO_TIMESTAMP}"));
+        self.notes(kind, view);
+    }
+
+    fn notes(&mut self, kind: SettingKind, view: MenuView<'_>) {
+        let measured = || {
+            let settings = kind.changes().iter().map(|c| view.settings.with(*c));
+            settings.filter_map(|settings| view.costs.get(settings))
+        };
+        let cause = measured().find_map(|cost| cost.cpu_ms.err());
+        let cpu = Words(cause.unwrap_or(view.cpu_scope));
+        self.print(NOTE_LINE, 0, MUTED, format_args!("CPU: {cpu}"));
+        if let Some(cause) = measured().find_map(|cost| cost.gpu_ms.err()) {
+            let gpu = Words(cause);
+            self.print(NOTE_LINE + 1, 0, MUTED, format_args!("GPU: {gpu}"));
         }
     }
 
@@ -211,17 +214,24 @@ impl Page<'_> {
             self.print(line, column, MUTED, format_args!("{NOT_MEASURED}"));
             return;
         };
-        let cpu = cost.cpu_ms;
-        self.print(line, column, MUTED, format_args!("{cpu:>COST_COLUMNS$.2}"));
-        let column = column + COST_COLUMNS;
-        match cost.gpu_ms {
-            Some(gpu) => self.print(line, column, MUTED, format_args!("{gpu:>COST_COLUMNS$.2}")),
-            None => self.print(
-                line,
-                column,
-                MUTED,
-                format_args!("{:>COST_COLUMNS$}", "n/a"),
-            ),
+        self.time(line, column, cost.cpu_ms);
+        self.time(line, column + COST_COLUMNS, cost.gpu_ms);
+    }
+
+    fn time(&mut self, line: usize, column: usize, reading: Reading) {
+        match reading {
+            Ok(ms) => {
+                let ms = Hundredths(ms);
+                self.print(line, column, MUTED, format_args!("{ms:>COST_COLUMNS$}"));
+            }
+            Err(_) => {
+                self.print(
+                    line,
+                    column,
+                    MUTED,
+                    format_args!("{:>COST_COLUMNS$}", "n/a"),
+                );
+            }
         }
     }
 }

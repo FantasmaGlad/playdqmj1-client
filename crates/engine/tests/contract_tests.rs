@@ -391,12 +391,12 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
 }
 
 const FULL_FPS: FpsStats = FpsStats {
-    instant: Some(50.0),
+    instant: Ok(50.0),
     min: 20.0,
     one_percent_low: Some(40.0),
     point_one_percent_low: Some(30.0),
     median_ms: 16.66,
-    jitter_ms: Some(0.25),
+    jitter_ms: Ok(0.25),
     samples: 1_200,
 };
 
@@ -453,9 +453,9 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"audio_missing_waves\":12",
         "\"audio_output\":\"live\"",
         "\"audio_volume_percent\":85",
-        "\"audio_load_percent\":0.310",
-        "\"audio_load_max_percent\":1.250",
-        "\"audio_latency_ms\":21.34",
+        "\"audio_load_percent\":0.3100",
+        "\"audio_load_max_percent\":1.2500",
+        "\"audio_latency_ms\":21.340",
         "\"audio_source_kbit_s\":267.4",
         "\"audio_output_kbit_s\":3072.0",
         "\"wasm_memory_bytes\":33554432",
@@ -513,6 +513,38 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
     ] {
         assert!(!json.contains(removed), "{removed} has no producer");
     }
+    Ok(())
+}
+
+#[test]
+fn a_time_below_the_clock_resolution_is_null_with_its_cause_and_never_zero() -> Result<(), String> {
+    let mut session = Session::new(0);
+    for _ in 0..10 {
+        session.advance(16.0, 0.0);
+    }
+    let mut report = presented_report();
+    if let Some(gpu) = report.gpu.as_mut() {
+        (gpu.gpu_ms, gpu.timing) = (Some(0.0), "timestamp_query");
+    }
+    let mut snapshot = session.snapshot(report);
+    snapshot.audio_load = Ok(SynthesisLoad {
+        mean_ppm: 0,
+        max_ppm: 1,
+    });
+    snapshot.audio_latency_us = Ok(0);
+    let json = snapshot.to_json();
+    assert_gaps_match_nulls(&json)?;
+    for field in [
+        "cpu_ms",
+        "gpu_ms",
+        "frame_jitter_ms",
+        "audio_load_percent",
+        "audio_latency_ms",
+    ] {
+        let gap = format!("{{\"field\":\"{field}\",\"cause\":\"below_clock_resolution\"}}");
+        assert!(json.contains(&gap), "{gap} missing from {json}");
+    }
+    assert!(json.contains("\"audio_load_max_percent\":0.0001"));
     Ok(())
 }
 

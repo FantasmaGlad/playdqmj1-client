@@ -217,8 +217,11 @@ impl Frontend {
             FrameCost {
                 frame_index: session.frame_index,
                 dt_ms: timing.dt_ms,
-                cpu_ms: timing.cpu_ms,
-                gpu,
+                cpu_ms: session.cpu_ms,
+                gpu: GpuReading {
+                    ms: session.readings.gpu_ms,
+                    ..gpu
+                },
             },
         );
     }

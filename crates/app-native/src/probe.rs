@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use playdqmj1_audio::AudioPlayer;
+use playdqmj1_engine::diagnostics::measured_ms;
 use playdqmj1_engine::{PlatformReport, Session};
 
 use crate::rom_file::{describe, read_rom};
@@ -25,7 +26,7 @@ pub fn probe_rom(path: &Path) -> Result<String, String> {
     let mut pcm = vec![0.0f32; PROBE_FRAMES * 2];
     player.render(&mut pcm);
     session.report_audio(player.report(), None);
-    session.last_cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
+    session.cpu_ms = measured_ms(start.elapsed().as_secs_f32() * 1000.0);
     let report = PlatformReport {
         target: "native",
         cpu_scope: "rom_probe",

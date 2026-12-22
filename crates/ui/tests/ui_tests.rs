@@ -1,3 +1,6 @@
+#[path = "text/reader.rs"]
+mod reader;
+
 use playdqmj1_engine::diagnostics::{
     CostConditions, CostTable, EventLog, FrameCost, GpuReading, Metric, ModelStats,
 };
@@ -304,8 +307,7 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     ui.key_up(Key::F3);
     assert!(ui.flags.visible);
     draw(&mut ui);
-    let panel = ui.overlay().len();
-    assert!(panel > 0);
+    assert!(reader::text(ui.overlay()).ends_with("\nboot"));
     ui.key_down(Key::F3);
     assert_eq!(ui.key_down(Key::Letter(b'C')), Some(UiEvent::CopySnapshot));
     assert_eq!(ui.key_down(Key::Letter(b'P')), None);
@@ -321,7 +323,7 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     ui.key_up(Key::F3);
     draw(&mut ui);
     assert!(ui.overlay().len() < with_graph);
-    assert!(ui.overlay().len() < panel);
+    assert!(!reader::text(ui.overlay()).contains("boot"));
 }
 
 fn volume_id(event: UiEvent) -> &'static str {
@@ -437,7 +439,7 @@ fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> CostTable {
         let frame = FrameCost {
             frame_index,
             dt_ms: 20.0,
-            cpu_ms,
+            cpu_ms: Ok(cpu_ms),
             gpu: GpuReading {
                 ms: gpu_ms.ok_or("pending"),
                 sample: frame_index,
@@ -590,5 +592,5 @@ fn costs_are_measured_only_while_the_menu_is_open() {
     assert_eq!(ui.session.costs.get(settings), None);
     run(&mut ui, 1);
     let cost = ui.session.costs.get(settings).map(|c| (c.frames, c.cpu_ms));
-    assert_eq!(cost, Some((1, 2.0)));
+    assert_eq!(cost, Some((1, Ok(2.0))));
 }

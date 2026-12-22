@@ -1,4 +1,4 @@
-use crate::diagnostics::measure::GpuReading;
+use crate::diagnostics::measure::{GpuReading, Reading, cause, in_mean, measured_ms};
 use crate::settings::{SettingKind, Settings};
 
 pub const SETTLE_FRAMES: u32 = 30;
@@ -11,9 +11,9 @@ const CONFIGURATIONS: usize = SettingKind::Display.changes().len()
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OptionCost {
     pub frames: u32,
-    pub cpu_ms: f32,
+    pub cpu_ms: Reading,
     pub gpu_frames: u32,
-    pub gpu_ms: Option<f32>,
+    pub gpu_ms: Reading,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,8 +29,47 @@ pub struct CostConditions {
 pub struct FrameCost {
     pub frame_index: u64,
     pub dt_ms: f32,
-    pub cpu_ms: f32,
+    pub cpu_ms: Reading,
     pub gpu: GpuReading,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Mean {
+    count: u32,
+    ms: f32,
+    gap: &'static str,
+}
+
+impl Mean {
+    const EMPTY: Self = Self {
+        count: 0,
+        ms: 0.0,
+        gap: cause::PENDING,
+    };
+
+    fn add(&mut self, share: Reading) {
+        match share {
+            Ok(ms) => {
+                self.count = self.count.saturating_add(1);
+                self.ms += (ms - self.ms) / self.count.min(SMOOTHING_FRAMES) as f32;
+            }
+            Err(cause) => self.gap = cause,
+        }
+    }
+
+    fn reading(self) -> Reading {
+        if self.count == 0 {
+            Err(self.gap)
+        } else {
+            measured_ms(self.ms)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Means {
+    cpu: Mean,
+    gpu: Mean,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,7 +82,7 @@ struct ActiveConfiguration {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CostTable {
-    entries: [Option<OptionCost>; CONFIGURATIONS],
+    entries: [Option<Means>; CONFIGURATIONS],
     conditions: CostConditions,
     active: Option<ActiveConfiguration>,
     last_gpu_sample: u64,
@@ -64,7 +103,6 @@ impl CostTable {
     pub fn record(&mut self, settings: Settings, conditions: CostConditions, frame: FrameCost) {
         let fresh = frame.gpu.sample != self.last_gpu_sample;
         self.last_gpu_sample = frame.gpu.sample;
-        let gpu_ms = frame.gpu.ms.ok().filter(|_| fresh);
         if conditions != self.conditions {
             self.entries = [None; CONFIGURATIONS];
             self.conditions = conditions;
@@ -72,13 +110,25 @@ impl CostTable {
         }
         let configuration = configuration(settings);
         if self.settle(configuration, frame) {
-            let entry = &mut self.entries[configuration];
-            *entry = Some(averaged(*entry, frame.cpu_ms, gpu_ms));
+            let means = self.entries[configuration].get_or_insert(Means {
+                cpu: Mean::EMPTY,
+                gpu: Mean::EMPTY,
+            });
+            means.cpu.add(in_mean(frame.cpu_ms));
+            let gpu = in_mean(frame.gpu.ms);
+            if fresh || gpu.is_err() {
+                means.gpu.add(gpu);
+            }
         }
     }
 
     pub fn get(&self, settings: Settings) -> Option<OptionCost> {
-        self.entries[configuration(settings)]
+        self.entries[configuration(settings)].map(|means| OptionCost {
+            frames: means.cpu.count,
+            cpu_ms: means.cpu.reading(),
+            gpu_frames: means.gpu.count,
+            gpu_ms: means.gpu.reading(),
+        })
     }
 
     fn settle(&mut self, configuration: usize, frame: FrameCost) -> bool {
@@ -112,24 +162,4 @@ fn configuration(settings: Settings) -> usize {
             .unwrap_or(0);
         index * changes.len() + position
     })
-}
-
-fn averaged(previous: Option<OptionCost>, cpu_ms: f32, gpu_ms: Option<f32>) -> OptionCost {
-    let mut cost = previous.unwrap_or(OptionCost {
-        frames: 0,
-        cpu_ms,
-        gpu_frames: 0,
-        gpu_ms: None,
-    });
-    cost.frames = cost.frames.saturating_add(1);
-    cost.cpu_ms = smoothed(cost.cpu_ms, cpu_ms, cost.frames);
-    if let Some(gpu) = gpu_ms {
-        cost.gpu_frames = cost.gpu_frames.saturating_add(1);
-        cost.gpu_ms = Some(smoothed(cost.gpu_ms.unwrap_or(gpu), gpu, cost.gpu_frames));
-    }
-    cost
-}
-
-fn smoothed(mean: f32, value: f32, count: u32) -> f32 {
-    mean + (value - mean) / count.min(SMOOTHING_FRAMES) as f32
 }

@@ -5,6 +5,40 @@ use playdqmj1_audio::{MeasureGap, OutputFault};
 pub type Measure<T> = Result<T, &'static str>;
 pub type Reading = Measure<f32>;
 
+const RESOLUTION_MS: f32 = 0.001;
+
+pub fn finite(value: f32) -> Reading {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(cause::NOT_FINITE)
+    }
+}
+
+pub fn measured_ms(ms: f32) -> Reading {
+    let ms = finite(ms)?;
+    if ms < RESOLUTION_MS {
+        Err(cause::BELOW_CLOCK_RESOLUTION)
+    } else {
+        Ok(ms)
+    }
+}
+
+pub fn in_mean(reading: Reading) -> Reading {
+    match reading {
+        Err(cause::BELOW_CLOCK_RESOLUTION) => Ok(0.0),
+        reading => reading,
+    }
+}
+
+pub fn measured_percent(ppm: u32) -> Reading {
+    if ppm == 0 {
+        Err(cause::BELOW_CLOCK_RESOLUTION)
+    } else {
+        Ok(ppm as f32 / 10_000.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GpuReading {
     pub ms: Reading,

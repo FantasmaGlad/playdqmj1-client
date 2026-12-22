@@ -1,4 +1,4 @@
-use crate::diagnostics::measure::{Reading, cause};
+use crate::diagnostics::measure::{Reading, cause, finite};
 
 pub const BUCKETS_PER_SECOND: u64 = 60;
 pub const HISTORY_SECONDS: u64 = 10;
@@ -49,34 +49,44 @@ pub struct Bucket {
     pub max: f32,
     pub sum: f32,
     pub count: u32,
+    pub unseen: u32,
 }
 
 impl Bucket {
+    const UNSEEN: Self = Self {
+        min: 0.0,
+        max: 0.0,
+        sum: 0.0,
+        count: 0,
+        unseen: 1,
+    };
+
     const fn of(value: f32) -> Self {
         Self {
             min: value,
             max: value,
             sum: value,
             count: 1,
+            unseen: 0,
         }
     }
 
     fn add(&mut self, other: &Self) {
+        self.unseen += other.unseen;
         if other.count == 0 {
             return;
         }
-        if self.count == 0 {
-            *self = *other;
-            return;
-        }
-        self.min = self.min.min(other.min);
-        self.max = self.max.max(other.max);
+        (self.min, self.max) = if self.count == 0 {
+            (other.min, other.max)
+        } else {
+            (self.min.min(other.min), self.max.max(other.max))
+        };
         self.sum += other.sum;
         self.count += other.count;
     }
 
     pub fn mean(&self) -> Option<f32> {
-        (self.count > 0).then(|| self.sum / self.count as f32)
+        (self.count > 0).then(|| self.sum / (self.count + self.unseen) as f32)
     }
 }
 
@@ -118,22 +128,18 @@ impl History {
     }
 
     pub fn record(&mut self, metric: Metric, reading: Reading) {
-        let reading = reading.and_then(|value| {
-            if value.is_finite() {
-                Ok(value)
-            } else {
-                Err(cause::NOT_FINITE)
-            }
-        });
+        let reading = reading.and_then(finite);
         self.causes[metric as usize] = reading.err();
-        if let Ok(value) = reading {
-            self.fill(metric, value);
+        match reading {
+            Ok(value) => self.fill(metric, Bucket::of(value)),
+            Err(cause::BELOW_CLOCK_RESOLUTION) => self.fill(metric, Bucket::UNSEEN),
+            Err(_) => {}
         }
     }
 
     pub fn count(&mut self, metric: Metric, events: u64) {
         self.causes[metric as usize] = None;
-        self.fill(metric, 0.0);
+        self.fill(metric, Bucket::of(0.0));
         let head = slot(self.head);
         self.series[metric as usize][head].add(&Bucket::of(events as f32));
     }
@@ -175,11 +181,11 @@ impl History {
         total
     }
 
-    fn fill(&mut self, metric: Metric, value: f32) {
+    fn fill(&mut self, metric: Metric, bucket: Bucket) {
         let (head, opened) = (self.head, self.opened.max(1));
         let series = &mut self.series[metric as usize];
         for index in head + 1 - opened..=head {
-            series[slot(index)].add(&Bucket::of(value));
+            series[slot(index)].add(&bucket);
         }
     }
 }

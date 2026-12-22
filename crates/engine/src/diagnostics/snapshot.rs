@@ -4,7 +4,7 @@ use playdqmj1_audio::{AudioRates, SynthesisLoad};
 use playdqmj1_gfx::SurfaceCounters;
 
 use crate::diagnostics::frame_times::FpsStats;
-use crate::diagnostics::measure::{Measure, Reading, cause};
+use crate::diagnostics::measure::{Measure, Reading, cause, finite, measured_ms, measured_percent};
 use crate::diagnostics::report::JsonObject;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,14 +136,9 @@ impl Fields {
     }
 
     fn fixed(self, key: &'static str, value: Reading, digits: usize) -> Self {
-        let value = value.and_then(|value| {
-            if value.is_finite() {
-                Ok(value)
-            } else {
-                Err(cause::NOT_FINITE)
-            }
-        });
-        self.measure(key, value, |json, value| json.fixed(key, value, digits))
+        self.measure(key, value.and_then(finite), |json, value| {
+            json.fixed(key, value, digits)
+        })
     }
 
     fn audio(self, s: &DebugSnapshot) -> Self {
@@ -166,16 +161,21 @@ impl Fields {
             .number("audio_missing_waves", audio.map(|a| a.missing_waves))
             .string("audio_output", Ok(s.audio_output))
             .number("audio_volume_percent", s.audio_volume_percent)
-            .fixed("audio_load_percent", load.map(|l| percent(l.mean_ppm)), 3)
+            .fixed(
+                "audio_load_percent",
+                load.and_then(|l| measured_percent(l.mean_ppm)),
+                4,
+            )
             .fixed(
                 "audio_load_max_percent",
-                load.map(|l| percent(l.max_ppm)),
-                3,
+                load.and_then(|l| measured_percent(l.max_ppm)),
+                4,
             )
             .fixed(
                 "audio_latency_ms",
-                s.audio_latency_us.map(|us| us as f32 / 1_000.0),
-                2,
+                s.audio_latency_us
+                    .and_then(|us| measured_ms(us as f32 / 1_000.0)),
+                3,
             )
             .fixed(
                 "audio_source_kbit_s",
@@ -203,10 +203,6 @@ impl Fields {
             .join(",");
         self.json.raw("unavailable", &format!("[{gaps}]")).finish()
     }
-}
-
-fn percent(ppm: u32) -> f32 {
-    ppm as f32 / 10_000.0
 }
 
 fn kilobits(bits: u64) -> f32 {
@@ -246,11 +242,7 @@ impl DebugSnapshot {
         .number("frame_pauses", Ok(self.frame_pauses))
         .string("gpu_backend", backend)
         .string("gpu_adapter", adapter)
-        .fixed(
-            "fps_instant",
-            fps.and_then(|f| f.instant.ok_or(cause::AFTER_PAUSE)),
-            2,
-        )
+        .fixed("fps_instant", fps.and_then(|f| f.instant), 2)
         .fixed("fps_min", fps.map(|f| f.min), 2)
         .fixed(
             "fps_one_percent_low",
@@ -262,7 +254,7 @@ impl DebugSnapshot {
             fps.and_then(|f| enough(f.point_one_percent_low)),
             2,
         )
-        .fixed("frame_jitter_ms", fps.and_then(|f| enough(f.jitter_ms)), 3)
+        .fixed("frame_jitter_ms", fps.and_then(|f| f.jitter_ms), 3)
         .number("frame_samples", fps.map(|f| f.samples))
         .fixed("cpu_ms", self.cpu_ms, 3)
         .string("cpu_scope", Ok(self.cpu_scope))

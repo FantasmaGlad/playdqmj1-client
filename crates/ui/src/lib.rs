@@ -1,6 +1,7 @@
 pub mod chart;
 pub mod debug_f3;
 pub mod f3_panel;
+pub mod figures;
 pub mod font;
 pub mod frontend;
 pub mod home;

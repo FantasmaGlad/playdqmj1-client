@@ -15,7 +15,10 @@ pub use history::{
     Metric, Readings,
 };
 pub use log::{EVENT_LOG_LEN, EventLog};
-pub use measure::{GpuReading, Measure, Reading, Shown, Words, cause};
+pub use measure::{
+    GpuReading, Measure, Reading, Shown, Words, cause, finite, in_mean, measured_ms,
+    measured_percent,
+};
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
 pub use snapshot::{
     AudioStats, DebugSnapshot, GpuMemoryStats, GpuReport, ModelStats, RomStats, SurfaceStats,

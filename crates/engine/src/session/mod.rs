@@ -18,7 +18,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings,
+    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, cause,
+    measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -100,7 +101,7 @@ pub struct Session {
     scene_revision: u32,
     steps: FrameSteps,
     pub frame_index: u64,
-    pub last_cpu_ms: f32,
+    pub cpu_ms: Reading,
     rendered: FrameStats,
     last_frame: FrameStats,
     pub audio_underruns: Option<u32>,
@@ -133,7 +134,7 @@ impl Session {
             scene_revision: 0,
             steps: FrameSteps::default(),
             frame_index: 0,
-            last_cpu_ms: 0.0,
+            cpu_ms: Err(cause::NO_FRAME),
             rendered: FrameStats::default(),
             last_frame: FrameStats::default(),
             audio_underruns: None,
@@ -231,7 +232,9 @@ impl Session {
     pub fn advance(&mut self, dt_ms: f32, cpu_ms: f32) -> FrameSteps {
         let first = self.frame_index == 0;
         self.frame_index = self.frame_index.saturating_add(1);
-        self.last_cpu_ms = cpu_ms;
+        if !first {
+            self.cpu_ms = measured_ms(cpu_ms);
+        }
         self.last_frame = self.rendered;
         self.progress_loading(SCAN_BYTES_PER_FRAME);
         let elapsed_ns = (f64::from(dt_ms.max(0.0)) * NANOS_PER_MS) as u64;
@@ -254,11 +257,15 @@ impl Session {
     }
 
     fn record_history(&mut self, dt_ms: f32, dropped: u64) {
-        self.frame_times.push(dt_ms);
+        let period = measured_ms(dt_ms);
+        match period {
+            Ok(ms) => self.frame_times.push(ms),
+            Err(cause) => self.frame_times.miss(cause),
+        }
         let readings = self.readings;
         let history = &mut self.history;
-        history.record(Metric::FramePeriod, Ok(dt_ms));
-        history.record(Metric::Cpu, Ok(self.last_cpu_ms));
+        history.record(Metric::FramePeriod, period);
+        history.record(Metric::Cpu, self.cpu_ms);
         history.record(Metric::Gpu, readings.gpu_ms);
         history.record(Metric::AudioLoad, readings.audio_load_percent);
         history.record(Metric::AudioRate, readings.audio_rate_kbit_s);
@@ -275,9 +282,9 @@ impl Session {
         self.rendered.overlay_triangles.is_some()
     }
 
-    pub const fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
+    pub fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
         self.rendered = stats;
-        self.readings.gpu_ms = gpu_ms;
+        self.readings.gpu_ms = gpu_ms.and_then(measured_ms);
     }
 
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {

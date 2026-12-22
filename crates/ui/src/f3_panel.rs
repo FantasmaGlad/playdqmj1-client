@@ -1,8 +1,9 @@
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
-    Reading, Shown, SynthesisLoad, Words, cause,
+    Reading, Shown, SynthesisLoad, Words, measured_ms, measured_percent,
 };
 
+use crate::figures::Hundredths;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{MUTED, PANEL, TEXT};
 use crate::text_flow::TextFlow;
@@ -10,7 +11,6 @@ use crate::text_flow::TextFlow;
 pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
 const MIB: f64 = 1_048_576.0;
-const PPM: f32 = 10_000.0;
 
 pub fn draw_panel(
     painter: &mut Painter,
@@ -66,9 +66,7 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 }
 
 fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
-    let instant = fps.instant.ok_or(cause::AFTER_PAUSE);
-    let jitter = fps.jitter_ms.ok_or(cause::NOT_ENOUGH_FRAMES);
-    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&instant)))
+    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&fps.instant)))
         .item(TEXT, format_args!("min {:.0}", fps.min));
     tail_low(flow, "1%", fps.one_percent_low, ONE_PERCENT_SAMPLES);
     tail_low(
@@ -77,8 +75,11 @@ fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
         fps.point_one_percent_low,
         POINT_ONE_PERCENT_SAMPLES,
     );
-    flow.item(TEXT, format_args!("jitter {}", Milliseconds(&jitter)))
-        .item(TEXT, format_args!("{} frames", fps.samples));
+    flow.item(
+        TEXT,
+        format_args!("jitter {}", Milliseconds(&fps.jitter_ms)),
+    )
+    .item(TEXT, format_args!("{} frames", fps.samples));
 }
 
 fn tail_low(flow: &mut TextFlow<'_>, name: &str, low: Option<f32>, required: usize) {
@@ -150,9 +151,13 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     flow.line()
         .item(TEXT, format_args!("Audio {}", Words(s.audio_output)))
         .item(TEXT, format_args!("volume {}%", Shown(volume)));
-    let load = |ppm: fn(&SynthesisLoad) -> u32| map(&s.audio_load, |l| ppm(l) as f32 / PPM);
+    let load = |ppm: fn(SynthesisLoad) -> u32| {
+        let percent = s.audio_load.and_then(|l| measured_percent(ppm(l)));
+        percent.map(Hundredths)
+    };
     let (mean, peak) = (load(|l| l.mean_ppm), load(|l| l.max_ppm));
-    let latency = map(&s.audio_latency_us, |us| *us as f32 / 1_000.0);
+    let latency = s.audio_latency_us;
+    let latency = latency.and_then(|us| measured_ms(us as f32 / 1_000.0));
     match &s.audio_rates {
         Ok(rates) => flow
             .item(
@@ -165,8 +170,8 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             ),
         Err(cause) => flow.item(TEXT, format_args!("rate n/a ({})", Words(cause))),
     };
-    flow.item(TEXT, format_args!("load {:.2}%", Shown(&mean)))
-        .item(TEXT, format_args!("peak {:.2}%", Shown(&peak)))
+    flow.item(TEXT, format_args!("load {}%", Shown(&mean)))
+        .item(TEXT, format_args!("peak {}%", Shown(&peak)))
         .item(TEXT, format_args!("latency {}", Milliseconds(&latency)));
     let Ok(audio) = &s.audio else {
         return;
@@ -225,7 +230,7 @@ struct Milliseconds<'a>(&'a Reading);
 impl core::fmt::Display for Milliseconds<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.0 {
-            Ok(ms) => write!(f, "{ms:.2} ms"),
+            Ok(ms) => write!(f, "{} ms", Hundredths(*ms)),
             Err(_) => write!(f, "{}", Shown(self.0)),
         }
     }

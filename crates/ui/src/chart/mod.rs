@@ -2,13 +2,12 @@ pub mod axis;
 pub mod layout;
 pub mod plot;
 
-use core::fmt;
-
 use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric, Words, cause};
 
 use crate::chart::axis::{Axis, AxisScale};
 use crate::chart::layout::{ChartArea, ChartsLayout};
 use crate::chart::plot::Plot;
+use crate::figures::Rounded;
 use crate::painter::{Painter, Rect, Rgba, pixels};
 use crate::palette::{MUTED, PANEL, SERIES, TEXT};
 
@@ -309,18 +308,5 @@ fn unavailable(painter: &mut Painter, area: Rect, cause: &str) {
         );
         painter.print(origin, columns, MUTED, format_args!("{word}"));
         column += length + 1;
-    }
-}
-
-struct Rounded(f32);
-
-impl fmt::Display for Rounded {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let digits = match self.0 {
-            v if v.fract() == 0.0 || v >= 100.0 => 0,
-            v if v >= 10.0 => 1,
-            _ => 2,
-        };
-        write!(f, "{:.digits$}", self.0)
     }
 }

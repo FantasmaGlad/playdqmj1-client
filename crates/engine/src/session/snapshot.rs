@@ -3,6 +3,7 @@ use playdqmj1_audio::{MasterVolume, MeasureGap};
 use crate::BUILD_VERSION;
 use crate::diagnostics::{
     AudioStats, DebugSnapshot, GpuReport, Measure, ModelStats, Reading, SurfaceStats, cause,
+    measured_ms,
 };
 use crate::session::Session;
 
@@ -28,7 +29,7 @@ impl PlatformReport {
 
     pub fn gpu_ms(&self) -> Reading {
         let gpu = self.gpu.as_ref().ok_or(cause::NO_SURFACE)?;
-        gpu.gpu_ms.ok_or(gpu.timing)
+        gpu.gpu_ms.ok_or(gpu.timing).and_then(measured_ms)
     }
 }
 
@@ -49,7 +50,7 @@ impl Session {
             rom_region: self.rom.region.unwrap_or(NO_REGION),
             rom: self.rom_stats().ok_or(cause::NO_ROM),
             fps: self.frame_times.fps_stats().ok_or(cause::NO_FRAME),
-            cpu_ms: self.cpu_ms(),
+            cpu_ms: self.cpu_ms,
             cpu_scope: platform.cpu_scope,
             gpu_ms,
             gpu_timing: gpu.as_ref().map_or(cause::NO_SURFACE, |g| g.timing),
@@ -90,16 +91,6 @@ impl Session {
             .checked_sub(1)
             .filter(|index| *index > 0)
             .ok_or(cause::NO_FRAME)
-    }
-
-    fn cpu_ms(&self) -> Reading {
-        if self.last_cpu_ms > 0.0 {
-            Ok(self.last_cpu_ms)
-        } else {
-            Err(self
-                .measured_frame()
-                .map_or_else(|cause| cause, |_| cause::BELOW_CLOCK_RESOLUTION))
-        }
     }
 
     fn presented(&self) -> Measure<u32> {
