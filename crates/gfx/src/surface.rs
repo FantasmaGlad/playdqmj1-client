@@ -31,6 +31,7 @@ pub struct WindowSurface {
     config: wgpu::SurfaceConfiguration,
     depth: DepthTarget,
     stale: bool,
+    empty: bool,
     pub counters: SurfaceCounters,
 }
 
@@ -87,6 +88,7 @@ impl WindowSurface {
             config,
             depth,
             stale: false,
+            empty: width == 0 || height == 0,
             counters: SurfaceCounters::default(),
         })
     }
@@ -104,7 +106,10 @@ impl WindowSurface {
     }
 
     pub fn resize(&mut self, ctx: &GpuContext, width: u32, height: u32) {
-        let (width, height) = (width.max(1), height.max(1));
+        self.empty = width == 0 || height == 0;
+        if self.empty {
+            return;
+        }
         if (self.config.width, self.config.height) == (width, height) {
             return;
         }
@@ -126,6 +131,9 @@ impl WindowSurface {
         &mut self,
         ctx: &GpuContext,
     ) -> Result<Option<wgpu::SurfaceTexture>, SurfaceError> {
+        if self.empty {
+            return Ok(None);
+        }
         if self.stale {
             self.reconfigure(ctx);
         }

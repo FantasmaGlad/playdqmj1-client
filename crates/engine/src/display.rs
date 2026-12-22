@@ -43,6 +43,7 @@ pub struct Display {
     views: Vec<ScreenView>,
     unlocked: bool,
     scene_revision: Option<u32>,
+    events: Vec<String>,
 }
 
 impl Display {
@@ -67,6 +68,7 @@ impl Display {
             views: Vec::with_capacity(2),
             unlocked,
             scene_revision: None,
+            events: Vec::new(),
         })
     }
 
@@ -199,6 +201,11 @@ impl Display {
         };
         self.renderer
             .render(surface, &frame, window == Window::Main)
+    }
+
+    pub fn take_events(&mut self) -> Vec<String> {
+        self.renderer.ctx.errors.drain(&mut self.events);
+        core::mem::take(&mut self.events)
     }
 
     pub fn report(&self) -> GpuReport {

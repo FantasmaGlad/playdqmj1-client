@@ -12,13 +12,16 @@ pub struct ViewportRect {
 }
 
 impl ViewportRect {
-    pub const fn full(width: u32, height: u32) -> Self {
-        Self {
-            x: 0,
-            y: 0,
+    const fn at(x: u32, y: u32, width: u32, height: u32) -> Option<Self> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        Some(Self {
+            x,
+            y,
             width,
             height,
-        }
+        })
     }
 }
 
@@ -28,66 +31,60 @@ pub enum Window {
     Secondary,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl Window {
+    pub const ALL: [Self; 2] = [Self::Main, Self::Secondary];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScreenLayout {
     pub top: Option<ViewportRect>,
     pub bottom: Option<ViewportRect>,
 }
 
 pub fn screen_layout(mode: DisplayMode, window: Window, width: u32, height: u32) -> ScreenLayout {
-    let (w, h) = (width.max(1), height.max(1));
     match (mode, window) {
         (DisplayMode::Adaptive | DisplayMode::DualWindow, Window::Main) => ScreenLayout {
-            top: Some(ViewportRect::full(w, h)),
+            top: ViewportRect::at(0, 0, width, height),
             bottom: None,
         },
         (DisplayMode::DualWindow, Window::Secondary) => ScreenLayout {
             top: None,
-            bottom: Some(ViewportRect::full(w, h)),
+            bottom: ViewportRect::at(0, 0, width, height),
         },
-        (DisplayMode::ClassicDs, Window::Main) => classic(w, h),
+        (DisplayMode::ClassicDs, Window::Main) => stacked(width, height),
         (DisplayMode::SplitScreen, Window::Main) => {
-            let half = (w / 2).max(1);
+            let half = width / 2;
             ScreenLayout {
-                top: Some(ViewportRect {
-                    x: 0,
-                    y: 0,
-                    width: half,
-                    height: h,
-                }),
-                bottom: Some(ViewportRect {
-                    x: half,
-                    y: 0,
-                    width: (w - half).max(1),
-                    height: h,
-                }),
+                top: ViewportRect::at(0, 0, half, height),
+                bottom: ViewportRect::at(half, 0, width - half, height),
             }
         }
-        (_, Window::Secondary) => ScreenLayout {
-            top: None,
-            bottom: None,
-        },
+        (_, Window::Secondary) => ScreenLayout::default(),
     }
 }
 
-fn classic(w: u32, h: u32) -> ScreenLayout {
-    let scale = (w / DS_SCREEN_WIDTH).min(h / (DS_SCREEN_HEIGHT * 2)).max(1);
-    let screen_w = (DS_SCREEN_WIDTH * scale).min(w);
-    let screen_h = (DS_SCREEN_HEIGHT * scale).min((h / 2).max(1));
-    let x = (w - screen_w) / 2;
-    let y = h.saturating_sub(screen_h * 2) / 2;
+fn stacked(width: u32, height: u32) -> ScreenLayout {
+    let (screen_width, screen_height) = ds_fit(width, height / 2);
+    let x = (width - screen_width) / 2;
+    let y = (height - screen_height * 2) / 2;
     ScreenLayout {
-        top: Some(ViewportRect {
-            x,
-            y,
-            width: screen_w,
-            height: screen_h,
-        }),
-        bottom: Some(ViewportRect {
-            x,
-            y: y + screen_h,
-            width: screen_w,
-            height: screen_h,
-        }),
+        top: ViewportRect::at(x, y, screen_width, screen_height),
+        bottom: ViewportRect::at(x, y + screen_height, screen_width, screen_height),
+    }
+}
+
+fn ds_fit(width: u32, height: u32) -> (u32, u32) {
+    let scale = (width / DS_SCREEN_WIDTH).min(height / DS_SCREEN_HEIGHT);
+    if scale > 0 {
+        return (DS_SCREEN_WIDTH * scale, DS_SCREEN_HEIGHT * scale);
+    }
+    if width == 0 || height == 0 {
+        return (0, 0);
+    }
+    let fitted_height = (width * DS_SCREEN_HEIGHT / DS_SCREEN_WIDTH).max(1);
+    if fitted_height <= height {
+        (width, fitted_height)
+    } else {
+        ((height * DS_SCREEN_WIDTH / DS_SCREEN_HEIGHT).max(1), height)
     }
 }

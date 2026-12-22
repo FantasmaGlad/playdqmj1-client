@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod context;
+pub mod errors;
 pub mod gpu_model;
 pub mod math;
 pub mod model;
@@ -10,7 +11,8 @@ pub mod timing;
 
 pub use bytemuck;
 pub use camera::Camera;
-pub use context::{AdapterSummary, ContextError, GpuContext};
+pub use context::{AdapterChoice, AdapterSummary, ContextError, GpuContext};
+pub use errors::ErrorQueue;
 pub use gpu_model::{DrawStats, GpuModel};
 pub use math::{Mat4, Vec3};
 pub use model::{

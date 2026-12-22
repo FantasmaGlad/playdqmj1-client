@@ -1,10 +1,19 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::errors::ErrorQueue;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterSummary {
     pub name: String,
     pub backend: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdapterChoice {
+    #[default]
+    Fastest,
+    Software,
 }
 
 #[derive(Debug)]
@@ -14,6 +23,7 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub summary: AdapterSummary,
+    pub errors: ErrorQueue,
     lost: Arc<AtomicBool>,
 }
 
@@ -43,11 +53,19 @@ impl GpuContext {
         instance: wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Result<Self, ContextError> {
+        Self::request_adapter(instance, compatible_surface, AdapterChoice::Fastest).await
+    }
+
+    pub async fn request_adapter(
+        instance: wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+        choice: AdapterChoice,
+    ) -> Result<Self, ContextError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface,
-                force_fallback_adapter: false,
+                force_fallback_adapter: choice == AdapterChoice::Software,
                 apply_limit_buckets: false,
             })
             .await
@@ -70,6 +88,11 @@ impl GpuContext {
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+        let errors = ErrorQueue::default();
+        let uncaptured = errors.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            uncaptured.push(format!("gpu error: {error}"));
+        }));
         Ok(Self {
             instance,
             adapter,
@@ -79,6 +102,7 @@ impl GpuContext {
                 name: info.name,
                 backend: format!("{:?}", info.backend),
             },
+            errors,
             lost,
         })
     }

@@ -2,7 +2,7 @@ use playdqmj1_audio::AudioCommand;
 use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
 use playdqmj1_engine::{
     DisplayMode, DsClock, MasterVolume, QualityPreset, Session, SettingChange, SettingKind,
-    Settings, VsyncMode, Window, screen_layout,
+    Settings, ViewportRect, VsyncMode, Window, screen_layout,
 };
 
 #[test]
@@ -128,5 +128,51 @@ fn layouts_place_both_screens_in_one_surface_or_across_windows() -> Result<(), S
     assert!(dual_second.top.is_none() && dual_second.bottom.is_some());
     let idle = screen_layout(DisplayMode::Adaptive, Window::Secondary, 10, 10);
     assert!(idle.top.is_none() && idle.bottom.is_none());
+    Ok(())
+}
+
+fn is_inside(rect: ViewportRect, width: u32, height: u32) -> bool {
+    rect.width > 0
+        && rect.height > 0
+        && rect.x + rect.width <= width
+        && rect.y + rect.height <= height
+}
+
+fn overlaps(a: ViewportRect, b: ViewportRect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+#[test]
+fn every_screen_stays_inside_every_surface_from_nothing_to_600_pixels() {
+    for (width, height) in (0..=600u32).flat_map(|w| (0..=600u32).map(move |h| (w, h))) {
+        for mode in DisplayMode::ALL {
+            for window in Window::ALL {
+                let layout = screen_layout(mode, window, width, height);
+                let case = (mode, window, width, height);
+                for rect in [layout.top, layout.bottom].into_iter().flatten() {
+                    assert!(is_inside(rect, width, height), "{case:?} {rect:?}");
+                }
+                if let (Some(top), Some(bottom)) = (layout.top, layout.bottom) {
+                    assert!(!overlaps(top, bottom), "{case:?} {layout:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stacked_screens_keep_the_ds_shape_when_the_surface_is_smaller() -> Result<(), String> {
+    for (width, height, expected) in [
+        (256, 384, (256, 192)),
+        (200, 1_000, (200, 150)),
+        (1_000, 200, (133, 100)),
+        (1_080, 2_340, (1_024, 768)),
+        (1, 2, (1, 1)),
+    ] {
+        let layout = screen_layout(DisplayMode::ClassicDs, Window::Main, width, height);
+        let (top, bottom) = (layout.top.ok_or("top")?, layout.bottom.ok_or("bottom")?);
+        assert_eq!((top.width, top.height), expected, "{width}x{height}");
+        assert_eq!((bottom.width, bottom.height), expected, "{width}x{height}");
+    }
     Ok(())
 }

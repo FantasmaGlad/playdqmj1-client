@@ -117,6 +117,9 @@ impl Frontend {
         let size = display.size(Window::Main).unwrap_or((1, 1));
         self.begin_frame(timing, size, || platform(display));
         let result = display.render(&self.session, self.overlay.quads());
+        for event in display.take_events() {
+            self.session.log.push(event);
+        }
         let stats = result.as_ref().map_or_default(|frame| frame.stats);
         let renderer = &display.renderer;
         let gpu_ms = renderer.gpu_ms().ok_or(renderer.timing_state().id());
