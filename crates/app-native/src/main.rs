@@ -1,6 +1,7 @@
 mod app;
 mod audio_out;
 mod cli;
+mod clipboard;
 mod config_dir;
 mod keys;
 mod preferences;

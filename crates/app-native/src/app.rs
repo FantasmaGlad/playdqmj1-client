@@ -20,6 +20,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::audio_out::AudioOutput;
+use crate::clipboard::Clipboard;
 use crate::keys::map_key;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
 use crate::window::{main_attributes, remember_geometry};
@@ -51,6 +52,7 @@ pub struct NativeApp {
     pending_rom: Option<PathBuf>,
     fullscreen: bool,
     storage: Storage,
+    clipboard: Clipboard,
     events: EventLoopProxy<AppEvent>,
     reader: RomReader,
     choosing: bool,
@@ -79,6 +81,7 @@ impl NativeApp {
             pending_rom: rom.or(last_rom),
             fullscreen: fullscreen || storage.preferences.fullscreen,
             storage,
+            clipboard: Clipboard::default(),
             events,
             reader: RomReader::default(),
             choosing: false,
@@ -213,8 +216,9 @@ impl NativeApp {
             Some(UiEvent::OpenRom) => self.choose_rom(),
             Some(UiEvent::CopySnapshot) => {
                 let snapshot = self.snapshot_json();
-                println!("{snapshot}");
-                self.frontend.session.log.push("snapshot written to stdout");
+                let dir = self.storage.dir.as_ref();
+                let line = self.clipboard.deliver(&snapshot, dir);
+                self.frontend.session.log.push(line);
             }
             Some(UiEvent::SettingChanged(_)) | None => {}
         }

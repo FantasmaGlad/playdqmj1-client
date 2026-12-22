@@ -11,6 +11,7 @@ const SETTINGS_FILE: &str = "settings.conf";
 #[derive(Debug)]
 pub(super) struct Storage {
     pub(super) preferences: Preferences,
+    pub(super) dir: Option<ConfigDir>,
     saved: String,
     saver: Option<Saver>,
 }
@@ -33,6 +34,7 @@ impl Storage {
             });
         let preferences = Preferences::restore(&text.unwrap_or_default(), session);
         let mut storage = Self::unsaved(preferences, session);
+        storage.dir = Some(dir.clone());
         match Saver::start(dir, SETTINGS_FILE, QUIET) {
             Ok(saver) => storage.saver = Some(saver),
             Err(err) => session.log.push(format!("settings not kept: {err}")),
@@ -44,6 +46,7 @@ impl Storage {
         Self {
             saved: preferences.to_text(session),
             preferences,
+            dir: None,
             saver: None,
         }
     }
