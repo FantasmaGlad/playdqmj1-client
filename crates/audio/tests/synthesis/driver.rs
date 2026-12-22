@@ -94,10 +94,34 @@ fn a_sequence_that_never_waits_is_stopped_and_counted() -> Result<(), String> {
         assert_eq!(tally.halted_sequences, 1);
     }
     let longest = usize::try_from(FETCHES_PER_TICK).map_err(|e| e.to_string())?;
-    for (padding, halted) in [(longest - 3, 0), (longest - 2, 1)] {
-        let bytecode = [&vec![0x90; padding][..], &[0x80, 9]].concat();
-        let (active, tally) = tally_after_a_tick(&bytecode)?;
-        assert_eq!((active, tally.halted_sequences), (true, halted));
+    for (padding, expected) in [(longest - 2, (true, 0)), (longest - 1, (false, 1))] {
+        let (active, tally) = tally_after_a_tick(&waits_after(padding))?;
+        assert_eq!((active, tally.halted_sequences), expected);
+    }
+    Ok(())
+}
+
+fn waits_after(padding: usize) -> Vec<u8> {
+    [&vec![0x90; padding][..], &[0x80, 9]].concat()
+}
+
+#[test]
+fn the_players_share_the_reading_time_of_a_tick() -> Result<(), String> {
+    let half = usize::try_from(FETCHES_PER_TICK / 2).map_err(|e| e.to_string())?;
+    for (padding, expected) in [(half - 2, (true, true, 0)), (half - 1, (true, false, 1))] {
+        let mut bench = Bench::default();
+        for player in 0..2 {
+            let setup = Setup {
+                slot: 0,
+                voices: 0,
+                priority: 64,
+            };
+            bench.play(player, held_square(&waits_after(padding))?, setup, 0)?;
+        }
+        bench.advance(1);
+        let driver = bench.driver();
+        let halted = driver.tally().halted_sequences;
+        assert_eq!((driver.is_active(0), driver.is_active(1), halted), expected);
     }
     Ok(())
 }

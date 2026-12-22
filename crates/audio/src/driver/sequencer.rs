@@ -36,6 +36,7 @@ pub struct Tally {
 pub struct Shared {
     pub random: Random,
     pub variables: [i16; 16],
+    pub fetches: u32,
     pub tally: Tally,
 }
 
@@ -44,6 +45,7 @@ impl Shared {
         Self {
             random: Random::new(),
             variables: [-1; 16],
+            fetches: 0,
             tally: Tally {
                 missed_notes: 0,
                 missing_waves: 0,
@@ -67,7 +69,7 @@ pub struct Sequencer<'a> {
     pub shared: &'a mut Shared,
     pub sequence: &'a PreparedSequence,
     pub rank: usize,
-    pub fetches: u32,
+    pub starved: bool,
 }
 
 impl Sequencer<'_> {
@@ -81,7 +83,7 @@ impl Sequencer<'_> {
             }
         }
         self.player.counter = self.player.counter.wrapping_add(self.player.tempo);
-        if self.fetches == 0 {
+        if self.starved {
             count(&mut self.shared.tally.halted_sequences);
         }
     }
@@ -123,7 +125,11 @@ impl Sequencer<'_> {
     }
 
     pub(super) fn fetch(&mut self, index: usize) -> Option<u8> {
-        self.fetches = self.fetches.checked_sub(1)?;
+        let Some(left) = self.shared.fetches.checked_sub(1) else {
+            self.starved = true;
+            return None;
+        };
+        self.shared.fetches = left;
         let track = &mut self.tracks[index];
         let cursor = track.cursor?;
         let byte = self.sequence.bytecode().get(cursor).copied()?;

@@ -122,6 +122,7 @@ impl Driver {
     pub fn tick(&mut self, sounds: &Sounds, probe: &mut impl FnMut(RegisterWrite)) {
         self.registers.elapse_tick();
         self.voices.write_registers(&mut self.registers, probe);
+        self.shared.fetches = FETCHES_PER_TICK;
         for rank in 0..PLAYERS {
             self.run_player(rank, sounds);
         }
@@ -146,7 +147,7 @@ impl Driver {
                 shared: &mut self.shared,
                 sequence,
                 rank,
-                fetches: FETCHES_PER_TICK,
+                starved: false,
             };
             sequencer.run_tick();
         }
