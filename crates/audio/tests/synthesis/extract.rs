@@ -1,6 +1,11 @@
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
-use playdqmj1_audio::{AudioCommand, AudioPlayer, ExtractError, PreparedSequence};
+use playdqmj1_audio::{
+    AudioCommand, AudioPlayer, ExtractError, PreparedSequence, SequenceExtraction,
+};
+use playdqmj1_core::formats::audio::SdatIndex;
 
 use crate::archive::{Patch, Place, Wave, pack, sbnk, sdat, sdat_with_bank, sseq, swar};
 use crate::{
@@ -224,5 +229,33 @@ fn damaged_payloads_are_refused_or_play_without_a_panic() -> Result<(), ExtractE
         }
     }
     assert!(refused > 0);
+    Ok(())
+}
+
+#[test]
+fn a_sequence_extracted_wave_by_wave_has_the_same_bytes() -> Result<(), String> {
+    let waves = [
+        pcm16(&[1, 2, 3, 4]),
+        wave(PCM16, 40, vec![0; 8]),
+        wave(ADPCM, 1, vec![7; 12]),
+        pcm16(&[9; 40]),
+    ];
+    let patches = [3, 0, 1, 2, 9, 0].map(playing);
+    let archive = sdat(&held_note(BASE_KEY), &patches, &waves);
+    let whole = extract(&archive, 0).map_err(|err| err.to_string())?;
+    let index = SdatIndex::parse(&archive, archive.len()).map_err(|err| err.to_string())?;
+    let read = |range: Range<usize>| archive.get(range).map(Cow::Borrowed);
+    let mut extraction =
+        SequenceExtraction::start(&index, 0, read).map_err(|err| err.to_string())?;
+    let mut steps = 0;
+    while !extraction.is_complete() {
+        extraction.add_next_wave(&index, read);
+        steps += 1;
+    }
+    assert_eq!(steps, 5);
+    extraction.add_next_wave(&index, read);
+    let extracted = extraction.finish().map_err(|err| err.to_string())?;
+    assert_eq!(extracted.rejected_waves(), 1);
+    assert_eq!(extracted.into_bytes(), whole.into_bytes());
     Ok(())
 }

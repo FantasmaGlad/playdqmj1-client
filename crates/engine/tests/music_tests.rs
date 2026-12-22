@@ -3,8 +3,8 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use playdqmj1_audio::AudioCommand;
-use playdqmj1_engine::{RomSource, SequenceJob, Session};
+use playdqmj1_audio::{AudioCommand, PreparedSequence};
+use playdqmj1_engine::{RomSource, SequenceJob, SequenceStep, Session};
 
 const LARGEST_STEP: usize = 1 << 20;
 
@@ -127,5 +127,66 @@ fn a_refused_music_leaves_the_one_that_plays_and_says_so() -> Result<(), String>
     session.finish_sequence(refused.ticket().refused("no thread"));
     assert_eq!(session.sequence_index(), Some(0));
     assert_eq!(played(&mut session), []);
+    Ok(())
+}
+
+fn digest(session: &mut Session) -> u64 {
+    let commands = core::iter::from_fn(|| session.next_audio_command());
+    let bytes = commands.flat_map(|command| match command {
+        AudioCommand::Play(sequence) => PreparedSequence::clone(&sequence).into_bytes(),
+        _ => Vec::new(),
+    });
+    bytes.fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
+    })
+}
+
+#[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
+fn every_music_of_the_rom_keeps_its_bytes() -> Result<(), String> {
+    let (mut session, reads) = session()?;
+    played(&mut session);
+    let mut all = 0u64;
+    for index in 0..session.sequences().len() {
+        assert!(session.select_sequence(index));
+        let (job, _) = job(&mut session, &reads)?;
+        session.finish_sequence(job.run());
+        all = all.rotate_left(7) ^ digest(&mut session);
+    }
+    assert_eq!(all, 0x4298_C71B_C216_C5F9);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
+fn a_music_prepared_step_by_step_decodes_one_wave_at_a_time() -> Result<(), String> {
+    let (mut session, reads) = session()?;
+    let mut most = 0;
+    for index in 0..session.sequences().len() {
+        assert!(session.select_sequence(index));
+        let (mut job, _) = job(&mut session, &reads)?;
+        let ticket = job.ticket();
+        let mut steps = 0;
+        let result = loop {
+            steps += 1;
+            match job.step() {
+                SequenceStep::Working(next) => job = next,
+                SequenceStep::Ready(result) => break result,
+            }
+        };
+        played(&mut session);
+        assert!(session.is_awaited(ticket));
+        session.finish_sequence(result);
+        let commands = core::iter::from_fn(|| session.next_audio_command());
+        let waves = commands.filter_map(|command| match command {
+            AudioCommand::Play(sequence) => Some((0..).map_while(|w| sequence.wave(w)).count()),
+            _ => None,
+        });
+        assert_eq!(waves.sum::<usize>() + 2, steps, "{index}");
+        most = most.max(steps);
+        assert!(session.select_sequence(index));
+        assert!(!session.is_awaited(ticket));
+    }
+    assert_eq!(most, 41);
     Ok(())
 }

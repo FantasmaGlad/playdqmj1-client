@@ -4,7 +4,7 @@ mod preferences;
 mod rom;
 mod snapshot;
 
-pub use music::{SequenceJob, SequenceResult, SequenceTicket};
+pub use music::{SequenceJob, SequenceResult, SequenceStep, SequenceTicket};
 pub use preferences::{MAX_PREFERENCES_BYTES, preference_pairs};
 pub use rom::{RomProgress, RomStage, RomSummary};
 

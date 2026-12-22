@@ -2,7 +2,7 @@ mod sequence;
 mod stream;
 mod strm;
 
-pub use sequence::extract_sequence;
+pub use sequence::{SequenceExtraction, extract_sequence};
 pub use stream::extract_stream;
 
 use alloc::borrow::Cow;

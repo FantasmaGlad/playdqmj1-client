@@ -10,7 +10,7 @@ use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
     BUILD_VERSION, Cadence, Display, DisplayConfig, Key, KeyPress, PlatformReport, ScreenRate,
-    SequenceJob, Session, SettingChange, Stopwatch, VsyncMode, Window,
+    SequenceJob, SequenceStep, Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{Frontend, UiEvent};
@@ -359,9 +359,14 @@ impl PlayDqmj1Session {
     }
 
     fn prepare_music(&mut self) {
-        match self.music.take() {
-            Some(job) => self.session().finish_sequence(job.run()),
-            None => self.music = self.session().progress_sequence(),
+        let job = self.music.take();
+        let session = &mut self.frontend.session;
+        match job.filter(|job| session.is_awaited(job.ticket())) {
+            Some(job) => match job.step() {
+                SequenceStep::Working(job) => self.music = Some(job),
+                SequenceStep::Ready(result) => session.finish_sequence(result),
+            },
+            None => self.music = session.progress_sequence(),
         }
     }
 

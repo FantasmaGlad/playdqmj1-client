@@ -19,7 +19,7 @@ pub mod timeline;
 pub mod volume;
 
 pub use command::AudioCommand;
-pub use extract::{ExtractError, extract_sequence, extract_stream};
+pub use extract::{ExtractError, SequenceExtraction, extract_sequence, extract_stream};
 pub use memory::CommandMemory;
 pub use output::{
     LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport, OutputState, Recovery,

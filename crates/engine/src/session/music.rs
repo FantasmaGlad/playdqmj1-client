@@ -3,7 +3,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use playdqmj1_audio::{AudioCommand, ExtractError, PreparedSequence, extract_sequence};
+use playdqmj1_audio::{AudioCommand, ExtractError, PreparedSequence, SequenceExtraction};
 use playdqmj1_core::formats::audio::{SDAT_HEADER_LEN, SdatIndex};
 
 use super::Session;
@@ -81,6 +81,13 @@ pub struct SequenceJob {
     sounds: Arc<SoundArchive>,
     wanted: Vec<Range<usize>>,
     copied: Vec<(Range<usize>, Vec<u8>)>,
+    extraction: Option<SequenceExtraction>,
+}
+
+#[derive(Debug)]
+pub enum SequenceStep {
+    Working(SequenceJob),
+    Ready(SequenceResult),
 }
 
 impl fmt::Debug for SequenceJob {
@@ -120,7 +127,39 @@ impl SequenceJob {
     }
 
     pub fn run(self) -> SequenceResult {
-        let prepared = extract_sequence(&self.sounds.index, self.id, |range| self.read(&range));
+        let mut job = self;
+        loop {
+            match job.step() {
+                SequenceStep::Working(next) => job = next,
+                SequenceStep::Ready(result) => return result,
+            }
+        }
+    }
+
+    pub fn step(mut self) -> SequenceStep {
+        let extraction = self.extraction.take();
+        let index = &self.sounds.index;
+        let read = |range: Range<usize>| self.read(&range);
+        let extraction = match extraction {
+            None => SequenceExtraction::start(index, self.id, read),
+            Some(extraction) if extraction.is_complete() => {
+                return SequenceStep::Ready(self.done(extraction.finish()));
+            }
+            Some(mut extraction) => {
+                extraction.add_next_wave(index, read);
+                Ok(extraction)
+            }
+        };
+        match extraction {
+            Ok(extraction) => SequenceStep::Working(Self {
+                extraction: Some(extraction),
+                ..self
+            }),
+            Err(err) => SequenceStep::Ready(self.done(Err(err))),
+        }
+    }
+
+    fn done(&self, prepared: Result<PreparedSequence, ExtractError>) -> SequenceResult {
         SequenceResult {
             ticket: self.ticket,
             id: self.id,
@@ -201,6 +240,7 @@ impl Session {
             id,
             wanted: sounds.files_of(id),
             copied: Vec::new(),
+            extraction: None,
             sounds: Arc::clone(sounds),
         });
         true
@@ -211,6 +251,10 @@ impl Session {
         let job = self.music.job.as_mut()?;
         job.copy_some(store);
         self.music.job.take_if(|job| job.wanted.is_empty())
+    }
+
+    pub const fn is_awaited(&self, ticket: SequenceTicket) -> bool {
+        ticket.ticket == self.music.ticket
     }
 
     pub fn finish_sequence(&mut self, result: SequenceResult) {

@@ -47,7 +47,7 @@ pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
 pub use screen_rate::ScreenRate;
 pub use session::{
     ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, SequenceJob, SequenceResult,
-    SequenceTicket, Session, SessionError,
+    SequenceStep, SequenceTicket, Session, SessionError,
 };
 pub use settings::{
     DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, ValueId, VsyncMode,
