@@ -6,6 +6,7 @@ pub mod measure;
 pub mod platform;
 pub mod report;
 pub mod snapshot;
+pub mod units;
 
 pub use playdqmj1_audio::{AudioRates, OutputReport, OutputState, SynthesisLoad};
 
@@ -25,3 +26,4 @@ pub use measure::{
 pub use platform::{GpuMemoryStats, GpuReport, PlatformReport, SurfaceStats};
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
 pub use snapshot::{AudioStats, DebugSnapshot, ModelStats, RomStats};
+pub use units::{kilobits, mebibytes};

@@ -1,5 +1,6 @@
 use crate::painter::{GLYPH_ADVANCE, LINE_ADVANCE, Rect, pixels};
 
+pub const ROWS_PER_SCALE: u32 = 540;
 const PADDING: i32 = 10;
 const LEAST_LEFT_PADDING: i32 = 4;
 
@@ -9,7 +10,7 @@ pub struct GridSize {
     pub columns: usize,
     pub max_columns: usize,
     pub lines: usize,
-    pub rows_per_scale: i32,
+    pub rows_per_scale: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,7 @@ impl PanelGrid {
     pub fn centered(surface: (u32, u32), size: GridSize) -> Self {
         let (surface_width, surface_height) = (pixels(surface.0), pixels(surface.1));
         let (text_width, lines) = (pixels(size.columns) * GLYPH_ADVANCE, pixels(size.lines));
-        let scale = (surface_height / size.rows_per_scale)
+        let scale = pixels(surface.1 / size.rows_per_scale)
             .min(surface_height / (lines * LINE_ADVANCE + PADDING * 2))
             .min(surface_width / (text_width + PADDING * 2))
             .max(1);

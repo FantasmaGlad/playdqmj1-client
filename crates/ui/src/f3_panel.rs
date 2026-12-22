@@ -2,7 +2,7 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
-    Reading, Shown, Words,
+    Reading, Shown, Words, kilobits, mebibytes,
 };
 
 use crate::figures::Hundredths;
@@ -12,7 +12,6 @@ use crate::text_flow::TextFlow;
 
 pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
-const MIB: f32 = 1_048_576.0;
 
 pub fn draw_panel(
     painter: &mut Painter,
@@ -175,15 +174,12 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     let mean = s.mean_load_percent().map(Hundredths);
     let peak = s.peak_load_percent().map(Hundredths);
     match &s.audio_rates {
-        Ok(rates) => flow
-            .item(
-                TEXT,
-                format_args!("source {} kbit/s", rates.source_bits_per_second / 1_000),
-            )
-            .item(
-                TEXT,
-                format_args!("output {} kbit/s", rates.output_bits_per_second / 1_000),
-            ),
+        Ok(rates) => {
+            let source = kilobits(rates.source_bits_per_second);
+            let output = kilobits(rates.output_bits_per_second);
+            flow.item(TEXT, format_args!("source {source:.0} kbit/s"))
+                .item(TEXT, format_args!("output {output:.0} kbit/s"))
+        }
         Err(cause) => flow.item(TEXT, format_args!("rate n/a ({})", Words(cause))),
     };
     flow.item(TEXT, format_args!("load {}", Quantity(mean, "%")))
@@ -231,10 +227,6 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .item(TEXT, format_args!("missed notes {}", audio.missed_notes))
             .item(TEXT, format_args!("missing waves {}", audio.missing_waves));
     }
-}
-
-fn mebibytes(bytes: u64) -> f32 {
-    bytes as f32 / MIB
 }
 
 struct Quantity<T>(Measure<T>, &'static str);

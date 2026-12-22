@@ -6,6 +6,7 @@ use crate::diagnostics::frame_times::FpsStats;
 use crate::diagnostics::measure::{Measure, Reading, cause, finite, measured_ms, measured_percent};
 use crate::diagnostics::platform::PlatformReport;
 use crate::diagnostics::report::JsonObject;
+use crate::diagnostics::units::kilobits;
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,10 +158,6 @@ impl Fields {
             .join(",");
         self.json.raw("unavailable", &format!("[{gaps}]")).finish()
     }
-}
-
-fn kilobits(bits: u64) -> f32 {
-    bits as f32 / 1_000.0
 }
 
 fn enough(low: Option<f32>) -> Reading {

@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{MEMORY_NOT_SAMPLED, cause};
+use playdqmj1_engine::diagnostics::{MEMORY_NOT_SAMPLED, cause, mebibytes};
 use playdqmj1_engine::{PlatformReport, RomStage, Session};
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -14,14 +14,12 @@ use crate::menu::{EscMenu, MenuView};
 use crate::menu_layout::MenuLayout;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{PANEL, TEXT};
-use crate::panel_grid::PanelGrid;
+use crate::panel_grid::{PanelGrid, ROWS_PER_SCALE};
 
 pub const REFRESH_MS: f32 = 200.0;
 pub const BANNER_MS: f32 = 5_000.0;
 const CHART_STEP_BUCKETS: u64 = 2;
-const SCALE_ROWS: u32 = 540;
 const SCALE_WIDTH: u32 = 500;
-const MIB: f32 = 1_048_576.0;
 
 #[derive(Debug, Clone, Copy)]
 struct SurfaceLayout {
@@ -33,7 +31,7 @@ struct SurfaceLayout {
 
 impl SurfaceLayout {
     fn for_surface(size: (u32, u32)) -> Self {
-        let scale = (size.1 / SCALE_ROWS).min(size.0 / SCALE_WIDTH);
+        let scale = (size.1 / ROWS_PER_SCALE).min(size.0 / SCALE_WIDTH);
         Self {
             size,
             charts: ChartsLayout::for_surface(size, pixels(scale).max(1)),
@@ -277,7 +275,6 @@ fn forget_memory(session: &mut Session) {
 }
 
 fn sample_memory(session: &mut Session, report: &PlatformReport) {
-    let mebibytes = |bytes: u64| bytes as f32 / MIB;
     let gpu = report.gpu.as_ref().map(|gpu| gpu.memory.allocated_bytes);
     session.readings.module_memory_mib = report.module_memory().map(mebibytes);
     session.readings.gpu_memory_mib = gpu.map(mebibytes).ok_or(cause::NO_SURFACE);

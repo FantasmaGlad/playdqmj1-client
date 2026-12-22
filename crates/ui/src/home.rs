@@ -6,7 +6,7 @@ use crate::font::GLYPH_SIZE;
 use crate::menu::EscMenu;
 use crate::painter::{Painter, Rect, Rgba, pixels};
 use crate::palette::{MUTED, SERIES, TEXT};
-use crate::panel_grid::{GridSize, PanelGrid};
+use crate::panel_grid::{GridSize, PanelGrid, ROWS_PER_SCALE};
 use crate::text_flow::wrapped;
 
 const TITLE: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
@@ -32,7 +32,7 @@ const SIZE: GridSize = GridSize {
     columns: GUIDE_COLUMNS,
     max_columns: 48,
     lines: HINT_LINE + 1,
-    rows_per_scale: 270,
+    rows_per_scale: ROWS_PER_SCALE / 2,
 };
 
 pub fn layout(surface: (u32, u32)) -> PanelGrid {

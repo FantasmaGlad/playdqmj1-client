@@ -1,4 +1,4 @@
-use crate::panel_grid::{GridSize, PanelGrid};
+use crate::panel_grid::{GridSize, PanelGrid, ROWS_PER_SCALE};
 
 pub const MARKER_COLUMNS: usize = 2;
 pub const LABEL_COLUMNS: usize = 8;
@@ -26,7 +26,7 @@ const SIZE: GridSize = GridSize {
     columns: COST_FIXED_COLUMNS + COST_LABEL_COLUMNS,
     max_columns: FIXED_COLUMNS + MAX_VALUE_COLUMNS,
     lines: LINES,
-    rows_per_scale: 540,
+    rows_per_scale: ROWS_PER_SCALE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

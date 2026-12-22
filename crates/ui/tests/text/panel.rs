@@ -106,6 +106,26 @@ fn every_measure_is_printed_under_its_own_name() {
 }
 
 #[test]
+fn the_panel_rounds_the_rates_of_the_snapshot() {
+    let mut snapshot = Session::new(0).snapshot(report());
+    for (bits, reported, shown) in [
+        (267_432, "267.4", "source 267 kbit/s"),
+        (267_600, "267.6", "source 268 kbit/s"),
+        (900, "0.9", "source 1 kbit/s"),
+    ] {
+        snapshot.audio_rates = Ok(AudioRates {
+            output_bits_per_second: 3_072_000,
+            source_bits_per_second: bits,
+        });
+        let json = snapshot.to_json();
+        let field = format!("\"audio_source_kbit_s\":{reported}");
+        assert!(json.contains(&field), "{field} missing from {json}");
+        let panel = panel(&snapshot).replace('\n', " ");
+        assert!(panel.contains(shown), "{shown} missing from {panel}");
+    }
+}
+
+#[test]
 fn an_absent_value_has_no_unit() {
     let mut without_report = Session::new(0).snapshot(PlatformReport::new("native", "tick_frame"));
     let with_report = Session::new(0).snapshot(report());
