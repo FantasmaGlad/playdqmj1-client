@@ -29,9 +29,7 @@ pub use model::{
     TextureSource, Vertex, build_model_mesh, decode_material_textures,
 };
 pub use model_cache::{ModelCache, ModelId};
-pub use overlay::{
-    MaskImage, OVERLAY_SHADER_WGSL, OverlayLayer, OverlayPipeline, OverlayQuad, OverlayVertex,
-};
+pub use overlay::{MaskImage, OVERLAY_SHADER_WGSL, OverlayLayer, OverlayPipeline, OverlayQuad};
 pub use palette::PaletteBuffer;
 pub use pipeline::{
     COLOR_TEXEL_BYTES, COLOR_TEXTURE_FORMAT, DEPTH_FORMAT, DEPTH_TEXEL_BYTES, DS_SHADER_WGSL,

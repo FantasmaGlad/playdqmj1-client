@@ -20,8 +20,6 @@ pub struct OverlayQuad {
     pub color: [u8; 4],
 }
 
-pub type OverlayVertex = OverlayQuad;
-
 pub fn changed_range(previous: &[OverlayQuad], next: &[OverlayQuad]) -> Option<Range<usize>> {
     let same = previous
         .iter()
