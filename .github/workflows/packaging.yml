@@ -3,7 +3,10 @@ name: packaging
 on:
   pull_request:
     branches: [main]
-    paths: [".github/**", "packaging/**"]
+    paths: [".github/**", "packaging/**", "crates/app-native/**", "Cargo.lock", "rust-toolchain.toml"]
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
 
 permissions: {}
 
