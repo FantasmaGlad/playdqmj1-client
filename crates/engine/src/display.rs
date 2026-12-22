@@ -2,16 +2,18 @@ use core::fmt;
 
 use playdqmj1_gfx::{
     AdapterChoice, AdapterSummary, GpuContext, MaskImage, OverlayVertex, SurfaceCounters,
-    Swapchain, WindowSurface,
+    Swapchain, WindowSurface, present_mode_id,
 };
 
 use crate::device::{DeviceRecovery, OpenedDevice, open_device};
-use crate::diagnostics::{GpuMemoryStats, GpuReport, Reading, cause};
+use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::layout::{Window, screen_layout};
 use crate::renderer::{FrameStats, Renderer, ScreenView, TOOL_SCENE, WindowFrame};
 use crate::session::Session;
 use crate::settings::{DisplayMode, VsyncMode};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
+
+pub const FIFO_ONLY: &str = "fifo_only";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisplayError {
@@ -78,6 +80,7 @@ impl Display {
         let opened = open_device(source.clone(), config.adapter).await?;
         let surface = configure(&opened.ctx, opened.swapchain, size, config.unlocked)?;
         let renderer = Renderer::new(opened.ctx, surface.format(), atlas);
+        let events = surface.format_note().into_iter().collect();
         let mut main = WindowSlot::default();
         main.attach(source, size, surface);
         Ok(Self {
@@ -89,7 +92,7 @@ impl Display {
             secondary: WindowSlot::default(),
             views: Vec::with_capacity(2),
             scene_revision: None,
-            events: Vec::new(),
+            events,
         })
     }
 
@@ -111,6 +114,19 @@ impl Display {
         self.renderer.as_ref().map(|renderer| &renderer.ctx)
     }
 
+    pub fn present_mode(&self) -> Measure<&'static str> {
+        let surface = self.main.surface().ok_or(cause::NO_SURFACE)?;
+        Ok(present_mode_id(surface.present_mode()))
+    }
+
+    pub fn unlocked_mode(&self) -> Measure<&'static str> {
+        let surface = self.main.surface().ok_or(cause::NO_SURFACE)?;
+        surface
+            .unlocked_mode()
+            .map(present_mode_id)
+            .ok_or(FIFO_ONLY)
+    }
+
     pub fn gpu_ms(&self) -> Reading {
         let renderer = self.renderer.as_ref().ok_or(cause::NO_SURFACE)?;
         renderer.gpu_ms().ok_or(renderer.timing_state().id())
@@ -127,6 +143,7 @@ impl Display {
             .as_ref()
             .ok_or(DisplayError::Unsupported("the gpu device is lost"))?;
         let surface = open_surface(renderer, &source, size, self.config.unlocked)?;
+        self.events.extend(surface.format_note());
         self.slot_mut(window).attach(source, size, surface);
         Ok(())
     }
@@ -198,7 +215,7 @@ impl Display {
             slot.repair(window, elapsed_ms, &mut self.events, |source, size| {
                 open_surface(renderer, source, size, unlocked)
             });
-            slot.acquire(&renderer.ctx, window, &mut self.events);
+            slot.acquire(&renderer.ctx, window, elapsed_ms, &mut self.events);
         }
     }
 
@@ -249,6 +266,7 @@ impl Display {
         let size = self.main.size().unwrap_or_default();
         let surface = configure(&opened.ctx, opened.swapchain, size, self.config.unlocked)?;
         self.renderer = Some(Renderer::new(opened.ctx, surface.format(), &self.atlas));
+        self.events.extend(surface.format_note());
         self.main.restore(surface);
         Ok(())
     }
@@ -347,9 +365,7 @@ fn configure(
     size: (u32, u32),
     unlocked: bool,
 ) -> Result<WindowSurface, DisplayError> {
-    WindowSurface::new(ctx, swapchain, size.0, size.1, unlocked).ok_or(DisplayError::Unsupported(
-        "window surface exposes no usable format",
-    ))
+    WindowSurface::new(ctx, swapchain, size.0, size.1, unlocked).map_err(DisplayError::Surface)
 }
 
 fn open_surface(

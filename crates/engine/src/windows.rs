@@ -112,12 +112,18 @@ impl WindowSlot {
         }
     }
 
-    pub fn acquire(&mut self, ctx: &GpuContext, window: Window, events: &mut Vec<String>) {
+    pub fn acquire(
+        &mut self,
+        ctx: &GpuContext,
+        window: Window,
+        elapsed_ms: f32,
+        events: &mut Vec<String>,
+    ) {
         let Some(attached) = self.0.as_mut() else {
             return;
         };
         if let Some(surface) = attached.surface.as_mut()
-            && let Err(err) = surface.acquire(ctx)
+            && let Err(err) = surface.acquire(ctx, elapsed_ms)
         {
             attached.surface = None;
             attached.fail(window, &err.to_string(), events);
@@ -144,7 +150,10 @@ impl WindowSlot {
             return;
         }
         match open(&attached.source, attached.size) {
-            Ok(surface) => attached.surface = Some(surface),
+            Ok(surface) => {
+                events.extend(surface.format_note());
+                attached.surface = Some(surface);
+            }
             Err(err) => attached.fail(window, &err.to_string(), events),
         }
     }

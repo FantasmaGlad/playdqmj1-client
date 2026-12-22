@@ -59,9 +59,28 @@ fn watch(device: &wgpu::Device) -> (ErrorQueue, Arc<AtomicBool>) {
     (errors, lost)
 }
 
+pub const fn backend_id(backend: wgpu::Backend) -> &'static str {
+    match backend {
+        wgpu::Backend::Noop => "noop",
+        wgpu::Backend::Vulkan => "vulkan",
+        wgpu::Backend::Metal => "metal",
+        wgpu::Backend::Dx12 => "dx12",
+        wgpu::Backend::Gl if cfg!(target_arch = "wasm32") => "webgl2",
+        wgpu::Backend::Gl => "gles",
+        wgpu::Backend::BrowserWebGpu => "webgpu",
+    }
+}
+
 impl GpuContext {
     pub fn new_instance() -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+    }
+
+    pub async fn detect_instance() -> wgpu::Instance {
+        wgpu::util::new_instance_with_webgpu_detection(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        )
+        .await
     }
 
     pub async fn request(
@@ -108,7 +127,7 @@ impl GpuContext {
             queue,
             summary: AdapterSummary {
                 name: info.name,
-                backend: format!("{:?}", info.backend),
+                backend: backend_id(info.backend).to_owned(),
             },
             errors,
             lost,

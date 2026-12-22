@@ -21,7 +21,7 @@ pub async fn open_device(
     source: SurfaceSource,
     adapter: AdapterChoice,
 ) -> Result<OpenedDevice, DisplayError> {
-    let instance = GpuContext::new_instance();
+    let instance = GpuContext::detect_instance().await;
     let swapchain = source.open(&instance)?;
     let ctx = GpuContext::request_adapter(instance, swapchain.window_surface(), adapter)
         .await

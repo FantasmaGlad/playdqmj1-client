@@ -22,6 +22,9 @@ pub struct Screen {
     pub faults: RefCell<VecDeque<Fault>>,
     pub refused_openings: Cell<u32>,
     pub openings: Cell<u32>,
+    pub suboptimal: Cell<bool>,
+    pub configurations: Cell<u32>,
+    pub present_modes: RefCell<Vec<wgpu::PresentMode>>,
     pub texture: RefCell<Option<wgpu::Texture>>,
 }
 
@@ -36,7 +39,10 @@ impl Swapchain for SimulatedSwapchain {
     fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
         wgpu::SurfaceCapabilities {
             formats: vec![FORMAT],
-            present_modes: vec![wgpu::PresentMode::Fifo],
+            present_modes: [wgpu::PresentMode::Fifo]
+                .into_iter()
+                .chain(self.0.present_modes.borrow().iter().copied())
+                .collect(),
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
             ..wgpu::SurfaceCapabilities::default()
@@ -60,6 +66,7 @@ impl Swapchain for SimulatedSwapchain {
             texture_binding_view_dimension: None,
         });
         self.0.texture.replace(Some(texture));
+        self.0.configurations.set(self.0.configurations.get() + 1);
     }
 
     fn acquire(&self) -> Acquired {
@@ -68,7 +75,14 @@ impl Swapchain for SimulatedSwapchain {
             Some(Fault::Invalid) => Acquired::Invalid,
             Some(Fault::Outdated) => Acquired::Outdated,
             None => match self.0.texture.borrow().as_ref() {
-                Some(texture) => Acquired::Frame(SwapchainFrame::offscreen(texture.clone())),
+                Some(texture) => {
+                    let frame = SwapchainFrame::offscreen(texture.clone());
+                    if self.0.suboptimal.get() {
+                        Acquired::Suboptimal(frame)
+                    } else {
+                        Acquired::Frame(frame)
+                    }
+                }
                 None => Acquired::Invalid,
             },
         }

@@ -15,7 +15,7 @@ pub mod tool_scene;
 pub mod windows;
 
 pub use clock::{DsClock, FrameSteps};
-pub use display::{Display, DisplayConfig, DisplayError, DisplayState};
+pub use display::{Display, DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 pub use input::Key;
 pub use layout::{ScreenLayout, ViewportRect, Window, screen_layout};
 pub use model_catalog::{

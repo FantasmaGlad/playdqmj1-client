@@ -3,6 +3,16 @@ use crate::pipeline::{DepthTarget, create_depth_target};
 use crate::swapchain::{Acquired, Swapchain, SwapchainFrame};
 
 const ACQUIRE_ATTEMPTS: u32 = 2;
+const SUBOPTIMAL_INTERVAL_MS: f32 = 1_000.0;
+const DS_FORMATS: [wgpu::TextureFormat; 2] = [
+    wgpu::TextureFormat::Bgra8Unorm,
+    wgpu::TextureFormat::Rgba8Unorm,
+];
+const ENCODED_FORMATS: [wgpu::TextureFormat; 2] = [
+    wgpu::TextureFormat::Bgra8UnormSrgb,
+    wgpu::TextureFormat::Rgba8UnormSrgb,
+];
+const DEEP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceError {
@@ -33,8 +43,10 @@ pub struct WindowSurface {
     frame: Option<SwapchainFrame>,
     caps: wgpu::SurfaceCapabilities,
     config: wgpu::SurfaceConfiguration,
+    view_format: wgpu::TextureFormat,
     depth: DepthTarget,
-    stale: bool,
+    suboptimal: bool,
+    since_configured_ms: f32,
     empty: bool,
     pub counters: SurfaceCounters,
 }
@@ -50,12 +62,41 @@ pub fn select_present_mode(caps: &wgpu::SurfaceCapabilities, unlocked: bool) -> 
     wgpu::PresentMode::Fifo
 }
 
-fn linear_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> {
-    caps.formats
-        .iter()
-        .copied()
-        .find(|format| *format == format.remove_srgb_suffix())
-        .or_else(|| caps.formats.first().copied())
+pub const fn present_mode_id(mode: wgpu::PresentMode) -> &'static str {
+    match mode {
+        wgpu::PresentMode::Fifo => "fifo",
+        wgpu::PresentMode::FifoRelaxed => "fifo_relaxed",
+        wgpu::PresentMode::Immediate => "immediate",
+        wgpu::PresentMode::Mailbox => "mailbox",
+        wgpu::PresentMode::AutoVsync => "auto_vsync",
+        wgpu::PresentMode::AutoNoVsync => "auto_no_vsync",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceFormat {
+    pub storage: wgpu::TextureFormat,
+    pub view: wgpu::TextureFormat,
+}
+
+pub fn select_format(formats: &[wgpu::TextureFormat], can_view: bool) -> Option<SurfaceFormat> {
+    let exposed = |format: &wgpu::TextureFormat| formats.contains(format);
+    let direct = |format| SurfaceFormat {
+        storage: format,
+        view: format,
+    };
+    let encoded = ENCODED_FORMATS.into_iter().find(exposed);
+    DS_FORMATS
+        .into_iter()
+        .find(exposed)
+        .map(direct)
+        .or_else(|| {
+            encoded.filter(|_| can_view).map(|storage| SurfaceFormat {
+                storage,
+                view: storage.remove_srgb_suffix(),
+            })
+        })
+        .or_else(|| exposed(&DEEP_FORMAT).then(|| direct(DEEP_FORMAT)))
 }
 
 impl WindowSurface {
@@ -65,41 +106,67 @@ impl WindowSurface {
         width: u32,
         height: u32,
         unlocked: bool,
-    ) -> Option<Self> {
+    ) -> Result<Self, String> {
         let caps = swapchain.capabilities(&ctx.adapter);
-        let format = linear_format(&caps)?;
-        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-            wgpu::CompositeAlphaMode::Opaque
-        } else {
-            caps.alpha_modes.first().copied()?
-        };
+        let downlevel = ctx.adapter.get_downlevel_capabilities().flags;
+        let can_view = downlevel.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+        let format = select_format(&caps.formats, can_view)
+            .ok_or_else(|| format!("no usable surface format among {:?}", caps.formats))?;
+        let alpha_mode = [wgpu::CompositeAlphaMode::Opaque]
+            .iter()
+            .chain(&caps.alpha_modes)
+            .copied()
+            .find(|mode| caps.alpha_modes.contains(mode))
+            .ok_or("the surface exposes no alpha mode")?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: format.storage,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: width.max(1),
             height: height.max(1),
             present_mode: select_present_mode(&caps, unlocked),
             desired_maximum_frame_latency: 2,
             alpha_mode,
-            view_formats: Vec::new(),
+            view_formats: if format.view == format.storage {
+                Vec::new()
+            } else {
+                vec![format.view]
+            },
         };
         swapchain.configure(&ctx.device, &config);
         let depth = create_depth_target(&ctx.device, config.width, config.height);
-        Some(Self {
+        Ok(Self {
             swapchain,
             frame: None,
             caps,
             config,
+            view_format: format.view,
             depth,
-            stale: false,
+            suboptimal: false,
+            since_configured_ms: 0.0,
             empty: width == 0 || height == 0,
             counters: SurfaceCounters::default(),
         })
     }
 
     pub const fn format(&self) -> wgpu::TextureFormat {
-        self.config.format
+        self.view_format
+    }
+
+    pub fn format_note(&self) -> Option<String> {
+        let storage = self.config.format;
+        (!DS_FORMATS.contains(&storage)).then(|| {
+            let view = self.view_format;
+            format!("surface format {storage:?} written as {view:?}")
+        })
+    }
+
+    pub const fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
+
+    pub fn unlocked_mode(&self) -> Option<wgpu::PresentMode> {
+        Some(select_present_mode(&self.caps, true)).filter(|mode| *mode != wgpu::PresentMode::Fifo)
     }
 
     pub const fn size(&self) -> (u32, u32) {
@@ -132,11 +199,12 @@ impl WindowSurface {
         }
     }
 
-    pub fn acquire(&mut self, ctx: &GpuContext) -> Result<(), SurfaceError> {
+    pub fn acquire(&mut self, ctx: &GpuContext, elapsed_ms: f32) -> Result<(), SurfaceError> {
         if self.empty || self.frame.is_some() {
             return Ok(());
         }
-        if self.stale {
+        self.since_configured_ms += elapsed_ms.max(0.0);
+        if self.suboptimal && self.since_configured_ms >= SUBOPTIMAL_INTERVAL_MS {
             self.reconfigure(ctx);
         }
         for _ in 0..ACQUIRE_ATTEMPTS {
@@ -146,7 +214,7 @@ impl WindowSurface {
                     return Ok(());
                 }
                 Acquired::Suboptimal(frame) => {
-                    self.stale = true;
+                    self.suboptimal = true;
                     self.frame = Some(frame);
                     return Ok(());
                 }
@@ -167,7 +235,8 @@ impl WindowSurface {
     fn reconfigure(&mut self, ctx: &GpuContext) {
         self.frame = None;
         self.swapchain.configure(&ctx.device, &self.config);
-        self.stale = false;
+        self.suboptimal = false;
+        self.since_configured_ms = 0.0;
         self.counters.reconfigured += 1;
     }
 }

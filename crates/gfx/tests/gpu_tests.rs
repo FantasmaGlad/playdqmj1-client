@@ -2,7 +2,7 @@ use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
-use playdqmj1_gfx::{AdapterChoice, ErrorQueue, GpuContext, wgpu};
+use playdqmj1_gfx::{AdapterChoice, ErrorQueue, GpuContext, backend_id, wgpu};
 
 fn finish<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
@@ -19,6 +19,20 @@ fn software() -> Result<GpuContext, String> {
     let request =
         GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
     finish(request).map_err(|err| err.to_string())
+}
+
+#[test]
+fn backends_have_stable_identifiers() {
+    let ids = [
+        wgpu::Backend::Noop,
+        wgpu::Backend::Vulkan,
+        wgpu::Backend::Metal,
+        wgpu::Backend::Dx12,
+        wgpu::Backend::Gl,
+        wgpu::Backend::BrowserWebGpu,
+    ]
+    .map(backend_id);
+    assert_eq!(ids, ["noop", "vulkan", "metal", "dx12", "gles", "webgpu"]);
 }
 
 #[test]

@@ -134,7 +134,10 @@ impl Renderer {
             .prepare(&self.ctx, frame.overlay, surface.size());
         let target = swapchain_frame
             .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+            .create_view(&wgpu::TextureViewDescriptor {
+                format: Some(surface.format()),
+                ..wgpu::TextureViewDescriptor::default()
+            });
         let mut encoder = self
             .ctx
             .device
