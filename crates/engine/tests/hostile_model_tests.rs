@@ -3,11 +3,16 @@ use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::nds::crc16::nds_crc16;
 use playdqmj1_engine::clock::DS_FRAME_CYCLES;
 use playdqmj1_engine::{RomStage, Session};
-use playdqmj1_gfx::{MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, build_model_mesh};
+use playdqmj1_gfx::{
+    MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MAX_SKELETON_OPERATIONS, MeshError, ModelMesh,
+    build_model_mesh,
+};
 
 const SHAPE: [u8; 2] = [0x05, 0];
 const END: u8 = 0x01;
+const LOAD_MATRIX: [u8; 2] = [0x03, 4];
 const BLEND: u8 = 0x09;
+const POSITION_SCALE: u8 = 0x0B;
 const BEGIN_TRIANGLES: u8 = 0x40;
 const VERTEX_XY: u8 = 0x25;
 const RESTORE_MATRIX: u8 = 0x14;
@@ -155,10 +160,14 @@ fn textured_file(names: &[&str]) -> Vec<u8> {
     [bytes, mdl.to_vec(), tex].concat()
 }
 
-fn counts(render_commands: &[u8], display_list: &[u8]) -> Result<[usize; 2], String> {
+fn mesh(render_commands: &[u8], display_list: &[u8]) -> Result<ModelMesh, String> {
     let bytes = file(&model(render_commands, display_list));
     let file = Nsbmd::parse(&bytes).map_err(|err| err.to_string())?;
-    let mesh = build_model_mesh(&file.models()[0]).map_err(|err| err.to_string())?;
+    build_model_mesh(&file.models()[0]).map_err(|err| err.to_string())
+}
+
+fn counts(render_commands: &[u8], display_list: &[u8]) -> Result<[usize; 2], String> {
+    let mesh = mesh(render_commands, display_list)?;
     Ok([mesh.vertices.len(), mesh.indices.len()])
 }
 
@@ -190,6 +199,22 @@ fn commands_without_a_vertex_stop_after_one_frame_of_the_console() {
     assert_eq!(counts(&blend.repeat(2), &[]), Ok([0; 2]));
     let too_many = MAX_MODEL_COMMANDS / 256 + 1;
     assert_eq!(counts(&blend.repeat(too_many), &[]), Err(refusal));
+}
+
+#[test]
+fn a_skeleton_keeps_only_what_its_matrices_need_and_stops_at_the_matrix_stack() {
+    let list = display_list(VERTEX_XY, 4);
+    let scaled = |count| [vec![POSITION_SCALE; count], shapes(1)].concat();
+    let most = MAX_SKELETON_OPERATIONS - 2;
+    assert_eq!(counts(&scaled(most), &list), Ok([4, 3]));
+    let refusal = MeshError::Skeleton(MAX_SKELETON_OPERATIONS).to_string();
+    for more in [1, 100_000] {
+        assert_eq!(counts(&scaled(most + more), &list), Err(refusal.clone()));
+    }
+    let unused = vec![POSITION_SCALE; 100_000];
+    let replaced = [&unused[..], &LOAD_MATRIX, &SHAPE, &unused, &[END]].concat();
+    let kept = mesh(&replaced, &list).map(|mesh| mesh.skeleton.operation_count());
+    assert_eq!(kept, Ok(3));
 }
 
 fn cartridge(file: &[u8]) -> Vec<u8> {

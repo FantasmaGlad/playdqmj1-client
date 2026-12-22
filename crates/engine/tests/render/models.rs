@@ -110,7 +110,7 @@ pub fn model(quads: &[Quad]) -> Result<LoadedModel, String> {
                 .collect(),
             materials: quads.iter().map(|quad| quad.material.clone()).collect(),
             bounds: None,
-            skeleton: skeleton.finish(),
+            skeleton: skeleton.finish().map_err(|err| err.to_string())?,
             ignored_commands: 0,
         },
         textures: MaterialTextures {

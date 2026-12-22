@@ -3,8 +3,8 @@ use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
 use playdqmj1_core::nds::fpk::FpkArchive;
 use playdqmj1_gfx::{
-    Camera, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, Mat4, MaterialTextures, TextureSource,
-    build_model_mesh, decode_material_textures,
+    Camera, MAX_MODEL_MATRICES, MAX_MODEL_VERTICES, MAX_SKELETON_OPERATIONS, Mat4,
+    MaterialTextures, TextureSource, build_model_mesh, decode_material_textures,
 };
 
 #[test]
@@ -80,7 +80,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     let mut textured = [0u32; 3];
     let mut ignored = 0u32;
     let mut draws = [0usize; 2];
-    let mut most = [0usize; 3];
+    let mut most = [0usize; 4];
     for (path, data) in &blobs {
         if !data.starts_with(b"BMD0") {
             continue;
@@ -98,6 +98,7 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
                 mesh.vertices.len(),
                 mesh.indices.len(),
                 mesh.skeleton.matrix_count(),
+                mesh.skeleton.operation_count(),
             ]) {
                 *most = count.max(*most);
             }
@@ -134,8 +135,9 @@ fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
     }
     println!("models {models} ignored {ignored} bound {textured:?}");
     assert_eq!(models, 1_069);
-    assert_eq!(most, [3_446, 6_906, 75]);
+    assert_eq!(most, [3_446, 6_906, 75, 403]);
     assert!(most[0] < MAX_MODEL_VERTICES && most[2] < MAX_MODEL_MATRICES);
+    assert!(most[3] < MAX_SKELETON_OPERATIONS);
     assert_eq!(draws, [9_542, 7_688]);
     assert_eq!(textured[0], textured[2]);
     Ok(())

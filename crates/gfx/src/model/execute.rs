@@ -58,7 +58,7 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
         draws: exec.draws,
         materials: exec.materials,
         bounds: None,
-        skeleton: exec.skeleton.finish(),
+        skeleton: exec.skeleton.finish()?,
         ignored_commands: exec.ignored,
     };
     mesh.bounds = drawn_bounds(&mesh);

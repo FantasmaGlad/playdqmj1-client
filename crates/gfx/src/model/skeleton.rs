@@ -1,10 +1,9 @@
 use playdqmj1_core::formats::g3d::model::{FX_ONE, InverseBind, Node};
 use playdqmj1_core::formats::g3d::sbc::BlendTerm;
 
-use super::{MAX_MODEL_MATRICES, MeshError};
+use super::{MATRIX_STACK_SLOTS, MAX_MODEL_MATRICES, MAX_SKELETON_OPERATIONS, MeshError};
 use crate::math::Mat4;
 
-const MATRIX_STACK_SLOTS: usize = 32;
 const FX: f32 = FX_ONE as f32;
 const BLEND_WEIGHT_ONE: f32 = 256.0;
 
@@ -58,6 +57,72 @@ enum Step {
     Emit,
 }
 
+impl Step {
+    const fn operations(&self) -> usize {
+        match self {
+            Self::Blend(bones) if !bones.is_empty() => bones.len(),
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Needed {
+    stack: [bool; MATRIX_STACK_SLOTS],
+    current: bool,
+    shape: bool,
+}
+
+impl Needed {
+    fn before(&mut self, step: &Step) -> bool {
+        use core::mem::take;
+        match step {
+            Step::Emit => {
+                self.shape = true;
+                true
+            }
+            Step::ShapeScale(_) => self.shape,
+            Step::Node(_) | Step::Scale(_) => self.current,
+            Step::BeginShape => {
+                let used = take(&mut self.shape);
+                self.current |= used;
+                used
+            }
+            Step::ShapeLoad(slot) => {
+                let used = take(&mut self.shape);
+                self.stack[*slot] |= used;
+                used
+            }
+            Step::Load(slot) => {
+                let used = take(&mut self.current);
+                self.stack[*slot] |= used;
+                used
+            }
+            Step::Store(slot) => {
+                let used = take(&mut self.stack[*slot]);
+                self.current |= used;
+                used
+            }
+            Step::Blend(bones) => {
+                let used = take(&mut self.current);
+                for bone in bones {
+                    self.stack[bone.slot] |= used;
+                }
+                used
+            }
+        }
+    }
+}
+
+fn useful(mut steps: Vec<Step>) -> Vec<Step> {
+    let mut needed = Needed::default();
+    steps.reverse();
+    steps.retain(|step| needed.before(step));
+    steps.reverse();
+    steps.shrink_to_fit();
+    steps
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Skeleton {
     rest: Vec<Mat4>,
@@ -72,6 +137,10 @@ impl Skeleton {
 
     pub const fn matrix_count(&self) -> usize {
         self.matrices
+    }
+
+    pub fn operation_count(&self) -> usize {
+        self.steps.iter().map(Step::operations).sum()
     }
 
     pub fn palette(&self, nodes: &[Mat4], root: Mat4, out: &mut Vec<Mat4>) {
@@ -134,8 +203,15 @@ impl SkeletonBuilder {
         }
     }
 
-    pub fn finish(self) -> Skeleton {
-        self.skeleton
+    pub fn finish(self) -> Result<Skeleton, MeshError> {
+        let skeleton = Skeleton {
+            steps: useful(self.skeleton.steps),
+            ..self.skeleton
+        };
+        if skeleton.operation_count() > MAX_SKELETON_OPERATIONS {
+            return Err(MeshError::Skeleton(MAX_SKELETON_OPERATIONS));
+        }
+        Ok(skeleton)
     }
 
     fn forget(&mut self, slot: Option<usize>) {
