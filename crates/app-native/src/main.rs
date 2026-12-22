@@ -3,6 +3,9 @@ mod audio_out;
 mod cli;
 mod keys;
 mod probe;
+mod rom_file;
+#[cfg(test)]
+mod scratch;
 
 use std::env;
 use std::io::{self, Write};
@@ -12,15 +15,17 @@ use std::process::ExitCode;
 use playdqmj1_engine::BUILD_VERSION;
 use winit::event_loop::{ControlFlow, EventLoop};
 
-use crate::app::NativeApp;
+use crate::app::{AppEvent, NativeApp};
 use crate::cli::Command;
 
 const USAGE_FAILURE: u8 = 2;
 
 fn run_window(rom: Option<PathBuf>, fullscreen: bool) -> Result<(), String> {
-    let event_loop = EventLoop::new().map_err(|err| format!("event loop failed: {err}"))?;
+    let event_loop = EventLoop::<AppEvent>::with_user_event()
+        .build()
+        .map_err(|err| format!("event loop failed: {err}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = NativeApp::new(rom, fullscreen);
+    let mut app = NativeApp::new(rom, fullscreen, event_loop.create_proxy());
     event_loop
         .run_app(&mut app)
         .map_err(|err| format!("event loop stopped: {err}"))?;

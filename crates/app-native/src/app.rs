@@ -1,8 +1,9 @@
+mod files;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use playdqmj1_core::nds::digest::sha256;
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
     Display, DisplayMode, PlatformReport, Session, SettingChange, VsyncMode, Window as Screen,
@@ -12,11 +13,12 @@ use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::audio_out::AudioOutput;
 use crate::keys::map_key;
+use crate::rom_file::{RomEvent, RomReader, Ticket};
 
 const TITLE: &str = "PlayDQMJ1";
 const SECONDARY_TITLE: &str = "PlayDQMJ1 bottom screen";
@@ -24,6 +26,11 @@ const MAIN_SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
 const SECONDARY_SIZE: LogicalSize<u32> = LogicalSize::new(512, 384);
 const TARGET: &str = "native";
 const CPU_SCOPE: &str = "frame_with_present_wait";
+
+#[derive(Debug)]
+pub enum AppEvent {
+    Rom(Ticket, RomEvent),
+}
 
 #[derive(Debug)]
 struct Windows {
@@ -39,13 +46,15 @@ pub struct NativeApp {
     windows: Option<Windows>,
     pending_rom: Option<PathBuf>,
     fullscreen: bool,
+    events: EventLoopProxy<AppEvent>,
+    reader: RomReader,
     last_frame: Option<Instant>,
     cpu_ms: f32,
     failed: Option<String>,
 }
 
 impl NativeApp {
-    pub fn new(rom: Option<PathBuf>, fullscreen: bool) -> Self {
+    pub fn new(rom: Option<PathBuf>, fullscreen: bool, events: EventLoopProxy<AppEvent>) -> Self {
         let mut frontend = Frontend::new(Session::new(0));
         let audio = match AudioOutput::open() {
             Ok(audio) => Some(audio),
@@ -60,6 +69,8 @@ impl NativeApp {
             windows: None,
             pending_rom: rom,
             fullscreen,
+            events,
+            reader: RomReader::default(),
             last_frame: None,
             cpu_ms: 0.0,
             failed: None,
@@ -100,20 +111,6 @@ impl NativeApp {
             display,
         });
         Ok(())
-    }
-
-    fn load_rom(&mut self, path: &PathBuf) {
-        let session = &mut self.frontend.session;
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                let digest = sha256(&bytes);
-                match session.load_rom(Box::new(bytes)) {
-                    Ok(_) => session.set_rom_digest(&digest),
-                    Err(err) => session.log.push(err.to_string()),
-                }
-            }
-            Err(err) => session.log.push(format!("{}: {err}", path.display())),
-        }
     }
 
     fn pump_audio(&mut self) {
@@ -221,7 +218,7 @@ impl NativeApp {
     }
 }
 
-impl ApplicationHandler for NativeApp {
+impl ApplicationHandler<AppEvent> for NativeApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.windows.is_some() {
             return;
@@ -232,7 +229,13 @@ impl ApplicationHandler for NativeApp {
             return;
         }
         if let Some(path) = self.pending_rom.take() {
-            self.load_rom(&path);
+            self.open_rom(path);
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::Rom(ticket, event) => self.receive_rom(ticket, event),
         }
     }
 
@@ -252,7 +255,7 @@ impl ApplicationHandler for NativeApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(&event),
-            WindowEvent::DroppedFile(path) => self.load_rom(&path),
+            WindowEvent::DroppedFile(path) => self.open_rom(path),
             WindowEvent::RedrawRequested if screen == Screen::Main => self.redraw(),
             _ => {}
         }

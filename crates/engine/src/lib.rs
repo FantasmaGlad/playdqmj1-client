@@ -22,7 +22,9 @@ pub use renderer::{
     FrameStats, Renderer, SceneParams, ScreenView, TOOL_SCENE, TimingState, WindowFrame,
 };
 pub use rom_store::{RomSource, RomStore};
-pub use session::{ModelSummary, PlatformReport, RomSummary, Session, SessionError};
+pub use session::{
+    ModelSummary, PlatformReport, RomProgress, RomStage, RomSummary, Session, SessionError,
+};
 pub use settings::{DisplayMode, QualityPreset, SettingChange, SettingKind, Settings, VsyncMode};
 pub use tool_scene::Orbit;
 

@@ -4,6 +4,7 @@ mod surfaces;
 use playdqmj1_audio::PlayerReport;
 use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
+use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
     BUILD_VERSION, Display, Key, PlatformReport, Session, SettingChange, VsyncMode, Window,
 };
@@ -71,6 +72,19 @@ impl PlayDqmj1Session {
         let source = Box::new(JsRomSource::new(rom));
         let summary = self.session().load_rom(source).map_err(js_error)?;
         Ok(summary.to_json())
+    }
+
+    pub fn max_rom_bytes() -> u32 {
+        u32::try_from(MAX_ROM_BYTES).unwrap_or(u32::MAX)
+    }
+
+    pub fn rom_reading(&mut self, done: u32, total: u32) {
+        self.session()
+            .rom_reading(u64::from(done), u64::from(total));
+    }
+
+    pub fn refuse_rom(&mut self, reason: &str) {
+        self.session().refuse_rom(reason);
     }
 
     pub fn is_rom_ready(&self) -> bool {

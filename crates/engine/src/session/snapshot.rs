@@ -6,6 +6,8 @@ use crate::diagnostics::{
 };
 use crate::session::Session;
 
+const NO_REGION: &str = "unloaded";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlatformReport {
     pub target: &'static str,
@@ -44,7 +46,7 @@ impl Session {
             frame_index: self.frame_index,
             measured_frame: self.measured_frame(),
             frame_pauses: self.pauses,
-            rom_region: self.rom.region,
+            rom_region: self.rom.region.unwrap_or(NO_REGION),
             rom: self.rom_stats().ok_or(cause::NO_ROM),
             fps: self.frame_times.fps_stats().ok_or(cause::NO_FRAME),
             cpu_ms: self.cpu_ms(),

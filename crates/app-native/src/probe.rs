@@ -1,24 +1,23 @@
-use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
 use playdqmj1_audio::AudioPlayer;
-use playdqmj1_core::nds::digest::sha256;
 use playdqmj1_engine::{PlatformReport, Session};
+
+use crate::rom_file::{describe, read_rom};
 
 const PROBE_SAMPLE_RATE: u32 = 48_000;
 const PROBE_FRAMES: usize = 1_024;
 
 pub fn probe_rom(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let digest = sha256(&bytes);
+    let rom = read_rom(path, |_, _| true).map_err(|err| describe(path, &err))?;
     let start = Instant::now();
     let mut session = Session::new(0);
     session
-        .load_rom(Box::new(bytes))
+        .load_rom(Box::new(rom.bytes))
         .map_err(|err| err.to_string())?;
     session.finish_loading();
-    session.set_rom_digest(&digest);
+    session.set_rom_digest(&rom.sha256);
     let mut player = AudioPlayer::new(PROBE_SAMPLE_RATE);
     for command in session.drain_audio_commands() {
         player.apply(command);

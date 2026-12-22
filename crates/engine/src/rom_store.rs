@@ -7,6 +7,27 @@ use playdqmj1_core::nds::header::{Header, TableRange};
 use playdqmj1_core::nds::index::{HEADER_READ_LEN, RomIndex, RomLayout, RomTables};
 use playdqmj1_core::nds::nitrofs::NitroEntry;
 
+pub const MAX_ROM_BYTES: u64 = 512 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RomSizeError(pub u64);
+
+impl fmt::Display for RomSizeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(size) = self;
+        write!(f, "ROM size {size} is outside 1 to {MAX_ROM_BYTES} bytes")
+    }
+}
+
+impl core::error::Error for RomSizeError {}
+
+pub const fn check_rom_size(size: u64) -> Result<(), RomSizeError> {
+    if size == 0 || size > MAX_ROM_BYTES {
+        return Err(RomSizeError(size));
+    }
+    Ok(())
+}
+
 pub trait RomSource: fmt::Debug {
     fn len(&self) -> usize;
 

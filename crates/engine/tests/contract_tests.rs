@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract::{copy_snapshot_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
@@ -15,7 +13,6 @@ use playdqmj1_gfx::{DrawStats, SurfaceCounters};
 use serde_json::{Map, Value};
 
 const SCHEMA: &str = include_str!("../../../schema/contract-v0.schema.json");
-const ROM: &str = "../../../roms/eur/dqmj1-eur.nds";
 
 fn schema() -> Result<Value, String> {
     serde_json::from_str(SCHEMA).map_err(|e| e.to_string())
@@ -652,12 +649,11 @@ fn summaries_match_the_schema() -> Result<(), String> {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let rom_path = std::env::var_os("PLAYDQMJ1_ROM_EUR")
+        .ok_or_else(|| "PLAYDQMJ1_ROM_EUR is not set".to_owned())?;
+    let bytes = std::fs::read(&rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
     let mut session = Session::new(0);
     let summary = session
         .load_rom(Box::new(bytes))

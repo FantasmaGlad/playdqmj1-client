@@ -1,35 +1,36 @@
 mod audio;
+mod rom;
 mod snapshot;
 
+pub use rom::{RomProgress, RomStage, RomSummary};
 pub use snapshot::PlatformReport;
 
-use audio::{RateWindow, playable_sequences};
+use audio::RateWindow;
+use rom::{RomState, fault};
 
 use core::fmt;
 
 use playdqmj1_audio::{AudioCommand, AudioQuality, PlayerReport};
 use playdqmj1_core::nds::NdsError;
-use playdqmj1_core::nds::region::Region;
 use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, RomStats,
-    cause, sha256_prefix, sha256_prefix_from_hex,
+    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings,
 };
-use crate::model_catalog::{CatalogScan, LoadedModel, ModelCatalog, ModelEntry, SceneError};
+use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
-use crate::rom_store::{RomSource, RomStore};
+use crate::rom_store::RomSizeError;
 use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
 
 const NANOS_PER_MS: f64 = 1_000_000.0;
 pub const PAUSE_MS: f32 = 1_000.0;
-const DIGEST_PENDING: &str = "pending";
 const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
 
 #[derive(Debug)]
 pub enum SessionError {
+    Size(RomSizeError),
     Rom(NdsError),
     NoRom,
     Scene(SceneError),
@@ -38,7 +39,8 @@ pub enum SessionError {
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rom(err) => write!(f, "rom rejected: {err}"),
+            Self::Size(err) => write!(f, "{err}"),
+            Self::Rom(err) => write!(f, "{}: {err}", fault(err)),
             Self::NoRom => f.write_str("no rom loaded"),
             Self::Scene(err) => write!(f, "{err}"),
         }
@@ -46,25 +48,6 @@ impl fmt::Display for SessionError {
 }
 
 impl core::error::Error for SessionError {}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RomSummary {
-    pub region: &'static str,
-    pub game_code: String,
-    pub files: usize,
-    pub sequences: usize,
-}
-
-impl RomSummary {
-    pub fn to_json(&self) -> String {
-        JsonObject::new()
-            .string("region", self.region)
-            .string("game_code", &self.game_code)
-            .number("files", self.files)
-            .number("sequences", self.sequences)
-            .finish()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSummary {
@@ -90,19 +73,6 @@ impl ModelSummary {
             .number("textures", self.textures)
             .finish()
     }
-}
-
-#[derive(Debug, Default)]
-struct RomState {
-    store: Option<RomStore>,
-    catalog: ModelCatalog,
-    scan: Option<CatalogScan>,
-    generation: u32,
-    region: &'static str,
-    game_code: String,
-    sha256_prefix: String,
-    sequences: Vec<(usize, String)>,
-    play_pending: bool,
 }
 
 #[derive(Debug)]
@@ -138,10 +108,7 @@ impl Session {
     pub fn new(instance_id: u8) -> Self {
         Self {
             instance_id,
-            rom: RomState {
-                region: "unloaded",
-                ..RomState::default()
-            },
+            rom: RomState::default(),
             model: None,
             model_summary: None,
             model_index: None,
@@ -171,36 +138,6 @@ impl Session {
         }
     }
 
-    pub fn load_rom(&mut self, source: Box<dyn RomSource>) -> Result<RomSummary, SessionError> {
-        let store = RomStore::open(source).map_err(SessionError::Rom)?;
-        self.rom.region = region_id(store.index().profile().region);
-        store
-            .index()
-            .header()
-            .game_code_str()
-            .clone_into(&mut self.rom.game_code);
-        self.rom.generation = self.rom.generation.wrapping_add(1);
-        self.rom.sha256_prefix = String::from(DIGEST_PENDING);
-        self.rom.catalog = ModelCatalog::default();
-        self.rom.scan = Some(CatalogScan::default());
-        self.rom.sequences = playable_sequences(&store);
-        self.rom.play_pending = !self.rom.sequences.is_empty();
-        let files = store.entries().len();
-        self.rom.store = Some(store);
-        self.sequence_index = None;
-        self.select_sequence(0);
-        self.model = None;
-        self.model_summary = None;
-        self.model_index = None;
-        self.scene_revision = self.scene_revision.wrapping_add(1);
-        Ok(RomSummary {
-            region: self.rom.region,
-            game_code: self.rom.game_code.clone(),
-            files,
-            sequences: self.rom.sequences.len(),
-        })
-    }
-
     pub fn progress_loading(&mut self, byte_budget: usize) -> bool {
         let (Some(store), Some(scan)) = (self.rom.store.as_ref(), self.rom.scan.as_mut()) else {
             return self.rom.store.is_some();
@@ -221,29 +158,6 @@ impl Session {
 
     pub fn finish_loading(&mut self) -> bool {
         self.progress_loading(usize::MAX)
-    }
-
-    pub const fn is_rom_ready(&self) -> bool {
-        self.rom.store.is_some() && self.rom.scan.is_none()
-    }
-
-    pub const fn rom_generation(&self) -> u32 {
-        self.rom.generation
-    }
-
-    pub fn set_rom_sha256_hex(&mut self, generation: u32, hex: &str) -> bool {
-        if generation != self.rom.generation {
-            return false;
-        }
-        let Some(prefix) = sha256_prefix_from_hex(hex) else {
-            return false;
-        };
-        self.rom.sha256_prefix = prefix;
-        true
-    }
-
-    pub fn set_rom_digest(&mut self, digest: &[u8; 32]) {
-        self.rom.sha256_prefix = sha256_prefix(digest);
     }
 
     pub fn models(&self) -> &[ModelEntry] {
@@ -360,35 +274,8 @@ impl Session {
         self.readings.gpu_ms = gpu_ms;
     }
 
-    pub const fn is_loading(&self) -> bool {
-        self.rom.scan.is_some()
-    }
-
-    pub(crate) fn rom_stats(&self) -> Option<RomStats> {
-        let files = self.rom.store.as_ref()?.entries().len();
-        let indexed = self.rom.scan.as_ref().map_or(files, CatalogScan::scanned);
-        Some(RomStats {
-            sha256_prefix: self.rom.sha256_prefix.clone(),
-            files: u32::try_from(files).unwrap_or(u32::MAX),
-            indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
-            rejected_blobs: if self.is_loading() {
-                Err(cause::PENDING)
-            } else {
-                Ok(self.rom.catalog.rejected_blobs)
-            },
-        })
-    }
-
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {
         self.audio_report.and_then(|report| report.metrics)
-    }
-}
-
-const fn region_id(region: Region) -> &'static str {
-    match region {
-        Region::Eur => "eur",
-        Region::Usa => "usa",
-        Region::Jpn => "jpn",
     }
 }
 
