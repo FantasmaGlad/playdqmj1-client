@@ -1,13 +1,16 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::ops::Range;
-use std::path::Path;
 use std::rc::Rc;
 
 use playdqmj1_audio::AudioCommand;
 use playdqmj1_engine::{CatalogScan, ModelCatalog, RomSource, RomStore, Session};
 
-const ROM: &str = "../../../roms/eur/dqmj1-eur.nds";
+fn rom() -> Result<Vec<u8>, String> {
+    let path =
+        std::env::var("PLAYDQMJ1_ROM_EUR").map_err(|err| format!("PLAYDQMJ1_ROM_EUR: {err}"))?;
+    std::fs::read(&path).map_err(|err| format!("{path}: {err}"))
+}
 
 #[derive(Debug)]
 struct CopyingSource(Vec<u8>);
@@ -27,12 +30,9 @@ fn model_labels(catalog: &ModelCatalog) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn bounded_scan_over_a_copying_source_matches_the_full_scan() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let bytes = rom()?;
     let full = ModelCatalog::scan(&RomStore::load(bytes.clone()).map_err(|e| e.to_string())?);
     let store = RomStore::open(Box::new(CopyingSource(bytes))).map_err(|e| e.to_string())?;
     let mut scan = CatalogScan::default();
@@ -50,12 +50,9 @@ fn bounded_scan_over_a_copying_source_matches_the_full_scan() -> Result<(), Stri
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let bytes = rom()?;
     let store = RomStore::load(bytes).map_err(|e| e.to_string())?;
     let catalog = ModelCatalog::scan(&store);
     assert_eq!(catalog.rejected_blobs, 0);
@@ -98,12 +95,9 @@ impl RomSource for CountingSource {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn a_selected_sequence_reads_only_its_own_sound_data() -> Result<(), String> {
-    let rom_path = Path::new(ROM);
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| e.to_string())?;
+    let bytes = rom()?;
     let read = Rc::new(Cell::new(0));
     let mut session = Session::new(0);
     for bytes in [bytes.clone(), bytes] {

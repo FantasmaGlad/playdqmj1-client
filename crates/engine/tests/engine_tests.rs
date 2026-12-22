@@ -9,7 +9,7 @@ use playdqmj1_engine::{
 fn ds_clock_runs_exactly_the_hardware_frame_rate_at_every_display_rate() {
     let second = 1_000_000_000u64;
     let expected = 10 * DS_CPU_HZ / DS_FRAME_CYCLES;
-    for hz in [60u64, 75, 120, 144, 165] {
+    for hz in [60u64, 75, 120, 144, 165, 240] {
         let mut clock = DsClock::default();
         let mut frames = 0u64;
         let mut previous = 0u64;
@@ -27,6 +27,24 @@ fn ds_clock_runs_exactly_the_hardware_frame_rate_at_every_display_rate() {
         assert_eq!(u128::from(frames), expected, "{hz} Hz");
         assert_eq!(clock.frames, frames, "{hz} Hz");
         assert_eq!(clock.dropped, 0, "{hz} Hz");
+    }
+}
+
+#[test]
+fn a_session_fed_with_float_milliseconds_keeps_the_hardware_frame_rate() {
+    for hz in [60u32, 144, 240] {
+        let mut session = Session::new(0);
+        let seconds = 60;
+        for _ in 0..seconds * hz {
+            session.advance(1_000.0 / hz as f32, 0.0);
+        }
+        let expected = u128::from(seconds) * DS_CPU_HZ / DS_FRAME_CYCLES;
+        let frames = u128::from(session.clock.frames);
+        assert!(
+            expected.abs_diff(frames) <= 1,
+            "{hz} Hz {frames} {expected}"
+        );
+        assert_eq!(session.clock.dropped, 0, "{hz} Hz");
     }
 }
 

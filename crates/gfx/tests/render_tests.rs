@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use playdqmj1_core::formats::g3d::nsbmd::Nsbmd;
 use playdqmj1_core::formats::g3d::nsbtx::Nsbtx;
 use playdqmj1_core::nds::Rom;
@@ -66,12 +64,11 @@ fn textured_count(textures: &MaterialTextures) -> u32 {
 }
 
 #[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
 fn real_eur_rom_models_execute_their_render_commands() -> Result<(), String> {
-    let rom_path = Path::new("../../../roms/eur/dqmj1-eur.nds");
-    if !rom_path.exists() {
-        return Ok(());
-    }
-    let bytes = std::fs::read(rom_path).map_err(|e| format!("{e}"))?;
+    let path =
+        std::env::var("PLAYDQMJ1_ROM_EUR").map_err(|err| format!("PLAYDQMJ1_ROM_EUR: {err}"))?;
+    let bytes = std::fs::read(&path).map_err(|err| format!("{path}: {err}"))?;
     let rom = Rom::parse(&bytes).map_err(|e| format!("{e}"))?;
     let blobs = rom_blobs(&rom);
     let external: Vec<Nsbtx<'_>> = blobs
