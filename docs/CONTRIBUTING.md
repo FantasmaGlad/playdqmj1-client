@@ -27,8 +27,10 @@ The checks a pull request must pass:
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --exclude playdqmj1-wasm --all-targets --locked -- -D warnings
-cargo clippy -p playdqmj1-wasm -p playdqmj1-worklet --target wasm32-unknown-unknown --locked -- -D warnings
+cargo clippy --workspace --exclude playdqmj1-wasm --all-targets \
+  --locked -- -D warnings
+cargo clippy -p playdqmj1-wasm -p playdqmj1-worklet --locked \
+  --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace --exclude playdqmj1-wasm --locked
 cargo deny check
 ```

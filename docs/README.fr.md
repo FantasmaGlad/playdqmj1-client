@@ -29,7 +29,9 @@
 Jouez dans le navigateur sur [play.dqmj1.wiki](https://play.dqmj1.wiki), ou construisez le client pour ordinateur avec [Rust](https://rustup.rs) :
 
 ```sh
-cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-client playdqmj1-native
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-client \
+  playdqmj1-native
 playdqmj1 game.nds
 ```
 

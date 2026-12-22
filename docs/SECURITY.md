@@ -6,11 +6,12 @@ This policy covers every PlayDQMJ1 repository and service. In brief in [French](
 
 Report it privately, never in a public issue, a pull request or a discussion: through a [GitHub private report](https://github.com/FantasmaGlad/playdqmj1-client/security/advisories/new), whichever repository is affected, or by an encrypted email to [security@dqmj1.wiki](mailto:security@dqmj1.wiki).
 
-Fetch the key and check its fingerprint before encrypting:
+Fetch the key. The fingerprint that the second command shows must be the one below: compare them, then encrypt.
 
 ```sh
-curl --fail --location https://security.dqmj1.wiki/security.asc | gpg --import
-gpg --fingerprint security@dqmj1.wiki
+curl --fail --remote-name https://security.dqmj1.wiki/security.asc
+gpg --show-keys security.asc
+gpg --armor --encrypt --recipient-file security.asc report.txt
 ```
 
 `EE53 031A 96AC F37A 4650  666E E5E2 E368 F2A1 F706`

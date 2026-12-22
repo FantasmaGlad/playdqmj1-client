@@ -29,7 +29,9 @@
 ブラウザ版は [play.dqmj1.wiki](https://play.dqmj1.wiki) で遊べます。デスクトップ版は [Rust](https://rustup.rs) でビルドします。
 
 ```sh
-cargo install --locked --git https://github.com/FantasmaGlad/playdqmj1-client playdqmj1-native
+cargo install --locked --git \
+  https://github.com/FantasmaGlad/playdqmj1-client \
+  playdqmj1-native
 playdqmj1 game.nds
 ```
 
