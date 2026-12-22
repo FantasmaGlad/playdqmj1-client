@@ -185,7 +185,7 @@
             "string",
             "null"
           ],
-          "pattern": "^([0-9a-f]{8}|pending)?$"
+          "pattern": "^[0-9a-f]{8}$"
         },
         "rom_files": {
           "type": [

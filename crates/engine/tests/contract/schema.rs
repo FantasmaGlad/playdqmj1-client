@@ -74,13 +74,11 @@ fn check_scalar(node: &Value, value: &Value, path: &str) -> Result<(), String> {
 }
 
 fn hex_prefix_pattern_matches(pattern: &str, text: &str) -> bool {
-    assert_eq!(pattern, "^([0-9a-f]{8}|pending)?$", "unsupported pattern");
-    text.is_empty()
-        || text == "pending"
-        || (text.len() == 8
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    assert_eq!(pattern, "^[0-9a-f]{8}$", "unsupported pattern");
+    text.len() == 8
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn check_object(

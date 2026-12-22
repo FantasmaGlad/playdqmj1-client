@@ -150,7 +150,7 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     flow.line().item(TEXT, format_args!("ROM {}", s.rom_region));
     if let Ok(rom) = &s.rom {
-        flow.item(TEXT, format_args!("sha256 {}", rom.sha256_prefix))
+        flow.item(TEXT, format_args!("sha256 {}", Shown(&rom.sha256_prefix)))
             .item(TEXT, format_args!("{} files", rom.files))
             .item(TEXT, format_args!("indexed {}", rom.indexed_files));
     }

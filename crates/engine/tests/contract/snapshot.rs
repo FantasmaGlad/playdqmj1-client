@@ -49,7 +49,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
         frame_pauses: 1,
         rom_region: "eur",
         rom: Ok(RomStats {
-            sha256_prefix: String::from("9c6295eb"),
+            sha256_prefix: Ok(String::from("9c6295eb")),
             files: 2_048,
             indexed_files: 1_024,
             rejected_blobs: Ok(3),

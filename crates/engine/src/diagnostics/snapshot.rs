@@ -26,7 +26,7 @@ pub struct AudioStats {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RomStats {
-    pub sha256_prefix: String,
+    pub sha256_prefix: Measure<String>,
     pub files: u32,
     pub indexed_files: u32,
     pub rejected_blobs: Measure<u32>,
@@ -191,6 +191,7 @@ impl DebugSnapshot {
 
     pub fn to_json(&self) -> String {
         let rom = borrowed(&self.rom);
+        let digest = rom.and_then(|rom| borrowed(&rom.sha256_prefix));
         let model = borrowed(&self.model);
         let platform = &self.platform;
         let (gpu, surface) = (platform.gpu(), platform.surface());
@@ -202,7 +203,7 @@ impl DebugSnapshot {
         .string("version", Ok(self.version))
         .string("target", Ok(platform.target))
         .string("rom_region", Ok(self.rom_region))
-        .string("rom_sha256_prefix", rom.map(|r| r.sha256_prefix.as_str()))
+        .string("rom_sha256_prefix", digest.map(String::as_str))
         .number("rom_files", rom.map(|r| r.files))
         .number("rom_indexed_files", rom.map(|r| r.indexed_files))
         .number("rom_rejected_blobs", rom.and_then(|r| r.rejected_blobs))

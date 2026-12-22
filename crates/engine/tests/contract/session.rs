@@ -100,10 +100,10 @@ fn real_eur_rom_session_reports_match_the_schema() -> Result<(), String> {
     assert_valid("rom_summary", &summary.to_json())?;
     assert_eq!(summary.region, "eur");
     assert!(!session.is_rom_ready());
-    assert_valid(
-        "debug_snapshot",
-        &session.snapshot(probe_report()).to_json(),
-    )?;
+    let indexing = session.snapshot(probe_report()).to_json();
+    assert_gaps_match_nulls(&indexing)?;
+    let pending = "{\"field\":\"rom_sha256_prefix\",\"cause\":\"pending\"}";
+    assert!(indexing.contains(pending), "{indexing}");
     assert!(session.finish_loading());
     assert_eq!(session.models().len(), 1_069);
     assert_eq!(session.model_index(), Some(0));

@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
     AudioRates, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReading, GpuReport, History,
-    Metric, OutputReport, OutputState, SurfaceStats, SynthesisLoad,
+    Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
 };
 use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Session};
 use playdqmj1_gfx::SurfaceCounters;
@@ -190,6 +190,23 @@ fn the_panel_shows_what_a_frame_waited_for_and_the_present_mode() {
         shown.contains("| mode mailbox | refresh 59.95 Hz |"),
         "{shown}"
     );
+}
+
+#[test]
+fn a_digest_not_yet_computed_is_missing_and_not_a_value() {
+    let mut snapshot = Session::new(0).snapshot(report());
+    let mut rom = RomStats {
+        sha256_prefix: Err("pending"),
+        files: 3_845,
+        indexed_files: 12,
+        rejected_blobs: Err("pending"),
+    };
+    snapshot.rom = Ok(rom.clone());
+    let expected = "| sha256 n/a (pending) | 3845 files | indexed 12";
+    assert!(panel(&snapshot).contains(expected));
+    rom.sha256_prefix = Ok(String::from("9c6295eb"));
+    snapshot.rom = Ok(rom);
+    assert!(panel(&snapshot).contains("| sha256 9c6295eb |"));
 }
 
 #[test]

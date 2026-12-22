@@ -7,8 +7,6 @@ use crate::diagnostics::{JsonObject, RomStats, cause, sha256_prefix, sha256_pref
 use crate::model_catalog::{CatalogScan, ModelCatalog};
 use crate::rom_store::{RomSource, RomStore, check_rom_size};
 
-const DIGEST_PENDING: &str = "pending";
-
 #[derive(Debug, Default)]
 pub(super) struct RomState {
     pub(super) store: Option<RomStore>,
@@ -19,7 +17,7 @@ pub(super) struct RomState {
     pub(super) play_pending: bool,
     generation: u32,
     title: String,
-    sha256_prefix: String,
+    sha256_prefix: Option<String>,
     reading: Option<RomProgress>,
     refusal: Option<String>,
 }
@@ -95,7 +93,6 @@ impl Session {
             region: Some(region),
             title: format!("{region} {game_code}"),
             generation: self.rom.generation.wrapping_add(1),
-            sha256_prefix: String::from(DIGEST_PENDING),
             scan: Some(CatalogScan::default()),
             sequences,
             store: Some(store),
@@ -173,19 +170,19 @@ impl Session {
         let Some(prefix) = sha256_prefix_from_hex(hex) else {
             return false;
         };
-        self.rom.sha256_prefix = prefix;
+        self.rom.sha256_prefix = Some(prefix);
         true
     }
 
     pub fn set_rom_digest(&mut self, digest: &[u8; 32]) {
-        self.rom.sha256_prefix = sha256_prefix(digest);
+        self.rom.sha256_prefix = Some(sha256_prefix(digest));
     }
 
     pub(super) fn rom_stats(&self) -> Option<RomStats> {
         let files = self.rom.store.as_ref()?.entries().len();
         let indexed = self.rom.scan.as_ref().map_or(files, CatalogScan::scanned);
         Some(RomStats {
-            sha256_prefix: self.rom.sha256_prefix.clone(),
+            sha256_prefix: self.rom.sha256_prefix.clone().ok_or(cause::PENDING),
             files: u32::try_from(files).unwrap_or(u32::MAX),
             indexed_files: u32::try_from(indexed).unwrap_or(u32::MAX),
             rejected_blobs: if self.is_loading() {
@@ -263,6 +260,23 @@ mod tests {
         assert!(matches!(session.rom_stage(), RomStage::Indexing(_)));
         assert!(session.finish_loading());
         assert_eq!(session.rom_stage(), RomStage::Ready);
+        Ok(())
+    }
+
+    #[test]
+    fn a_digest_is_absent_until_it_is_computed() -> Result<(), SessionError> {
+        let mut session = Session::new(0);
+        let digest = |session: &Session| session.rom_stats().map(|rom| rom.sha256_prefix);
+        assert_eq!(digest(&session), None);
+        for prefix in ["9c6295eb", "00ff00ff"] {
+            session.load_rom(Box::new(cartridge(*b"AJRP")))?;
+            assert_eq!(digest(&session), Some(Err("pending")));
+            let hex = prefix.to_owned() + &"0".repeat(56);
+            assert!(!session.set_rom_sha256_hex(session.rom_generation() + 1, &hex));
+            assert_eq!(digest(&session), Some(Err("pending")));
+            assert!(session.set_rom_sha256_hex(session.rom_generation(), &hex));
+            assert_eq!(digest(&session), Some(Ok(prefix.to_owned())));
+        }
         Ok(())
     }
 
