@@ -107,7 +107,7 @@ fn volume_stops_at_its_ends_and_the_other_settings_wrap() {
     settings.apply(settings.cycled(SettingKind::Volume, true));
     assert_eq!(settings.value_id(SettingKind::Volume), ValueId::Name("5"));
     let previous = Settings::default().cycled(SettingKind::Vsync, false);
-    assert_eq!(previous, SettingChange::Vsync(VsyncMode::Unlocked));
+    assert_eq!(previous, SettingChange::Vsync(VsyncMode::Auto));
     let after_last = settings
         .with(SettingChange::Quality(QualityPreset::Ultra))
         .cycled(SettingKind::Quality, true);

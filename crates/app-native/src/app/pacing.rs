@@ -1,11 +1,36 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use playdqmj1_engine::VsyncMode;
+use playdqmj1_engine::{FrameLimit, VsyncMode};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::window::Window;
 
 use super::NativeApp;
 use crate::pacer::{Next, Visibility};
 use crate::window::is_wayland;
+
+const COARSE_WAIT: Duration = Duration::from_millis(2);
+const WAKE_MARGIN: Duration = Duration::from_micros(200);
+const USUAL_REFRESH: Duration = Duration::from_nanos(16_666_667);
+
+fn refresh_period(window: &Window) -> Duration {
+    let monitor = window.current_monitor();
+    monitor
+        .and_then(|monitor| monitor.refresh_rate_millihertz())
+        .filter(|millihertz| *millihertz > 0)
+        .map_or(USUAL_REFRESH, |millihertz| {
+            Duration::from_secs(1_000) / millihertz
+        })
+}
+
+fn wait_until(instant: Instant) {
+    let left = instant.saturating_duration_since(Instant::now());
+    if let Some(sleep) = left.checked_sub(WAKE_MARGIN) {
+        std::thread::sleep(sleep);
+    }
+    while Instant::now() < instant {
+        core::hint::spin_loop();
+    }
+}
 
 impl NativeApp {
     pub(super) fn draw_frame(&mut self) {
@@ -13,9 +38,15 @@ impl NativeApp {
             return;
         };
         windows.main.pre_present_notify();
+        self.pacer.started(Instant::now());
         self.redraw();
         let presented = self.frontend.session.frame_presented();
         self.pacer.drawn(presented, Instant::now());
+    }
+
+    pub(super) fn is_unpaced(&self, event_loop: &ActiveEventLoop) -> bool {
+        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
+        unlocked && is_wayland(event_loop)
     }
 
     fn request_redraw(&self) {
@@ -24,22 +55,41 @@ impl NativeApp {
         }
     }
 
+    fn visibility(&self, event_loop: &ActiveEventLoop, window: &Window) -> Visibility {
+        let unpaced = self.is_unpaced(event_loop);
+        let limit = self.frontend.session.settings().limit;
+        let follows_screen = !unpaced && limit != FrameLimit::Unlimited;
+        Visibility {
+            minimized: !self.focused && window.is_minimized() == Some(true),
+            unpaced,
+            limit,
+            refresh: if follows_screen {
+                refresh_period(window)
+            } else {
+                USUAL_REFRESH
+            },
+        }
+    }
+
     pub(super) fn schedule_frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(windows) = self.windows.as_ref() else {
             return;
         };
-        let unlocked = self.frontend.session.settings().vsync == VsyncMode::Unlocked;
-        let visibility = Visibility {
-            minimized: !self.focused && windows.main.is_minimized() == Some(true),
-            unpaced: unlocked && is_wayland(event_loop),
-        };
-        let next = self.pacer.next(Instant::now(), visibility);
+        let visibility = self.visibility(event_loop, &windows.main);
+        let mut next = self.pacer.next(Instant::now(), visibility);
+        if let Next::Due(instant) = next
+            && instant.saturating_duration_since(Instant::now()) < COARSE_WAIT
+        {
+            wait_until(instant);
+            next = self.pacer.next(Instant::now(), visibility);
+        }
         if matches!(next, Next::Draw | Next::AskRedraw) {
             self.acquire();
             self.request_redraw();
         }
         event_loop.set_control_flow(match next {
             Next::Draw => ControlFlow::Poll,
+            Next::Due(instant) => ControlFlow::WaitUntil(instant - COARSE_WAIT / 2),
             Next::WaitUntil(instant) => ControlFlow::WaitUntil(instant),
             Next::AskRedraw | Next::Sleep => ControlFlow::Wait,
         });

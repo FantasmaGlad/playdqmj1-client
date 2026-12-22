@@ -1,3 +1,4 @@
+use crate::cadence::FrameLimit;
 use crate::diagnostics::measure::Reading;
 use crate::format::PictureFormat;
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
@@ -14,6 +15,7 @@ pub struct PeriodConditions {
     pub display: DisplayMode,
     pub format: PictureFormat,
     pub quality: QualityPreset,
+    pub limit: FrameLimit,
     pub debug_text: bool,
     pub debug_graphs: bool,
 }

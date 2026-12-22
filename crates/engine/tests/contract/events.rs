@@ -1,7 +1,7 @@
 use playdqmj1_engine::contract::{open_rom_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
-    DisplayMode, MasterVolume, ModelSummary, PictureFormat, QualityPreset, RomSummary,
+    DisplayMode, FrameLimit, MasterVolume, ModelSummary, PictureFormat, QualityPreset, RomSummary,
     SettingChange, SettingKind, Settings, VsyncMode,
 };
 
@@ -11,7 +11,7 @@ use crate::schema::{assert_valid, enum_ids, schema};
 fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
     let root = schema()?;
     let listed = SettingKind::ALL.into_iter();
-    for kind in listed.filter(|kind| *kind != SettingKind::Format) {
+    for kind in listed.filter(|kind| ![SettingKind::Format, SettingKind::Limit].contains(kind)) {
         let engine: Vec<String> = kind
             .changes()
             .iter()
@@ -32,6 +32,7 @@ fn every_setting_combination_and_change_event_matches_the_schema() -> Result<(),
                     format: PictureFormat::Window,
                     quality,
                     vsync,
+                    limit: FrameLimit::DsNative,
                     volume: MasterVolume::MUTE,
                 };
                 assert_valid("settings", &settings_json(&settings))?;

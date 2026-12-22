@@ -9,8 +9,8 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session, SettingChange,
-    Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Cadence, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session,
+    SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
@@ -33,6 +33,9 @@ pub struct PlayDqmj1Session {
     width: u32,
     height: u32,
     dpi_scale: f32,
+    cadence: Cadence,
+    clock: Duration,
+    held_ms: f32,
 }
 
 #[wasm_bindgen]
@@ -61,8 +64,10 @@ fn js_error(err: impl core::fmt::Display) -> JsValue {
 impl PlayDqmj1Session {
     #[wasm_bindgen(constructor)]
     pub fn new(instance_id: u8) -> Self {
+        let mut session = Session::new(instance_id);
+        session.apply(SettingChange::Vsync(VsyncMode::Auto));
         Self {
-            frontend: Frontend::in_page(Session::new(instance_id)),
+            frontend: Frontend::in_page(session),
             sounds: CommandMemory::default(),
             replayed: VecDeque::new(),
             display: None,
@@ -70,6 +75,9 @@ impl PlayDqmj1Session {
             width: 1280,
             height: 720,
             dpi_scale: 1.0,
+            cadence: Cadence::default(),
+            clock: Duration::ZERO,
+            held_ms: 0.0,
         }
     }
 
@@ -189,6 +197,9 @@ impl PlayDqmj1Session {
     }
 
     pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32) -> bool {
+        let Some(dt_ms) = self.due_after(dt_ms) else {
+            return false;
+        };
         let surface = self.surface_stats();
         let Some(display) = self.display.as_mut() else {
             self.frontend.session.advance(dt_ms, cpu_ms);
@@ -315,6 +326,19 @@ impl PlayDqmj1Session {
 }
 
 impl PlayDqmj1Session {
+    fn due_after(&mut self, dt_ms: f32) -> Option<f32> {
+        let callback = Duration::try_from_secs_f32(dt_ms / 1_000.0).unwrap_or_default();
+        self.clock += callback;
+        self.held_ms += dt_ms;
+        let limit = self.frontend.session.settings().limit;
+        let early = self.cadence.wait(limit, self.clock, callback / 2);
+        if early.is_some() {
+            return None;
+        }
+        self.cadence.drawn(self.clock);
+        Some(core::mem::take(&mut self.held_ms))
+    }
+
     const fn session(&mut self) -> &mut Session {
         &mut self.frontend.session
     }

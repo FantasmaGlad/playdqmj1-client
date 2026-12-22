@@ -90,7 +90,7 @@ impl NativeApp {
             choosing: false,
             modifiers: ModifiersState::empty(),
             focused: true,
-            pacer: Pacer::default(),
+            pacer: Pacer::new(Instant::now()),
             last_frame: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
@@ -299,8 +299,10 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 self.pacer.set_occluded(occluded);
             }
             WindowEvent::RedrawRequested if screen == Screen::Main => {
-                self.pacer.redraw_signaled(Instant::now());
-                self.draw_frame();
+                let unpaced = self.is_unpaced(event_loop);
+                if self.pacer.redraw_signaled(Instant::now(), unpaced) {
+                    self.draw_frame();
+                }
             }
             _ => {}
         }

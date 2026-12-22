@@ -26,6 +26,8 @@ const NOT_MEASURED: &str = "not measured";
 const CPU_SCOPE: &str = "CPU: scene encoding";
 const FORMAT_NOTE: &str = "Shift+arrows set any x:y";
 const FORMAT_SCOPE: &str = "More of the scene is drawn";
+const LIMIT_NOTE: &str = "Shift+arrows by 1 or 10";
+const SCREEN_NOTE: &str = "VSync follows the screen";
 const PERIOD_NOTE: &str = "VSync changes the period only";
 const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
@@ -39,11 +41,12 @@ pub enum MenuRow {
     Music,
 }
 
-const ROWS: [MenuRow; 8] = [
+const ROWS: [MenuRow; 9] = [
     MenuRow::Setting(SettingKind::Display),
     MenuRow::Setting(SettingKind::Format),
     MenuRow::Setting(SettingKind::Quality),
     MenuRow::Setting(SettingKind::Vsync),
+    MenuRow::Setting(SettingKind::Limit),
     MenuRow::Setting(SettingKind::Volume),
     MenuRow::Rom,
     MenuRow::Model,
@@ -57,6 +60,8 @@ const _: () = assert!(CLOSE_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(CPU_SCOPE.len() <= MIN_COLUMNS);
 const _: () = assert!(FORMAT_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(FORMAT_SCOPE.len() <= MIN_COLUMNS);
+const _: () = assert!(LIMIT_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(SCREEN_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(NOT_MEASURED.len() < COST_COLUMNS);
 const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
@@ -116,8 +121,13 @@ impl EscMenu {
 
     pub fn handle(&mut self, press: impl Into<KeyPress>, settings: Settings) -> Option<MenuAction> {
         let KeyPress { key, shift, .. } = press.into();
-        if shift && self.selected() == MenuRow::Setting(SettingKind::Format) {
-            return reshape(key, settings).map(MenuAction::Setting);
+        let fine = match self.selected() {
+            MenuRow::Setting(SettingKind::Format) => Some(reshape(key, settings)),
+            MenuRow::Setting(SettingKind::Limit) => Some(adjust(key, settings)),
+            _ => None,
+        };
+        if let Some(change) = fine.filter(|_| shift) {
+            return change.map(MenuAction::Setting);
         }
         let forward = match key {
             Key::Up => {
@@ -156,6 +166,7 @@ impl EscMenu {
             }
             MenuRow::Setting(SettingKind::Format) => page.format(view),
             MenuRow::Setting(SettingKind::Vsync) => page.periods(view),
+            MenuRow::Setting(SettingKind::Limit) => page.limit(view),
             _ => {}
         }
         let hint = match self.selected() {
@@ -267,6 +278,22 @@ impl Page<'_> {
     fn format(&mut self, view: MenuView<'_>) {
         self.print(COST_LINE, 0, MUTED, format_args!("{FORMAT_NOTE}"));
         self.print(NOTE_LINE, 0, MUTED, format_args!("{FORMAT_SCOPE}"));
+        self.picture(view);
+    }
+
+    fn limit(&mut self, view: MenuView<'_>) {
+        self.print(COST_LINE, 0, MUTED, format_args!("{LIMIT_NOTE}"));
+        let line = COST_LINE + 1;
+        match view.periods.get(view.settings.vsync) {
+            Some(ms) if ms > 0.0 => {
+                let rate = Hundredths(1_000.0 / ms);
+                self.print(line, 0, MUTED, format_args!("Reached: {rate} FPS"));
+            }
+            _ => self.print(line, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
+        }
+        if view.settings.vsync == VsyncMode::Auto {
+            self.print(NOTE_LINE, 0, MUTED, format_args!("{SCREEN_NOTE}"));
+        }
         self.picture(view);
     }
 
@@ -385,7 +412,7 @@ fn row_text(row: MenuRow, view: MenuView<'_>, columns: usize) -> (&'static str, 
 fn clipped(value: ValueId, columns: usize) -> ValueId {
     match value {
         ValueId::Name(name) => ValueId::Name(first_line(name, columns)),
-        ValueId::Ratio(_) => value,
+        ValueId::Ratio(_) | ValueId::Rate(_) => value,
     }
 }
 
@@ -398,6 +425,17 @@ fn reshape(key: Key, settings: Settings) -> Option<SettingChange> {
         _ => return None,
     };
     settings.reshaped(width, height)
+}
+
+fn adjust(key: Key, settings: Settings) -> Option<SettingChange> {
+    let change = match key {
+        Key::Left => -1,
+        Key::Right => 1,
+        Key::Up => 10,
+        Key::Down => -10,
+        _ => return None,
+    };
+    settings.limit.stepped(change).map(SettingChange::Limit)
 }
 
 fn clipped_tail(text: &str, columns: usize) -> RowValue<'_> {

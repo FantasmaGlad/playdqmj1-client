@@ -99,7 +99,7 @@ fn the_menu_reads_whole_at_240_by_160() {
         assert_eq!(line(&quads, start), expected, "{}", text(&quads));
     }
     let classic = settings.with(SettingChange::Display(DisplayMode::ClassicDs));
-    let (quads, _) = menu(5, classic, SMALLEST);
+    let (quads, _) = menu(6, classic, SMALLEST);
     assert_eq!(line(&quads, "Display"), "Display < Classic DS  >");
     assert_eq!(line(&quads, "Up/Down"), "Up/Down row  Enter open a ROM");
     let unlocked = settings.with(SettingChange::Vsync(VsyncMode::Unlocked));
@@ -108,6 +108,12 @@ fn the_menu_reads_whole_at_240_by_160() {
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> Format"), "> Format  < Window  >");
     assert_eq!(line(&quads, "Shift"), "Shift+arrows set any x:y");
+    let paced = settings.with(SettingChange::Vsync(VsyncMode::Auto));
+    let (quads, panel) = menu(4, paced, SMALLEST);
+    assert_readable(&quads, panel);
+    assert_eq!(line(&quads, "> Max FPS"), "> Max FPS < Unlimited  >");
+    assert_eq!(line(&quads, "Reached"), "Reached: not measured");
+    assert_eq!(line(&quads, "VSync follows"), "VSync follows the screen");
     let (quads, panel) = menu(3, unlocked, SMALLEST);
     assert_readable(&quads, panel);
     assert_eq!(line(&quads, "> VSync"), "> VSync  < Unlocked n/a  >");

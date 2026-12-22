@@ -135,6 +135,8 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         )
         .item(TEXT, format_args!("quality {}", s.settings.quality.id()))
         .item(TEXT, format_args!("vsync {}", s.settings.vsync.id()))
+        .item(TEXT, format_args!("limit {}", s.settings.limit.id()))
+        .item(TEXT, format_args!("format {}", s.settings.format.id()))
         .item(TEXT, format_args!("filter {}", s.texture_filter));
 }
 

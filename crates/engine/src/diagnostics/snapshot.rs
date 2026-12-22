@@ -279,6 +279,7 @@ impl DebugSnapshot {
         )
         .string("quality_preset", Ok(settings.quality.id()))
         .string("vsync_mode", Ok(settings.vsync.id()))
+        .string("frame_limit", Ok(settings.limit.id().to_string().as_str()))
         .string("texture_filter", Ok(self.texture_filter))
         .audio(self)
         .measure(

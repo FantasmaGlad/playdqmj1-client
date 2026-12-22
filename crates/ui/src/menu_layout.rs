@@ -10,8 +10,8 @@ pub const MIN_COLUMNS: usize = COST_FIXED_COLUMNS + SHORT_LABEL_COLUMNS;
 
 pub const TITLE_LINE: usize = 0;
 pub const SETTINGS_LINE: usize = 1;
-pub const SETTINGS_LINES: usize = 8;
-pub const COST_LINE: usize = SETTINGS_LINE + SETTINGS_LINES + 1;
+pub const SETTINGS_LINES: usize = 9;
+pub const COST_LINE: usize = SETTINGS_LINE + SETTINGS_LINES;
 pub const COST_LINES: usize = 4;
 pub const NOTE_LINE: usize = COST_LINE + 1 + COST_LINES;
 pub const HINT_LINE: usize = NOTE_LINE + 3;

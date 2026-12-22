@@ -233,7 +233,10 @@ impl Session {
                 self.audio_outbox
                     .push(AudioCommand::SetMasterVolume(volume));
             }
-            SettingChange::Display(_) | SettingChange::Format(_) | SettingChange::Vsync(_) => {}
+            SettingChange::Display(_)
+            | SettingChange::Format(_)
+            | SettingChange::Vsync(_)
+            | SettingChange::Limit(_) => {}
         }
     }
 
@@ -292,7 +295,10 @@ impl Session {
         self.elapsed_ms
     }
 
-    pub const fn alpha(&self) -> f32 {
+    pub fn alpha(&self) -> f32 {
+        if self.settings.limit == crate::cadence::FrameLimit::DsNative {
+            return 1.0;
+        }
         self.steps.alpha
     }
 

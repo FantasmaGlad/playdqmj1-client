@@ -2,8 +2,8 @@ use playdqmj1_engine::diagnostics::{
     Costs, FramePeriods, LineCosts, OptionCost, PeriodConditions, Reading,
 };
 use playdqmj1_engine::{
-    DrawnPicture, FIFO_ONLY, Key, PlatformReport, RenderedFrame, Session, SettingKind, Settings,
-    VsyncMode,
+    DrawnPicture, FIFO_ONLY, Key, PlatformReport, RenderedFrame, Session, SettingChange,
+    SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::{EscMenu, FontAtlas, FrameTiming, Frontend, MenuLayout, MenuView, Painter};
@@ -110,13 +110,18 @@ fn ultra_tells_why_it_is_not_supersampled() {
 #[test]
 fn vsync_shows_the_period_of_a_frame_and_no_cost() {
     let mut periods = FramePeriods::default();
-    for frame_index in 0..100 {
+    for frame_index in 0..2_000 {
         let conditions = PeriodConditions::default();
-        periods.record(Settings::default(), conditions, frame_index, Ok(16.67));
+        periods.record(Settings::default(), conditions, frame_index, Ok(0.5));
     }
     let quads = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 3);
-    assert_eq!(line(&quads, "* Auto"), "* Auto  16.67");
-    assert_eq!(line(&quads, "Unlocked"), "Unlocked  not measured");
+    assert_eq!(line(&quads, "Auto"), "Auto  not measured");
+    assert_eq!(line(&quads, "* Unlocked"), "* Unlocked  0.50");
+    let quads_of_the_limit = drawn_with(&costs(Ok(1.11), Ok(2.22)), &periods, 4);
+    let shown = text(&quads_of_the_limit);
+    assert!(shown.contains("Reached: 2000.00 FPS"), "{shown}");
+    assert!(shown.contains("Shift+arrows by 1 or 10"), "{shown}");
+    assert!(!shown.contains("VSync follows the screen"), "{shown}");
     let shown = text(&quads);
     assert!(shown.contains("Frame ms"), "{shown}");
     assert!(shown.contains("VSync changes the period only"), "{shown}");
@@ -141,7 +146,7 @@ fn the_period_is_measured_only_while_the_menu_shows_it() {
             ui.end_frame((1_280, 720), RenderedFrame::default());
         }
     };
-    let period = |ui: &Frontend| ui.session.periods.get(VsyncMode::Auto);
+    let period = |ui: &Frontend| ui.session.periods.get(VsyncMode::Unlocked);
     run(&mut ui, 100);
     ui.key_down(Key::Escape);
     run(&mut ui, 100);
@@ -178,6 +183,7 @@ fn an_unlocked_mode_the_surface_refuses_is_shown_with_its_reason() {
             ..PlatformReport::new("native", "tick_frame")
         };
         let mut ui = Frontend::new(Session::new(0));
+        ui.session.apply(SettingChange::Vsync(VsyncMode::Auto));
         ui.key_down(Key::Escape);
         for _ in 0..3 {
             ui.key_down(Key::Down);

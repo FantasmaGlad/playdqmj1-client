@@ -1,3 +1,4 @@
+pub mod cadence;
 pub mod clock;
 pub mod comparison;
 pub mod contract;
@@ -20,6 +21,7 @@ pub mod supersampling;
 pub mod tool_scene;
 pub mod windows;
 
+pub use cadence::{Cadence, FrameLimit, FrameRate};
 pub use clock::{DsClock, FrameSteps};
 pub use comparison::{Comparison, SAMPLES_PER_VALUE};
 pub use diagnostics::PlatformReport;

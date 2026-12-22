@@ -80,10 +80,8 @@ pub enum PictureFormat {
 }
 
 const fn fixed(width: u8, height: u8) -> PictureFormat {
-    match Ratio::new(width, height) {
-        Some(ratio) => PictureFormat::Fixed(ratio),
-        None => panic!("a listed format is out of bounds"),
-    }
+    assert!(Ratio::new(width, height).is_some());
+    PictureFormat::Fixed(Ratio { width, height })
 }
 
 impl PictureFormat {

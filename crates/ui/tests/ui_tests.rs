@@ -2,8 +2,9 @@ use playdqmj1_engine::diagnostics::{
     Costs, EventLog, FramePeriods, LineCosts, Metric, ModelStats, OptionCost,
 };
 use playdqmj1_engine::{
-    DisplayMode, DrawnPicture, Key, KeyPress, MasterVolume, PictureFormat, PlatformReport,
-    QualityPreset, Ratio, RenderedFrame, Session, SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, DrawnPicture, FrameLimit, Key, KeyPress, MasterVolume, PictureFormat,
+    PlatformReport, QualityPreset, Ratio, RenderedFrame, Session, SettingChange, SettingKind,
+    Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -318,7 +319,14 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     assert_eq!(
         ui.key_down(Key::Enter),
         Some(UiEvent::SettingChanged(SettingChange::Vsync(
-            VsyncMode::Unlocked
+            VsyncMode::Auto
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(
+        ui.key_down(Key::Right),
+        Some(UiEvent::SettingChanged(SettingChange::Limit(
+            FrameLimit::DsNative
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
@@ -371,6 +379,21 @@ fn shift_and_an_arrow_set_any_format_without_leaving_the_row() {
     }
     assert_eq!(menu.handle(press(Key::Down, false), shaped), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Quality));
+    for _ in 0..2 {
+        assert_eq!(menu.handle(Key::Down, shaped), None);
+    }
+    let sixty = FrameLimit::from_id("60").map(SettingChange::Limit);
+    let limited = sixty.map_or(shaped, |change| shaped.with(change));
+    for (key, expected) in [
+        (Key::Right, "61"),
+        (Key::Left, "59"),
+        (Key::Up, "70"),
+        (Key::Down, "50"),
+    ] {
+        let expected = FrameLimit::from_id(expected).map(SettingChange::Limit);
+        let action = menu.handle(press(key, true), limited);
+        assert_eq!(action, expected.map(MenuAction::Setting), "{key:?}");
+    }
 }
 
 #[test]
@@ -389,12 +412,12 @@ fn menu_wraps_both_directions() {
     assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Volume));
     assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Limit));
+    assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Vsync));
     assert_eq!(
         menu.handle(Key::Left, settings),
-        Some(MenuAction::Setting(SettingChange::Vsync(
-            VsyncMode::Unlocked
-        )))
+        Some(MenuAction::Setting(SettingChange::Vsync(VsyncMode::Auto)))
     );
     assert_eq!(
         settings.cycled(SettingKind::Display, false),
@@ -490,7 +513,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
         for costs in [&Costs::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..8 {
+                for _ in 0..9 {
                     for display in DisplayMode::ALL {
                         let looks = QualityPreset::ALL.into_iter().zip(formats);
                         for ((quality, format), volume) in looks.zip(VOLUMES) {
@@ -500,6 +523,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                     format,
                                     quality,
                                     vsync: VsyncMode::Unlocked,
+                                    limit: FrameLimit::DsNative,
                                     volume,
                                 },
                                 costs,
@@ -522,7 +546,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
 
 #[test]
 fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
-    const VOLUME_LINE: usize = 5;
+    const VOLUME_LINE: usize = 6;
     const VALUE_COLUMN: usize = 12;
     let costs = Costs::default();
     let periods = FramePeriods::default();
