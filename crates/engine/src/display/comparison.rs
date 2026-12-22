@@ -52,7 +52,7 @@ pub(super) struct Comparisons {
     costs: Costs,
     measured: [Option<Conditions>; SettingKind::COMPARED.len()],
     running: Option<Running>,
-    trial_samples: u64,
+    trial_readings: u64,
 }
 
 impl Comparisons {
@@ -191,6 +191,8 @@ impl Display {
             Some(cause::PICTURE_TOO_LARGE)
         } else if !self.can_supersample() {
             Some(cause::UNSUPPORTED)
+        } else if self.supersampling.has_failed() {
+            Some(cause::FAILED)
         } else {
             (!self.supersampling.is_on()).then_some(cause::OVER_GPU_BUDGET)
         }
@@ -203,13 +205,13 @@ impl Display {
         };
         let Comparisons {
             running,
-            trial_samples,
+            trial_readings,
             ..
         } = &mut self.comparisons;
         renderer.collect_rehearsals(|label, ms| {
             if label == TRIAL {
-                *trial_samples += 1;
-                self.supersampling.observe(load, *trial_samples, ms.ok());
+                *trial_readings += 1;
+                self.supersampling.observe(load, *trial_readings, ms.ok());
             } else if let (Some(running), Ok(index)) = (running.as_mut(), usize::try_from(label)) {
                 running.comparison.timed(index, ms);
             }
@@ -220,7 +222,7 @@ impl Display {
         self.comparisons.running = None;
         let load = self.load();
         if !self.supersampling.is_trying(load) {
-            let seen = self.comparisons.trial_samples;
+            let seen = self.comparisons.trial_readings;
             self.supersampling.observe(load, seen, None);
         }
         let Some(limits) = self.renderer.as_ref().map(Renderer::limits) else {

@@ -20,6 +20,7 @@ enum Trial {
     Single,
     Double,
     Done { double: bool },
+    Failed,
 }
 
 #[derive(Debug)]
@@ -28,6 +29,7 @@ pub struct Supersampling {
     load: Option<Load>,
     seen: u64,
     skipped: u32,
+    failures: usize,
     times: Vec<f32>,
 }
 
@@ -38,6 +40,7 @@ impl Default for Supersampling {
             load: None,
             seen: 0,
             skipped: 0,
+            failures: 0,
             times: Vec::with_capacity(TRIAL_SAMPLES),
         }
     }
@@ -49,7 +52,11 @@ impl Supersampling {
     }
 
     pub const fn is_measuring(&self) -> bool {
-        !matches!(self.trial, Trial::Done { .. })
+        matches!(self.trial, Trial::Single | Trial::Double)
+    }
+
+    pub const fn has_failed(&self) -> bool {
+        matches!(self.trial, Trial::Failed)
     }
 
     pub fn is_trying(&self, load: Load) -> bool {
@@ -68,19 +75,27 @@ impl Supersampling {
     fn enter(&mut self, trial: Trial) {
         self.trial = trial;
         self.skipped = 0;
+        self.failures = 0;
         self.times.clear();
     }
 
-    pub fn observe(&mut self, load: Load, samples: u64, gpu_ms: Option<f32>) {
+    pub fn observe(&mut self, load: Load, readings: u64, gpu_ms: Option<f32>) {
         if !self.is_trying(load) {
             self.load = Some(load);
-            self.seen = samples;
+            self.seen = readings;
             self.enter(Trial::Single);
             return;
         }
-        let fresh = samples != self.seen;
-        self.seen = samples;
-        let Some(ms) = gpu_ms.filter(|_| fresh && self.is_measuring()) else {
+        let fresh = readings != self.seen;
+        self.seen = readings;
+        if !fresh || !self.is_measuring() {
+            return;
+        }
+        let Some(ms) = gpu_ms else {
+            self.failures += 1;
+            if self.failures == TRIAL_SAMPLES {
+                self.enter(Trial::Failed);
+            }
             return;
         };
         if self.skipped < SETTLE_SAMPLES {

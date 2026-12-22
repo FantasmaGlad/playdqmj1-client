@@ -216,3 +216,37 @@ fn values_that_draw_the_same_picture_share_one_measure() -> Result<(), String> {
     assert_eq!(line.values[0], line.values[2]);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_gpu_time_that_always_fails_ends_the_comparison_with_its_cause() -> Result<(), String> {
+    const WIDER_THAN_A_TEXTURE: u16 = 40_000;
+    for shown in [QualityPreset::High, QualityPreset::Ultra] {
+        let mut display = display(&Rc::new(Screen::default()), (64, 48))?;
+        let mut quad = Quad::plain(WHITE, 31);
+        let texels = vec![255; usize::from(WIDER_THAN_A_TEXTURE) * 4];
+        quad.texture = Some(texture(0, WIDER_THAN_A_TEXTURE, &texels));
+        display.insert_model(ID, &model(&[quad])?);
+        let mut scene = scene(Some(camera(1.0)), None);
+        scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+        frame(&mut display, &scene, with(shown), None);
+        let before = memory(&display);
+        let (line, frames) = compared(&mut display, &scene, with(shown), SettingKind::Quality)?;
+        assert!(frames < 300, "{shown:?} {frames}");
+        for index in 0..QualityPreset::ALL.len() {
+            assert_eq!(cost(&line, index)?.gpu_ms, Err("failed"), "{shown:?}");
+        }
+        assert_eq!(line.supersampling_gap, Some("failed"));
+        for _ in 0..5 {
+            frame(
+                &mut display,
+                &scene,
+                with(shown),
+                Some(SettingKind::Quality),
+            );
+            assert_eq!(memory(&display), before, "{shown:?}");
+        }
+        assert_eq!(display.gpu_timing(), Some(TimingState::Idle));
+    }
+    Ok(())
+}

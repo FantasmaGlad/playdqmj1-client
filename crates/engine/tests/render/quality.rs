@@ -110,6 +110,28 @@ fn supersampling_stays_only_when_the_gpu_keeps_its_budget() {
     assert_eq!(trial([2.5, 1.0]), (false, 41));
 }
 
+#[test]
+fn a_trial_ends_when_as_many_readings_fail_as_it_needs() {
+    let load = Load {
+        sizes: [Some((1_280, 720)), None],
+        triangles: Some(700),
+    };
+    let run = |reading: fn(u64) -> Option<f32>| {
+        let mut trial = Supersampling::default();
+        let mut readings = 0;
+        trial.observe(load, readings, None);
+        while trial.is_measuring() && readings < 1_000 {
+            readings += 1;
+            trial.observe(load, readings, reading(readings));
+            trial.observe(load, readings, None);
+        }
+        (readings, trial.is_on(), trial.has_failed())
+    };
+    assert_eq!(run(|_| None), (31, false, true));
+    assert_eq!(run(|n| (n > 60).then_some(1.0)), (31, false, true));
+    assert_eq!(run(|n| (n % 4 != 0).then_some(1.0)), (109, true, false));
+}
+
 fn frames(display: &mut Display, scene: &Scene, quality: QualityPreset, count: u32) {
     let settings = Settings::default().with(SettingChange::Quality(quality));
     for _ in 0..count {

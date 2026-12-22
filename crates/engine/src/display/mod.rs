@@ -282,7 +282,7 @@ impl Display {
             let timer = renderer.timer();
             let load = self.load();
             self.supersampling
-                .observe(load, timer.samples(), timer.last_ms());
+                .observe(load, timer.readings(), timer.last_ms());
         } else if quality == QualityPreset::Ultra {
             self.supersampling.stop();
         }

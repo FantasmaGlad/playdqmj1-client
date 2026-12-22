@@ -176,6 +176,7 @@ pub struct GpuTimer {
     state: TimingState,
     sequence: u64,
     collected: u64,
+    readings: u64,
     samples: u64,
     last_ms: Option<f32>,
 }
@@ -192,6 +193,7 @@ impl GpuTimer {
             intervals,
             sequence: 0,
             collected: 0,
+            readings: 0,
             samples: 0,
             last_ms: None,
         }
@@ -212,6 +214,10 @@ impl GpuTimer {
 
     pub const fn samples(&self) -> u64 {
         self.samples
+    }
+
+    pub const fn readings(&self) -> u64 {
+        self.readings
     }
 
     pub const fn intervals(&self) -> Option<&IntervalTimer> {
@@ -247,6 +253,7 @@ impl GpuTimer {
             }
             self.collected = sequence;
             self.last_ms = sample;
+            self.readings += 1;
             self.samples += u64::from(sample.is_some());
             self.state = if sample.is_some() {
                 TimingState::Measured
