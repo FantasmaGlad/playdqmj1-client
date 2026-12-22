@@ -5,7 +5,6 @@ mod snapshot;
 
 pub use preferences::{MAX_PREFERENCES_BYTES, preference_pairs};
 pub use rom::{RomProgress, RomStage, RomSummary};
-pub use snapshot::PlatformReport;
 
 use audio::RateWindow;
 use rom::{RomState, fault};
@@ -18,8 +17,8 @@ use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    CostTable, EventLog, FrameTimes, History, JsonObject, Metric, Reading, Readings, cause,
-    measured_ms,
+    CostTable, EventLog, FrameTimes, GpuReading, History, JsonObject, Metric, Reading, Readings,
+    cause, measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -78,6 +77,26 @@ impl ModelSummary {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RenderedFrame {
+    pub stats: FrameStats,
+    pub gpu: GpuReading,
+    pub acquire_ms: Reading,
+}
+
+impl Default for RenderedFrame {
+    fn default() -> Self {
+        Self {
+            stats: FrameStats::default(),
+            gpu: GpuReading {
+                ms: Err(cause::NO_FRAME),
+                sample: 0,
+            },
+            acquire_ms: Err(cause::NO_FRAME),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Session {
     pub instance_id: u8,
@@ -102,8 +121,8 @@ pub struct Session {
     steps: FrameSteps,
     pub frame_index: u64,
     pub cpu_ms: Reading,
-    rendered: FrameStats,
-    last_frame: FrameStats,
+    rendered: RenderedFrame,
+    last_frame: RenderedFrame,
     pub audio_underruns: Option<u32>,
 }
 
@@ -135,8 +154,8 @@ impl Session {
             steps: FrameSteps::default(),
             frame_index: 0,
             cpu_ms: Err(cause::NO_FRAME),
-            rendered: FrameStats::default(),
-            last_frame: FrameStats::default(),
+            rendered: RenderedFrame::default(),
+            last_frame: RenderedFrame::default(),
             audio_underruns: None,
         }
     }
@@ -279,12 +298,15 @@ impl Session {
     }
 
     pub const fn frame_presented(&self) -> bool {
-        self.rendered.overlay_triangles.is_some()
+        self.rendered.stats.overlay_triangles.is_some()
     }
 
-    pub fn record_frame(&mut self, stats: FrameStats, gpu_ms: Reading) {
-        self.rendered = stats;
-        self.readings.gpu_ms = gpu_ms.and_then(measured_ms);
+    pub fn record_frame(&mut self, frame: RenderedFrame) {
+        self.readings.gpu_ms = frame.gpu.ms.and_then(measured_ms);
+        self.rendered = RenderedFrame {
+            acquire_ms: frame.acquire_ms.and_then(measured_ms),
+            ..frame
+        };
     }
 
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {

@@ -1,24 +1,12 @@
 use core::fmt::Display;
 
-use playdqmj1_audio::{AudioRates, SynthesisLoad};
-use playdqmj1_gfx::SurfaceCounters;
+use playdqmj1_audio::{AudioRates, MeasureGap, OutputReport, SynthesisLoad};
 
 use crate::diagnostics::frame_times::FpsStats;
 use crate::diagnostics::measure::{Measure, Reading, cause, finite, measured_ms, measured_percent};
+use crate::diagnostics::platform::PlatformReport;
 use crate::diagnostics::report::JsonObject;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct GpuMemoryStats {
-    pub textures: u32,
-    pub allocated_bytes: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SurfaceStats {
-    pub width: u32,
-    pub height: u32,
-    pub dpi_scale: f32,
-}
+use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioStats {
@@ -34,16 +22,6 @@ pub struct AudioStats {
     pub rejected_instruments: u32,
     pub missed_notes: u32,
     pub missing_waves: u32,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct GpuReport {
-    pub backend: String,
-    pub adapter: String,
-    pub gpu_ms: Option<f32>,
-    pub timing: &'static str,
-    pub memory: GpuMemoryStats,
-    pub counters: SurfaceCounters,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,41 +46,29 @@ pub struct ModelStats {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DebugSnapshot {
     pub version: &'static str,
-    pub target: &'static str,
     pub instance_id: u8,
     pub frame_index: u64,
     pub measured_frame: Measure<u64>,
     pub frame_pauses: u32,
     pub rom_region: &'static str,
     pub rom: Measure<RomStats>,
-    pub gpu_backend: Measure<String>,
-    pub gpu_adapter: Measure<String>,
     pub fps: Measure<FpsStats>,
     pub cpu_ms: Reading,
-    pub cpu_scope: &'static str,
-    pub gpu_ms: Reading,
-    pub gpu_timing: &'static str,
+    pub acquire_wait_ms: Reading,
     pub draw_calls: Measure<u32>,
     pub triangles: Measure<u32>,
     pub overlay_triangles: Measure<u32>,
     pub ds_frames: u64,
     pub ds_frames_dropped: u64,
-    pub surface_counters: Measure<SurfaceCounters>,
-    pub gpu_memory: Measure<GpuMemoryStats>,
     pub model: Measure<ModelStats>,
-    pub surface: Measure<SurfaceStats>,
-    pub display_mode: &'static str,
-    pub quality_preset: &'static str,
-    pub vsync_mode: &'static str,
+    pub settings: Settings,
     pub texture_filter: &'static str,
     pub audio: Measure<AudioStats>,
-    pub audio_output: &'static str,
+    pub audio_output: OutputReport,
     pub audio_volume_percent: Measure<u8>,
-    pub audio_load: Measure<SynthesisLoad>,
-    pub audio_latency_us: Measure<u32>,
     pub audio_rates: Measure<AudioRates>,
     pub audio_rejected_commands: Measure<u32>,
-    pub wasm_memory_bytes: Measure<u64>,
+    pub platform: PlatformReport,
 }
 
 struct Fields {
@@ -142,7 +108,7 @@ impl Fields {
     }
 
     fn audio(self, s: &DebugSnapshot) -> Self {
-        let (audio, load, rates) = (s.audio, s.audio_load, s.audio_rates);
+        let (audio, rates) = (s.audio, s.audio_rates);
         self.number("audio_sseq_id", audio.and_then(|a| a.sseq_id))
             .number("audio_sbnk_id", audio.and_then(|a| a.sbnk_id))
             .number("audio_active_channels", audio.map(|a| a.active_channels))
@@ -159,24 +125,11 @@ impl Fields {
             )
             .number("audio_missed_notes", audio.map(|a| a.missed_notes))
             .number("audio_missing_waves", audio.map(|a| a.missing_waves))
-            .string("audio_output", Ok(s.audio_output))
+            .string("audio_output", Ok(s.audio_output.state.id()))
             .number("audio_volume_percent", s.audio_volume_percent)
-            .fixed(
-                "audio_load_percent",
-                load.and_then(|l| measured_percent(l.mean_ppm)),
-                4,
-            )
-            .fixed(
-                "audio_load_max_percent",
-                load.and_then(|l| measured_percent(l.max_ppm)),
-                4,
-            )
-            .fixed(
-                "audio_latency_ms",
-                s.audio_latency_us
-                    .and_then(|us| measured_ms(us as f32 / 1_000.0)),
-                3,
-            )
+            .fixed("audio_load_percent", s.mean_load_percent(), 4)
+            .fixed("audio_load_max_percent", s.peak_load_percent(), 4)
+            .fixed("audio_latency_ms", s.latency_ms(), 3)
             .fixed(
                 "audio_source_kbit_s",
                 rates.map(|r| kilobits(r.source_bits_per_second)),
@@ -218,19 +171,35 @@ fn borrowed<T>(value: &Measure<T>) -> Measure<&T> {
 }
 
 impl DebugSnapshot {
+    fn load(&self) -> Measure<SynthesisLoad> {
+        self.audio_output.load.map_err(MeasureGap::id)
+    }
+
+    pub fn mean_load_percent(&self) -> Reading {
+        self.load().and_then(|load| measured_percent(load.mean_ppm))
+    }
+
+    pub fn peak_load_percent(&self) -> Reading {
+        self.load().and_then(|load| measured_percent(load.max_ppm))
+    }
+
+    pub fn latency_ms(&self) -> Reading {
+        let latency = self.audio_output.latency_us.map_err(MeasureGap::id);
+        latency.and_then(|us| measured_ms(us as f32 / 1_000.0))
+    }
+
     pub fn to_json(&self) -> String {
         let rom = borrowed(&self.rom);
         let model = borrowed(&self.model);
-        let backend = borrowed(&self.gpu_backend).map(String::as_str);
-        let adapter = borrowed(&self.gpu_adapter).map(String::as_str);
-        let (fps, surface) = (self.fps, self.surface);
-        let (counters, memory) = (self.surface_counters, self.gpu_memory);
+        let platform = &self.platform;
+        let (gpu, surface) = (platform.gpu(), platform.surface());
+        let (fps, settings) = (self.fps, self.settings);
         Fields {
             json: JsonObject::new(),
             gaps: Vec::new(),
         }
         .string("version", Ok(self.version))
-        .string("target", Ok(self.target))
+        .string("target", Ok(platform.target))
         .string("rom_region", Ok(self.rom_region))
         .string("rom_sha256_prefix", rom.map(|r| r.sha256_prefix.as_str()))
         .number("rom_files", rom.map(|r| r.files))
@@ -240,8 +209,8 @@ impl DebugSnapshot {
         .number("frame_index", Ok(self.frame_index))
         .number("measured_frame", self.measured_frame)
         .number("frame_pauses", Ok(self.frame_pauses))
-        .string("gpu_backend", backend)
-        .string("gpu_adapter", adapter)
+        .string("gpu_backend", gpu.map(|g| g.backend.as_str()))
+        .string("gpu_adapter", gpu.and_then(|g| g.adapter()))
         .fixed("fps_instant", fps.and_then(|f| f.instant), 2)
         .fixed("fps_min", fps.map(|f| f.min), 2)
         .fixed(
@@ -257,18 +226,23 @@ impl DebugSnapshot {
         .fixed("frame_jitter_ms", fps.and_then(|f| f.jitter_ms), 3)
         .number("frame_samples", fps.map(|f| f.samples))
         .fixed("cpu_ms", self.cpu_ms, 3)
-        .string("cpu_scope", Ok(self.cpu_scope))
-        .fixed("gpu_ms", self.gpu_ms, 3)
-        .string("gpu_timing", Ok(self.gpu_timing))
+        .string("cpu_scope", Ok(platform.cpu_scope))
+        .fixed("acquire_wait_ms", self.acquire_wait_ms, 3)
+        .fixed("gpu_ms", platform.gpu_ms(), 3)
+        .string(
+            "gpu_timing",
+            Ok(gpu.map_or_else(|cause| cause, |g| g.timing)),
+        )
         .number("draw_calls", self.draw_calls)
         .number("triangles", self.triangles)
         .number("overlay_triangles", self.overlay_triangles)
         .number("ds_frames", Ok(self.ds_frames))
         .number("ds_frames_dropped", Ok(self.ds_frames_dropped))
-        .number("surface_skipped", counters.map(|c| c.skipped))
-        .number("surface_reconfigured", counters.map(|c| c.reconfigured))
-        .number("gpu_textures", memory.map(|m| m.textures))
-        .number("gpu_allocated_bytes", memory.map(|m| m.allocated_bytes))
+        .string("present_mode", platform.present_mode)
+        .number("surface_skipped", gpu.map(|g| g.counters.skipped))
+        .number("surface_reconfigured", gpu.map(|g| g.counters.reconfigured))
+        .number("gpu_textures", gpu.map(|g| g.memory.textures))
+        .number("gpu_allocated_bytes", gpu.map(|g| g.memory.allocated_bytes))
         .string("model_path", model.map(|m| m.path.as_str()))
         .number("model_triangles", model.map(|m| m.triangles))
         .number("model_textures", model.map(|m| m.textures))
@@ -278,9 +252,9 @@ impl DebugSnapshot {
         .number("width", surface.map(|v| v.width))
         .number("height", surface.map(|v| v.height))
         .fixed("dpi_scale", surface.map(|v| v.dpi_scale), 2)
-        .string("display_mode", Ok(self.display_mode))
-        .string("quality_preset", Ok(self.quality_preset))
-        .string("vsync_mode", Ok(self.vsync_mode))
+        .string("display_mode", Ok(settings.display.id()))
+        .string("quality_preset", Ok(settings.quality.id()))
+        .string("vsync_mode", Ok(settings.vsync.id()))
         .string("texture_filter", Ok(self.texture_filter))
         .audio(self)
         .measure(
@@ -288,7 +262,7 @@ impl DebugSnapshot {
             model.map(|m| m.camera_target),
             |json, target| json.fixed_array("camera_target", &target, 3),
         )
-        .number("wasm_memory_bytes", self.wasm_memory_bytes)
+        .number("wasm_memory_bytes", platform.module_memory())
         .finish()
     }
 }

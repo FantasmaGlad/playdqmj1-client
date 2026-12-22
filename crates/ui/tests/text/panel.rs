@@ -1,19 +1,25 @@
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, GpuReading, History, Metric, SynthesisLoad,
+    DebugSnapshot, EventLog, GpuMemoryStats, GpuReading, GpuReport, History, Metric, OutputReport,
+    SynthesisLoad,
 };
-use playdqmj1_engine::{FrameStats, Key, PlatformReport, Session};
+use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Session};
+use playdqmj1_gfx::SurfaceCounters;
 use playdqmj1_ui::f3_panel::draw_panel;
 use playdqmj1_ui::{Charts, ChartsLayout, FontAtlas, FrameTiming, Frontend, Painter};
 
 use crate::reader::text;
 
-pub fn report() -> PlatformReport {
+fn report() -> PlatformReport {
     PlatformReport {
-        target: "native",
-        cpu_scope: "tick_frame",
-        gpu: None,
-        surface: None,
-        memory_bytes: None,
+        gpu: Some(GpuReport {
+            backend: String::from("vulkan"),
+            adapter: String::from("Test GPU"),
+            gpu_ms: Some(0.0),
+            timing: "timestamp_query",
+            memory: GpuMemoryStats::default(),
+            counters: SurfaceCounters::default(),
+        }),
+        ..PlatformReport::new("native", "tick_frame")
     }
 }
 
@@ -38,32 +44,52 @@ fn a_time_the_clock_did_not_see_is_never_shown_as_zero() {
     let timing = FrameTiming {
         dt_ms: 20.0,
         cpu_ms: 0.0,
+        acquire_ms: Some(0.0),
     };
     for sample in 1..=100 {
         ui.begin_frame(timing, (1_280, 720), report);
-        let gpu = GpuReading {
-            ms: Ok(0.0),
-            sample,
+        let frame = RenderedFrame {
+            gpu: GpuReading {
+                ms: Ok(0.0),
+                sample,
+            },
+            acquire_ms: Ok(0.0),
+            ..RenderedFrame::default()
         };
-        ui.end_frame(timing, (1_280, 720), FrameStats::default(), gpu);
+        ui.end_frame(timing, (1_280, 720), frame);
     }
     let shown = text(ui.overlay());
     let missing = "n/a (below clock resolution)";
     assert!(shown.contains(&format!("CPU {missing} (tick frame)")));
     assert!(shown.contains(&format!("jitter {missing}")), "{shown}");
     let mut snapshot = ui.session.snapshot(report());
-    snapshot.gpu_ms = ui.session.readings.gpu_ms;
-    snapshot.audio_load = Ok(SynthesisLoad {
-        mean_ppm: 0,
-        max_ppm: 20,
-    });
-    snapshot.audio_latency_us = Ok(0);
+    snapshot.audio_output = OutputReport {
+        load: Ok(SynthesisLoad {
+            mean_ppm: 0,
+            max_ppm: 20,
+        }),
+        latency_us: Ok(0),
+        ..snapshot.audio_output
+    };
     let shown = panel(&snapshot);
-    for expected in ["GPU", "load", "latency"] {
+    for expected in ["acquire", "GPU", "load", "latency"] {
         let expected = format!("{expected} {missing}");
         assert!(shown.contains(&expected), "{expected} missing from {shown}");
     }
     assert!(shown.contains("peak <0.01%"), "{shown}");
+}
+
+#[test]
+fn the_panel_shows_the_acquisition_wait_and_the_present_mode() {
+    let mut snapshot = Session::new(0).snapshot(report());
+    let shown = panel(&snapshot);
+    assert!(shown.contains("| acquire n/a (no frame) |"), "{shown}");
+    assert!(shown.contains("| present n/a (no surface) |"), "{shown}");
+    snapshot.acquire_wait_ms = Ok(14.5);
+    snapshot.platform.present_mode = Ok("mailbox");
+    let shown = panel(&snapshot);
+    assert!(shown.contains("| acquire 14.50 ms |"), "{shown}");
+    assert!(shown.contains("| present mailbox |"), "{shown}");
 }
 
 #[test]

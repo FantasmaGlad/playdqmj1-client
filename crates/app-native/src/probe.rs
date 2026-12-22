@@ -27,12 +27,6 @@ pub fn probe_rom(path: &Path) -> Result<String, String> {
     player.render(&mut pcm);
     session.report_audio(player.report(), None);
     session.cpu_ms = measured_ms(start.elapsed().as_secs_f32() * 1000.0);
-    let report = PlatformReport {
-        target: "native",
-        cpu_scope: "rom_probe",
-        gpu: None,
-        surface: None,
-        memory_bytes: None,
-    };
+    let report = PlatformReport::new("native", "rom_probe");
     Ok(session.snapshot(report).to_json())
 }

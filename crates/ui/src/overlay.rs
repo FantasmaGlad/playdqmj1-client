@@ -279,6 +279,6 @@ fn sample_memory(session: &mut Session, report: &PlatformReport) {
 
 fn display_period(snapshot: &DebugSnapshot) -> Option<f32> {
     let stats = snapshot.fps.ok()?;
-    let locked = snapshot.vsync_mode == VsyncMode::Auto.id();
+    let locked = snapshot.settings.vsync == VsyncMode::Auto;
     (locked && stats.samples >= ONE_PERCENT_SAMPLES).then_some(stats.median_ms)
 }

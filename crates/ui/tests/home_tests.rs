@@ -16,14 +16,10 @@ fn draw(ui: &mut Frontend) -> usize {
     let timing = FrameTiming {
         dt_ms: 20.0,
         cpu_ms: 2.0,
+        acquire_ms: None,
     };
-    ui.begin_frame(timing, (1280, 720), || PlatformReport {
-        target: "native",
-        cpu_scope: "tick_frame",
-        gpu: None,
-        surface: None,
-        memory_bytes: None,
-    });
+    let report = || PlatformReport::new("native", "tick_frame");
+    ui.begin_frame(timing, (1280, 720), report);
     ui.overlay().len()
 }
 

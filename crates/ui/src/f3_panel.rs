@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
-    Reading, Shown, SynthesisLoad, Words, measured_ms, measured_percent,
+    DebugSnapshot, EventLog, FpsStats, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES, Reading,
+    Shown, Words,
 };
 
 use crate::figures::Hundredths;
@@ -45,7 +45,10 @@ pub fn draw_panel(
 
 fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     flow.line()
-        .item(TEXT, format_args!("PlayDQMJ1 {} ({})", s.version, s.target))
+        .item(
+            TEXT,
+            format_args!("PlayDQMJ1 {} ({})", s.version, s.platform.target),
+        )
         .item(TEXT, format_args!("frame {}", Shown(&s.measured_frame)))
         .item(TEXT, format_args!("pauses {}", s.frame_pauses));
     match &s.fps {
@@ -55,12 +58,20 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
                 .item(TEXT, format_args!("FPS n/a ({})", Words(cause)));
         }
     }
+    let scope = Words(s.platform.cpu_scope);
     flow.line()
         .item(
             TEXT,
-            format_args!("CPU {} ({})", Milliseconds(&s.cpu_ms), Words(s.cpu_scope)),
+            format_args!("CPU {} ({scope})", Milliseconds(&s.cpu_ms)),
         )
-        .item(TEXT, format_args!("GPU {}", Milliseconds(&s.gpu_ms)))
+        .item(
+            TEXT,
+            format_args!("acquire {}", Milliseconds(&s.acquire_wait_ms)),
+        )
+        .item(
+            TEXT,
+            format_args!("GPU {}", Milliseconds(&s.platform.gpu_ms())),
+        )
         .item(TEXT, format_args!("DS frames {}", s.ds_frames))
         .item(TEXT, format_args!("dropped {}", s.ds_frames_dropped));
 }
@@ -90,9 +101,12 @@ fn tail_low(flow: &mut TextFlow<'_>, name: &str, low: Option<f32>, required: usi
 }
 
 fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    let gpu = s.platform.gpu();
+    let backend = gpu.map(|gpu| gpu.backend.as_str());
+    let adapter = gpu.and_then(|gpu| gpu.adapter());
     flow.line()
-        .item(TEXT, format_args!("GPU {}", Shown(&s.gpu_backend)))
-        .item(TEXT, format_args!("{}", Shown(&s.gpu_adapter)));
+        .item(TEXT, format_args!("GPU {}", Shown(&backend)))
+        .item(TEXT, format_args!("{}", Shown(&adapter)));
     flow.line()
         .item(TEXT, format_args!("Draws {}", Shown(&s.draw_calls)))
         .item(TEXT, format_args!("tris {}", Shown(&s.triangles)))
@@ -100,7 +114,7 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             TEXT,
             format_args!("overlay tris {}", Shown(&s.overlay_triangles)),
         );
-    match &s.surface {
+    match s.platform.surface() {
         Ok(v) => flow.line().item(
             TEXT,
             format_args!("Surface {}x{} @{:.2}", v.width, v.height, v.dpi_scale),
@@ -109,14 +123,21 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .line()
             .item(TEXT, format_args!("Surface n/a ({})", Words(cause))),
     };
-    let skipped = map(&s.surface_counters, |c| c.skipped);
-    let reconfigured = map(&s.surface_counters, |c| c.reconfigured);
-    flow.item(TEXT, format_args!("skipped {}", Shown(&skipped)))
-        .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
+    let skipped = gpu.map(|gpu| gpu.counters.skipped);
+    let reconfigured = gpu.map(|gpu| gpu.counters.reconfigured);
+    flow.item(
+        TEXT,
+        format_args!("present {}", Shown(&s.platform.present_mode)),
+    )
+    .item(TEXT, format_args!("skipped {}", Shown(&skipped)))
+    .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
     flow.line()
-        .item(TEXT, format_args!("Display {}", Words(s.display_mode)))
-        .item(TEXT, format_args!("quality {}", s.quality_preset))
-        .item(TEXT, format_args!("vsync {}", s.vsync_mode))
+        .item(
+            TEXT,
+            format_args!("Display {}", Words(s.settings.display.id())),
+        )
+        .item(TEXT, format_args!("quality {}", s.settings.quality.id()))
+        .item(TEXT, format_args!("vsync {}", s.settings.vsync.id()))
         .item(TEXT, format_args!("filter {}", s.texture_filter));
 }
 
@@ -137,9 +158,10 @@ fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .line()
             .item(TEXT, format_args!("Model n/a ({})", Words(cause))),
     };
-    let textures = map(&s.gpu_memory, |memory| memory.textures);
-    let gpu = map(&s.gpu_memory, |memory| mebibytes(memory.allocated_bytes));
-    let module = map(&s.wasm_memory_bytes, |bytes| mebibytes(*bytes));
+    let memory = s.platform.gpu().map(|gpu| gpu.memory);
+    let textures = memory.map(|memory| memory.textures);
+    let gpu = memory.map(|memory| mebibytes(memory.allocated_bytes));
+    let module = s.platform.module_memory().map(mebibytes);
     flow.line()
         .item(TEXT, format_args!("Memory GPU {:.2} MiB", Shown(&gpu)))
         .item(TEXT, format_args!("{} textures", Shown(&textures)))
@@ -149,15 +171,13 @@ fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     let volume = &s.audio_volume_percent;
     flow.line()
-        .item(TEXT, format_args!("Audio {}", Words(s.audio_output)))
+        .item(
+            TEXT,
+            format_args!("Audio {}", Words(s.audio_output.state.id())),
+        )
         .item(TEXT, format_args!("volume {}%", Shown(volume)));
-    let load = |ppm: fn(SynthesisLoad) -> u32| {
-        let percent = s.audio_load.and_then(|l| measured_percent(ppm(l)));
-        percent.map(Hundredths)
-    };
-    let (mean, peak) = (load(|l| l.mean_ppm), load(|l| l.max_ppm));
-    let latency = s.audio_latency_us;
-    let latency = latency.and_then(|us| measured_ms(us as f32 / 1_000.0));
+    let mean = s.mean_load_percent().map(Hundredths);
+    let peak = s.peak_load_percent().map(Hundredths);
     match &s.audio_rates {
         Ok(rates) => flow
             .item(
@@ -172,7 +192,10 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     };
     flow.item(TEXT, format_args!("load {}%", Shown(&mean)))
         .item(TEXT, format_args!("peak {}%", Shown(&peak)))
-        .item(TEXT, format_args!("latency {}", Milliseconds(&latency)));
+        .item(
+            TEXT,
+            format_args!("latency {}", Milliseconds(&s.latency_ms())),
+        );
     let Ok(audio) = &s.audio else {
         return;
     };
@@ -215,10 +238,6 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .item(TEXT, format_args!("missed notes {}", audio.missed_notes))
             .item(TEXT, format_args!("missing waves {}", audio.missing_waves));
     }
-}
-
-fn map<T, U>(value: &Measure<T>, convert: impl FnOnce(&T) -> U) -> Measure<U> {
-    value.as_ref().map(convert).map_err(|cause| *cause)
 }
 
 fn mebibytes(bytes: u64) -> f64 {

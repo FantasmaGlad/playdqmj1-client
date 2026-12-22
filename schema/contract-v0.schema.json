@@ -73,10 +73,12 @@
             "frame_jitter_ms",
             "frame_samples",
             "cpu_ms",
+            "acquire_wait_ms",
             "gpu_ms",
             "draw_calls",
             "triangles",
             "overlay_triangles",
+            "present_mode",
             "surface_skipped",
             "surface_reconfigured",
             "gpu_textures",
@@ -288,9 +290,15 @@
           "type": "string",
           "enum": [
             "tick_frame",
-            "frame_with_present_wait",
             "rom_probe"
           ]
+        },
+        "acquire_wait_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "gpu_ms": {
           "type": [
@@ -336,6 +344,18 @@
         "ds_frames_dropped": {
           "type": "integer",
           "minimum": 0
+        },
+        "present_mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "fifo",
+            "immediate",
+            "mailbox",
+            null
+          ]
         },
         "surface_skipped": {
           "type": [
@@ -646,6 +666,7 @@
         "frame_samples",
         "cpu_ms",
         "cpu_scope",
+        "acquire_wait_ms",
         "gpu_ms",
         "gpu_timing",
         "draw_calls",
@@ -653,6 +674,7 @@
         "overlay_triangles",
         "ds_frames",
         "ds_frames_dropped",
+        "present_mode",
         "surface_skipped",
         "surface_reconfigured",
         "gpu_textures",

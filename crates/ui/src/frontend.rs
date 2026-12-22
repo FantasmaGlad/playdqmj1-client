@@ -1,7 +1,7 @@
-use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading};
+use playdqmj1_engine::diagnostics::{CostConditions, FrameCost, GpuReading, cause};
 use playdqmj1_engine::{
-    Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, Session, SettingChange,
-    ToolScene, Window,
+    Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
+    SettingChange, ToolScene, Window,
 };
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -22,6 +22,7 @@ pub enum UiEvent {
 pub struct FrameTiming {
     pub dt_ms: f32,
     pub cpu_ms: f32,
+    pub acquire_ms: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -167,11 +168,15 @@ impl Frontend {
         for event in display.take_events() {
             self.session.log.push(event);
         }
-        let gpu = GpuReading {
-            ms: display.gpu_ms(),
-            sample: display.gpu_samples(),
+        let frame = RenderedFrame {
+            stats,
+            gpu: GpuReading {
+                ms: display.gpu_ms(),
+                sample: display.gpu_samples(),
+            },
+            acquire_ms: timing.acquire_ms.ok_or(cause::NOT_REPORTED),
         };
-        self.end_frame(timing, size, stats, gpu);
+        self.end_frame(timing, size, frame);
         stats
     }
 
@@ -191,15 +196,9 @@ impl Frontend {
         self.overlay.prepare(&mut self.session, state, platform);
     }
 
-    pub fn end_frame(
-        &mut self,
-        timing: FrameTiming,
-        size: (u32, u32),
-        stats: FrameStats,
-        gpu: GpuReading,
-    ) {
+    pub fn end_frame(&mut self, timing: FrameTiming, size: (u32, u32), frame: RenderedFrame) {
         let session = &mut self.session;
-        session.record_frame(stats, gpu.ms);
+        session.record_frame(frame);
         if !self.menu.open || session.is_loading() {
             return;
         }
@@ -220,7 +219,7 @@ impl Frontend {
                 cpu_ms: session.cpu_ms,
                 gpu: GpuReading {
                     ms: session.readings.gpu_ms,
-                    ..gpu
+                    ..frame.gpu
                 },
             },
         );

@@ -7,7 +7,7 @@ use playdqmj1_engine::diagnostics::{
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
-    DisplayMode, FrameStats, ModelSummary, QualityPreset, RomSummary, SettingChange, Settings,
+    DisplayMode, ModelSummary, QualityPreset, RenderedFrame, RomSummary, SettingChange, Settings,
 };
 
 #[test]
@@ -353,7 +353,10 @@ fn a_time_the_clock_never_saw_is_absent_in_the_costs_and_the_graphs() {
     let mut session = Session::new(0);
     for _ in 0..600 {
         session.advance(16.0, 0.0);
-        session.record_frame(FrameStats::default(), Ok(0.0));
+        session.record_frame(RenderedFrame {
+            gpu: gpu(0.0, 1),
+            ..RenderedFrame::default()
+        });
     }
     assert_eq!((session.cpu_ms, session.readings.gpu_ms), (unseen, unseen));
     for metric in [Metric::Cpu, Metric::Gpu] {

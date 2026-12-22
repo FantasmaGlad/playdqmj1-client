@@ -188,7 +188,11 @@ impl PlayDqmj1Session {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
             None => display.acquire(dt_ms),
         }
-        let timing = FrameTiming { dt_ms, cpu_ms };
+        let timing = FrameTiming {
+            dt_ms,
+            cpu_ms,
+            acquire_ms: display.acquire_wait_ms(),
+        };
         let stats = self
             .frontend
             .frame(display, timing, |d| platform_report(d, surface));
@@ -307,18 +311,13 @@ impl PlayDqmj1Session {
 }
 
 fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        gpu: display.report(),
-        ..platform_report_without_display(surface)
-    }
+    platform_report_without_display(surface).with_display(display)
 }
 
 fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
     PlatformReport {
-        target: TARGET,
-        cpu_scope: CPU_SCOPE,
-        gpu: None,
         surface,
         memory_bytes: surfaces::module_memory_bytes(),
+        ..PlatformReport::new(TARGET, CPU_SCOPE)
     }
 }

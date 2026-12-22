@@ -5,7 +5,7 @@ use playdqmj1_engine::diagnostics::{
     CostConditions, CostTable, EventLog, FrameCost, GpuReading, Metric, ModelStats,
 };
 use playdqmj1_engine::{
-    DisplayMode, FrameStats, Key, MasterVolume, PlatformReport, QualityPreset, Session,
+    DisplayMode, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame, Session,
     SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
@@ -41,19 +41,28 @@ fn frontend() -> Frontend {
 }
 
 fn report() -> PlatformReport {
-    PlatformReport {
-        target: "native",
-        cpu_scope: "tick_frame",
-        gpu: None,
-        surface: None,
-        memory_bytes: None,
+    PlatformReport::new("native", "tick_frame")
+}
+
+const fn timing(dt_ms: f32, cpu_ms: f32) -> FrameTiming {
+    FrameTiming {
+        dt_ms,
+        cpu_ms,
+        acquire_ms: None,
     }
 }
 
-const TIMING: FrameTiming = FrameTiming {
-    dt_ms: 20.0,
-    cpu_ms: 2.0,
-};
+const TIMING: FrameTiming = timing(20.0, 2.0);
+
+fn rendered(gpu_ms: f32, sample: u32) -> RenderedFrame {
+    RenderedFrame {
+        gpu: GpuReading {
+            ms: Ok(gpu_ms),
+            sample: u64::from(sample),
+        },
+        ..RenderedFrame::default()
+    }
+}
 
 fn draw(ui: &mut Frontend) {
     ui.begin_frame(TIMING, (1280, 720), report);
@@ -68,21 +77,14 @@ fn press_f3(ui: &mut Frontend, chord: Option<Key>) {
 }
 
 fn run_frames(ui: &mut Frontend, hz: u32, frames: u32) -> u32 {
-    let timing = FrameTiming {
-        dt_ms: 1000.0 / hz as f32,
-        cpu_ms: 1.0,
-    };
+    let timing = timing(1000.0 / hz as f32, 1.0);
     let mut reports = 0;
     for sample in 0..frames {
         ui.begin_frame(timing, (1280, 720), || {
             reports += 1;
             report()
         });
-        let gpu = GpuReading {
-            ms: Ok(0.5),
-            sample: u64::from(sample),
-        };
-        ui.end_frame(timing, (1280, 720), FrameStats::default(), gpu);
+        ui.end_frame(timing, (1280, 720), rendered(0.5, sample));
     }
     reports
 }
@@ -122,15 +124,10 @@ fn charts_move_between_two_text_refreshes_without_touching_the_text() {
     press_f3(&mut ui, Some(Key::Letter(b'P')));
     press_f3(&mut ui, None);
     for dt_ms in [20.0, 90.0, 20.0, 40.0] {
-        let timing = FrameTiming { dt_ms, cpu_ms: 1.0 };
-        ui.begin_frame(timing, (1280, 720), report);
+        ui.begin_frame(timing(dt_ms, 1.0), (1280, 720), report);
     }
     let before = ui.overlay().to_vec();
-    let timing = FrameTiming {
-        dt_ms: 36.0,
-        cpu_ms: 9.0,
-    };
-    ui.begin_frame(timing, (1280, 720), report);
+    ui.begin_frame(timing(36.0, 9.0), (1280, 720), report);
     let top = ChartsLayout::for_surface((1280, 720), 1).top;
     let changed = changed_range(&before, ui.overlay()).map_or(0, |range| range.start);
     let text = before
@@ -496,7 +493,7 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
                                     volume,
                                 },
                                 costs,
-                                cpu_scope: "frame_with_present_wait",
+                                cpu_scope: "below_clock_resolution",
                                 rom: name,
                                 model: name,
                                 music: name,
@@ -577,11 +574,7 @@ fn costs_are_measured_only_while_the_menu_is_open() {
     let run = |ui: &mut Frontend, frames: u32| {
         for sample in 0..frames {
             draw(ui);
-            let gpu = GpuReading {
-                ms: Ok(1.0),
-                sample: u64::from(sample),
-            };
-            ui.end_frame(TIMING, (1280, 720), FrameStats::default(), gpu);
+            ui.end_frame(TIMING, (1280, 720), rendered(1.0, sample));
         }
     };
     run(&mut ui, 100);

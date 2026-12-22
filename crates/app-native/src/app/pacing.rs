@@ -18,6 +18,12 @@ impl NativeApp {
         self.pacer.drawn(presented, Instant::now());
     }
 
+    fn request_redraw(&self) {
+        if let Some(windows) = self.windows.as_ref() {
+            windows.main.request_redraw();
+        }
+    }
+
     pub(super) fn schedule_frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(windows) = self.windows.as_ref() else {
             return;
@@ -30,6 +36,7 @@ impl NativeApp {
         let next = self.pacer.next(Instant::now(), visibility);
         if matches!(next, Next::Draw | Next::AskRedraw) {
             self.acquire();
+            self.request_redraw();
         }
         event_loop.set_control_flow(match next {
             Next::Draw => ControlFlow::Poll,

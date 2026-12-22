@@ -60,6 +60,7 @@ pub struct NativeApp {
     pacer: Pacer,
     last_frame: Option<Instant>,
     last_acquire: Instant,
+    acquire_ms: f32,
     cpu_ms: f32,
     failed: Option<String>,
 }
@@ -92,6 +93,7 @@ impl NativeApp {
             pacer: Pacer::default(),
             last_frame: None,
             last_acquire: Instant::now(),
+            acquire_ms: 0.0,
             cpu_ms: 0.0,
             failed: None,
         }
@@ -175,10 +177,11 @@ impl NativeApp {
         windows
             .display
             .acquire_timed(elapsed_ms as f32, || milliseconds(start.elapsed()));
-        windows.main.request_redraw();
+        self.acquire_ms += windows.display.acquire_wait_ms().unwrap_or_default();
     }
 
     fn redraw(&mut self) {
+        self.acquire();
         let start = Instant::now();
         let dt_ms = self.last_frame.map_or(0.0, |last| {
             start.duration_since(last).as_secs_f32() * 1000.0
@@ -188,22 +191,23 @@ impl NativeApp {
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
-        windows.display.acquire(0.0);
-        let surface = Some(surface_stats(&windows.main));
+        let window = Arc::clone(&windows.main);
         let timing = FrameTiming {
             dt_ms,
             cpu_ms: self.cpu_ms,
+            acquire_ms: Some(core::mem::take(&mut self.acquire_ms)),
         };
-        self.frontend.frame(&mut windows.display, timing, |d| {
-            platform_report(d, surface)
-        });
+        self.frontend
+            .frame(&mut windows.display, timing, |display| {
+                platform_report(display, &window)
+            });
         self.cpu_ms = start.elapsed().as_secs_f32() * 1000.0;
     }
 
     fn snapshot_json(&self) -> String {
         let report = self.windows.as_ref().map_or_else(
-            || platform_report_without_display(None),
-            |w| platform_report(&w.display, Some(surface_stats(&w.main))),
+            || PlatformReport::new(TARGET, CPU_SCOPE),
+            |windows| platform_report(&windows.display, &windows.main),
         );
         self.frontend.session.snapshot(report).to_json()
     }
@@ -340,19 +344,9 @@ fn surface_stats(window: &Window) -> SurfaceStats {
     }
 }
 
-fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
+fn platform_report(display: &Display, window: &Window) -> PlatformReport {
     PlatformReport {
-        gpu: display.report(),
-        ..platform_report_without_display(surface)
-    }
-}
-
-const fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        target: TARGET,
-        cpu_scope: CPU_SCOPE,
-        gpu: None,
-        surface,
-        memory_bytes: None,
+        surface: Some(surface_stats(window)),
+        ..PlatformReport::new(TARGET, CPU_SCOPE).with_display(display)
     }
 }

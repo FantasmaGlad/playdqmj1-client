@@ -3,10 +3,11 @@ pub mod frame_times;
 pub mod history;
 pub mod log;
 pub mod measure;
+pub mod platform;
 pub mod report;
 pub mod snapshot;
 
-pub use playdqmj1_audio::{AudioRates, SynthesisLoad};
+pub use playdqmj1_audio::{AudioRates, OutputReport, OutputState, SynthesisLoad};
 
 pub use cost::{CostConditions, CostTable, FrameCost, OptionCost, SETTLE_FRAMES, SETTLE_MS};
 pub use frame_times::{FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES};
@@ -19,7 +20,6 @@ pub use measure::{
     GpuReading, Measure, Reading, Shown, Words, cause, finite, in_mean, measured_ms,
     measured_percent,
 };
+pub use platform::{GpuMemoryStats, GpuReport, PlatformReport, SurfaceStats};
 pub use report::{JsonObject, escape_json, sha256_prefix, sha256_prefix_from_hex};
-pub use snapshot::{
-    AudioStats, DebugSnapshot, GpuMemoryStats, GpuReport, ModelStats, RomStats, SurfaceStats,
-};
+pub use snapshot::{AudioStats, DebugSnapshot, ModelStats, RomStats};

@@ -1,17 +1,17 @@
-use playdqmj1_audio::AudioPlayer;
+use playdqmj1_audio::{AudioPlayer, OutputReport, OutputState};
 use playdqmj1_engine::contract::{
     copy_snapshot_json, open_rom_json, setting_changed_json, settings_json,
 };
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReport, Measure,
-    ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
+    AudioRates, AudioStats, DebugSnapshot, FpsStats, GpuMemoryStats, GpuReading, GpuReport,
+    Measure, ModelStats, Reading, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
 use playdqmj1_engine::{
-    DisplayMode, FrameStats, MasterVolume, ModelSummary, PlatformReport, QualityPreset, RomSummary,
-    Session, SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, FrameStats, MasterVolume, ModelSummary, PlatformReport, QualityPreset,
+    RenderedFrame, RomSummary, Session, SettingChange, SettingKind, Settings, VsyncMode,
 };
-use playdqmj1_gfx::{DrawStats, SurfaceCounters};
+use playdqmj1_gfx::{DrawStats, SurfaceCounters, present_mode_id, select_present_mode, wgpu};
 use serde_json::{Map, Value};
 
 const SCHEMA: &str = include_str!("../../../schema/contract-v0.schema.json");
@@ -246,14 +246,8 @@ fn enum_ids(root: &Value, name: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn probe_report() -> PlatformReport {
-    PlatformReport {
-        target: "native",
-        cpu_scope: "rom_probe",
-        gpu: None,
-        surface: None,
-        memory_bytes: None,
-    }
+const fn probe_report() -> PlatformReport {
+    PlatformReport::new("native", "rom_probe")
 }
 
 #[test]
@@ -263,6 +257,31 @@ fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
         let engine: Vec<&str> = kind.changes().iter().map(|c| c.value_id()).collect();
         assert_eq!(enum_ids(&root, kind.id())?, engine, "{}", kind.id());
     }
+    Ok(())
+}
+
+#[test]
+fn the_schema_lists_every_present_mode_a_surface_can_select() -> Result<(), String> {
+    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+    let caps = |present_modes: &[wgpu::PresentMode]| wgpu::SurfaceCapabilities {
+        present_modes: present_modes.to_vec(),
+        ..wgpu::SurfaceCapabilities::default()
+    };
+    let every = caps(&[Fifo, Immediate, Mailbox]);
+    let selected = [
+        select_present_mode(&every, false),
+        select_present_mode(&every, true),
+        select_present_mode(&caps(&[Fifo, Mailbox]), true),
+        select_present_mode(&caps(&[Fifo]), true),
+    ]
+    .map(present_mode_id);
+    assert_eq!(selected, ["fifo", "immediate", "mailbox", "fifo"]);
+    let root = schema()?;
+    let modes = root.pointer("/$defs/debug_snapshot/properties/present_mode/enum");
+    let modes = modes.and_then(Value::as_array).ok_or("no mode list")?;
+    let listed: Vec<Option<&str>> = modes.iter().map(Value::as_str).collect();
+    let expected = [Some("fifo"), Some("immediate"), Some("mailbox"), None];
+    assert_eq!(listed, expected);
     Ok(())
 }
 
@@ -307,10 +326,37 @@ fn unloaded_session_snapshot_and_copy_event_match_the_schema() -> Result<(), Str
     Ok(())
 }
 
+fn measured_platform() -> PlatformReport {
+    PlatformReport {
+        target: "wasm32",
+        cpu_scope: "tick_frame",
+        gpu: Some(GpuReport {
+            backend: String::from("BrowserWebGpu"),
+            adapter: String::from("GPU \"Test\""),
+            gpu_ms: Some(0.75),
+            timing: "timestamp_query",
+            memory: GpuMemoryStats {
+                textures: 3,
+                allocated_bytes: 3_686_512,
+            },
+            counters: SurfaceCounters {
+                skipped: 0,
+                reconfigured: 1,
+            },
+        }),
+        present_mode: Ok("fifo"),
+        surface: Some(SurfaceStats {
+            width: 1280,
+            height: 720,
+            dpi_scale: 1.0,
+        }),
+        memory_bytes: Some(33_554_432),
+    }
+}
+
 fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
     DebugSnapshot {
         version: "0.1.0+abcdef0",
-        target: "wasm32",
         instance_id: 0,
         frame_index: 120,
         measured_frame: Ok(119),
@@ -322,26 +368,14 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             indexed_files: 1_024,
             rejected_blobs: Ok(3),
         }),
-        gpu_backend: Ok(String::from("BrowserWebGpu")),
-        gpu_adapter: Ok(String::from("GPU \"Test\"")),
         fps,
         cpu_ms: Ok(1.25),
-        cpu_scope: "tick_frame",
-        gpu_ms: Ok(0.75),
-        gpu_timing: "timestamp_query",
+        acquire_wait_ms: Ok(14.5),
         draw_calls: Ok(1),
         triangles: Ok(4_096),
         overlay_triangles: Ok(640),
         ds_frames: 120,
         ds_frames_dropped: 3,
-        surface_counters: Ok(SurfaceCounters {
-            skipped: 0,
-            reconfigured: 1,
-        }),
-        gpu_memory: Ok(GpuMemoryStats {
-            textures: 3,
-            allocated_bytes: 3_686_512,
-        }),
         model: Ok(ModelStats {
             path: String::from("data/model.nsbmd"),
             triangles: 4_096,
@@ -351,14 +385,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             textures_missing: 6,
             textures_failed: 7,
         }),
-        surface: Ok(SurfaceStats {
-            width: 1280,
-            height: 720,
-            dpi_scale: 1.0,
-        }),
-        display_mode: "adaptive",
-        quality_preset: "ultra",
-        vsync_mode: "unlocked",
+        settings: Settings::default().with(SettingChange::Vsync(VsyncMode::Unlocked)),
         texture_filter: "linear",
         audio: Ok(AudioStats {
             sseq_id: Ok(1),
@@ -374,19 +401,21 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             missed_notes: 10,
             missing_waves: 12,
         }),
-        audio_output: "live",
+        audio_output: OutputReport {
+            load: Ok(SynthesisLoad {
+                mean_ppm: 3_100,
+                max_ppm: 12_500,
+            }),
+            latency_us: Ok(21_340),
+            ..OutputReport::without_measures(OutputState::Live)
+        },
         audio_volume_percent: Ok(85),
-        audio_load: Ok(SynthesisLoad {
-            mean_ppm: 3_100,
-            max_ppm: 12_500,
-        }),
-        audio_latency_us: Ok(21_340),
         audio_rates: Ok(AudioRates {
             output_bits_per_second: 3_072_000,
             source_bits_per_second: 267_432,
         }),
         audio_rejected_commands: Ok(11),
-        wasm_memory_bytes: Ok(33_554_432),
+        platform: measured_platform(),
     }
 }
 
@@ -433,7 +462,9 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"quality_preset\":\"ultra\"",
         "\"vsync_mode\":\"unlocked\"",
         "\"ds_frames_dropped\":3",
+        "\"present_mode\":\"fifo\"",
         "\"gpu_adapter\":\"GPU \\\"Test\\\"\"",
+        "\"acquire_wait_ms\":14.500",
         "\"gpu_ms\":0.750",
         "\"gpu_timing\":\"timestamp_query\"",
         "\"draw_calls\":1",
@@ -469,16 +500,17 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
 #[test]
 fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), String> {
     let mut snap = measured_snapshot(Err(cause::NO_FRAME));
-    snap.gpu_ms = Err(cause::UNSUPPORTED);
-    snap.gpu_timing = "unsupported";
+    if let Some(gpu) = snap.platform.gpu.as_mut() {
+        (gpu.gpu_ms, gpu.timing) = (None, cause::UNSUPPORTED);
+    }
     snap.draw_calls = Err(cause::NO_MODEL);
     snap.triangles = Err(cause::NO_MODEL);
-    snap.gpu_memory = Err(cause::NO_SURFACE);
-    snap.surface = Err(cause::NO_SURFACE);
+    snap.platform.surface = None;
     if let Ok(audio) = snap.audio.as_mut() {
         audio.output_underruns = Err(cause::NOT_REPORTED);
     }
-    snap.wasm_memory_bytes = Err(cause::NATIVE_TARGET);
+    snap.platform.target = "native";
+    snap.platform.memory_bytes = None;
     snap.model = Err(cause::NO_MODEL);
     snap.cpu_ms = Ok(f32::NAN);
     let json = snap.to_json();
@@ -489,7 +521,6 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
         "\"gpu_timing\":\"unsupported\"",
         "\"draw_calls\":null",
         "\"triangles\":null",
-        "\"gpu_allocated_bytes\":null",
         "\"width\":null",
         "\"audio_underruns\":null",
         "\"wasm_memory_bytes\":null",
@@ -499,6 +530,16 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
         "{\"field\":\"wasm_memory_bytes\",\"cause\":\"native_target\"}",
     ] {
         assert!(json.contains(expected), "{expected} missing from {json}");
+    }
+    snap.platform = probe_report();
+    let without_gpu = snap.to_json();
+    assert_gaps_match_nulls(&without_gpu)?;
+    for expected in [
+        "\"gpu_allocated_bytes\":null",
+        "\"present_mode\":null",
+        "{\"field\":\"gpu_ms\",\"cause\":\"no_surface\"}",
+    ] {
+        assert!(without_gpu.contains(expected), "{expected}: {without_gpu}");
     }
     for removed in [
         "rng_seed",
@@ -527,11 +568,14 @@ fn a_time_below_the_clock_resolution_is_null_with_its_cause_and_never_zero() -> 
         (gpu.gpu_ms, gpu.timing) = (Some(0.0), "timestamp_query");
     }
     let mut snapshot = session.snapshot(report);
-    snapshot.audio_load = Ok(SynthesisLoad {
-        mean_ppm: 0,
-        max_ppm: 1,
-    });
-    snapshot.audio_latency_us = Ok(0);
+    snapshot.audio_output = OutputReport {
+        load: Ok(SynthesisLoad {
+            mean_ppm: 0,
+            max_ppm: 1,
+        }),
+        latency_us: Ok(0),
+        ..snapshot.audio_output
+    };
     let json = snapshot.to_json();
     assert_gaps_match_nulls(&json)?;
     for field in [
@@ -553,8 +597,7 @@ fn unreported_audio_serializes_every_audio_field_as_null() -> Result<(), String>
     let mut snap = measured_snapshot(Ok(FULL_FPS));
     snap.audio = Err(cause::NO_AUDIO_REPORT);
     snap.audio_volume_percent = Err(cause::NO_AUDIO_REPORT);
-    snap.audio_load = Err("output_closed");
-    snap.audio_latency_us = Err("output_closed");
+    snap.audio_output = OutputReport::default();
     snap.audio_rates = Err(cause::NO_AUDIO_REPORT);
     let json = snap.to_json();
     assert_gaps_match_nulls(&json)?;
@@ -593,6 +636,7 @@ fn presented_report() -> PlatformReport {
             memory: GpuMemoryStats::default(),
             counters: SurfaceCounters::default(),
         }),
+        present_mode: Ok("fifo"),
         surface: Some(SurfaceStats {
             width: 1280,
             height: 720,
@@ -612,19 +656,30 @@ fn one_snapshot_groups_the_measures_of_one_frame() -> Result<(), String> {
         }),
         overlay_triangles: Some(draw_calls),
     };
+    let frame = |draw_calls, ms: Reading, acquire_ms| RenderedFrame {
+        stats: stats(draw_calls),
+        gpu: GpuReading { ms, sample: 0 },
+        acquire_ms: Ok(acquire_ms),
+    };
     session.advance(0.0, 0.0);
     let first = session.snapshot(presented_report());
     assert_eq!(first.cpu_ms, Err(cause::NO_FRAME));
     assert_eq!(first.draw_calls, Err(cause::NO_FRAME));
-    session.record_frame(stats(1), Err(cause::PENDING));
+    assert_eq!(first.acquire_wait_ms, Err(cause::NO_FRAME));
+    session.record_frame(frame(1, Err(cause::PENDING), 7.0));
     session.advance(16.0, 1.5);
-    session.record_frame(stats(2), Ok(0.5));
+    session.record_frame(frame(2, Ok(0.5), 9.0));
     let second = session.snapshot(presented_report());
     assert_eq!(second.frame_index, 2);
     assert_eq!(second.measured_frame, Ok(1));
     assert_eq!((second.cpu_ms, second.draw_calls), (Ok(1.5), Ok(1)));
-    assert_eq!(second.gpu_ms, Err(cause::PENDING));
-    assert_eq!(second.gpu_adapter, Err(cause::NOT_EXPOSED));
+    assert_eq!(second.acquire_wait_ms, Ok(7.0));
+    let gpu = &second.platform;
+    assert_eq!(gpu.gpu_ms(), Err(cause::PENDING));
+    assert_eq!(
+        gpu.gpu().and_then(GpuReport::adapter),
+        Err(cause::NOT_EXPOSED)
+    );
     assert_eq!(second.model, Err(cause::NO_MODEL));
     assert_eq!(second.rom, Err(cause::NO_ROM));
     assert_gaps_match_nulls(&second.to_json())?;
