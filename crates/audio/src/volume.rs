@@ -31,12 +31,6 @@ impl MasterVolume {
         IDS[self.0 as usize]
     }
 
-    pub fn from_id(id: &str) -> Option<Self> {
-        (0..=Self::MAX_STEP)
-            .map(Self)
-            .find(|volume| volume.id() == id)
-    }
-
     pub fn gain(self) -> f32 {
         let ratio = f32::from(self.0) / f32::from(Self::MAX_STEP);
         ratio * ratio * ratio

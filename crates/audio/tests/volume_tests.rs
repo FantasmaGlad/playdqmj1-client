@@ -14,7 +14,6 @@ fn every_step_keeps_a_stable_id_and_a_strictly_louder_gain() -> Result<(), Strin
         let current = volume(step)?;
         assert_eq!(current.step(), step);
         assert_eq!(current.id(), (u32::from(step) * 5).to_string());
-        assert_eq!(MasterVolume::from_id(current.id()), Some(current));
         assert_eq!(current.percent().to_string(), current.id());
         if let Some(quieter) = previous {
             assert!(current.gain() > quieter);
@@ -26,9 +25,6 @@ fn every_step_keeps_a_stable_id_and_a_strictly_louder_gain() -> Result<(), Strin
     assert_eq!(volume(10)?.gain().to_bits(), 0.125f32.to_bits());
     assert_eq!(MasterVolume::default(), MasterVolume::FULL);
     assert_eq!(MasterVolume::from_step(21), None);
-    for unknown in ["", "1", "05", "101", "-5"] {
-        assert_eq!(MasterVolume::from_id(unknown), None);
-    }
     Ok(())
 }
 
@@ -58,6 +54,22 @@ fn a_mute_is_exact_silence_after_a_ten_millisecond_ramp() {
     let (ramped, settled) = out.split_at(RAMP_FRAMES * 2);
     assert!(ramped[..RAMP_FRAMES * 2 - 2].iter().all(|s| *s < 0.0));
     assert!(settled.iter().all(|s| s.to_bits() == 0));
+}
+
+#[test]
+fn a_ramp_lasts_ten_milliseconds_at_every_rate() {
+    for sample_rate in [8_000, 22_050, 44_100, 48_000, 96_000, 192_000] {
+        let mut ramp = VolumeRamp::new(sample_rate);
+        ramp.ramp_to(MasterVolume::MUTE);
+        let mut out = vec![1.0f32; sample_rate as usize / 10];
+        ramp.process(&mut out);
+        let ramped = out.iter().take_while(|sample| **sample > 0.0).count() / 2;
+        let milliseconds = (ramped + 1) as f32 * 1_000.0 / sample_rate as f32;
+        assert!(
+            (milliseconds - 10.0).abs() < 0.05,
+            "{sample_rate}: {milliseconds}"
+        );
+    }
 }
 
 #[test]
