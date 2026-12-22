@@ -1,6 +1,8 @@
+use core::fmt;
+
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, FpsStats, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES, Reading,
-    Shown, Words,
+    DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
+    Reading, Shown, Words,
 };
 
 use crate::figures::Hundredths;
@@ -10,7 +12,7 @@ use crate::text_flow::TextFlow;
 
 pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
-const MIB: f64 = 1_048_576.0;
+const MIB: f32 = 1_048_576.0;
 
 pub fn draw_panel(
     painter: &mut Painter,
@@ -60,22 +62,10 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     }
     let scope = Words(s.platform.cpu_scope);
     flow.line()
-        .item(
-            TEXT,
-            format_args!("CPU {} ({scope})", Quantity(&s.cpu_ms, "ms")),
-        )
-        .item(
-            TEXT,
-            format_args!("acquire {}", Quantity(&s.acquire_wait_ms, "ms")),
-        )
-        .item(
-            TEXT,
-            format_args!("present {}", Quantity(&s.present_wait_ms, "ms")),
-        )
-        .item(
-            TEXT,
-            format_args!("GPU {}", Quantity(&s.platform.gpu_ms(), "ms")),
-        )
+        .item(TEXT, format_args!("CPU {} ({scope})", time(s.cpu_ms)))
+        .item(TEXT, format_args!("acquire {}", time(s.acquire_wait_ms)))
+        .item(TEXT, format_args!("present {}", time(s.present_wait_ms)))
+        .item(TEXT, format_args!("GPU {}", time(s.platform.gpu_ms())))
         .item(TEXT, format_args!("DS frames {}", s.ds_frames))
         .item(TEXT, format_args!("dropped {}", s.ds_frames_dropped));
 }
@@ -90,11 +80,8 @@ fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
         fps.point_one_percent_low,
         POINT_ONE_PERCENT_SAMPLES,
     );
-    flow.item(
-        TEXT,
-        format_args!("jitter {}", Quantity(&fps.jitter_ms, "ms")),
-    )
-    .item(TEXT, format_args!("{} frames", fps.samples));
+    flow.item(TEXT, format_args!("jitter {}", time(fps.jitter_ms)))
+        .item(TEXT, format_args!("{} frames", fps.samples));
 }
 
 fn tail_low(flow: &mut TextFlow<'_>, name: &str, low: Option<f32>, required: usize) {
@@ -129,12 +116,12 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     };
     let skipped = gpu.map(|gpu| gpu.counters.skipped);
     let reconfigured = gpu.map(|gpu| gpu.counters.reconfigured);
-    let refresh = s.platform.refresh_hz();
+    let refresh = s.platform.refresh_hz().map(Hundredths);
     flow.item(
         TEXT,
         format_args!("mode {}", Shown(&s.platform.present_mode)),
     )
-    .item(TEXT, format_args!("refresh {}", Quantity(&refresh, "Hz")))
+    .item(TEXT, format_args!("refresh {}", Quantity(refresh, " Hz")))
     .item(TEXT, format_args!("skipped {}", Shown(&skipped)))
     .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
     flow.line()
@@ -166,22 +153,25 @@ fn content(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     };
     let memory = s.platform.gpu().map(|gpu| gpu.memory);
     let textures = memory.map(|memory| memory.textures);
-    let gpu = memory.map(|memory| mebibytes(memory.allocated_bytes));
-    let module = s.platform.module_memory().map(mebibytes);
+    let gpu = memory.map(|memory| Hundredths(mebibytes(memory.allocated_bytes)));
+    let module = s.platform.module_memory();
+    let module = module.map(|bytes| Hundredths(mebibytes(bytes)));
     flow.line()
-        .item(TEXT, format_args!("Memory GPU {:.2} MiB", Shown(&gpu)))
-        .item(TEXT, format_args!("{} textures", Shown(&textures)))
-        .item(TEXT, format_args!("module {:.2} MiB", Shown(&module)));
+        .item(TEXT, format_args!("Memory GPU {}", Quantity(gpu, " MiB")))
+        .item(TEXT, format_args!("textures {}", Shown(&textures)))
+        .item(TEXT, format_args!("module {}", Quantity(module, " MiB")));
 }
 
 fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
-    let volume = &s.audio_volume_percent;
     flow.line()
         .item(
             TEXT,
             format_args!("Audio {}", Words(s.audio_output.state.id())),
         )
-        .item(TEXT, format_args!("volume {}%", Shown(volume)));
+        .item(
+            TEXT,
+            format_args!("volume {}", Quantity(s.audio_volume_percent, "%")),
+        );
     let mean = s.mean_load_percent().map(Hundredths);
     let peak = s.peak_load_percent().map(Hundredths);
     match &s.audio_rates {
@@ -196,12 +186,9 @@ fn audio(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             ),
         Err(cause) => flow.item(TEXT, format_args!("rate n/a ({})", Words(cause))),
     };
-    flow.item(TEXT, format_args!("load {}%", Shown(&mean)))
-        .item(TEXT, format_args!("peak {}%", Shown(&peak)))
-        .item(
-            TEXT,
-            format_args!("latency {}", Quantity(&s.latency_ms(), "ms")),
-        );
+    flow.item(TEXT, format_args!("load {}", Quantity(mean, "%")))
+        .item(TEXT, format_args!("peak {}", Quantity(peak, "%")))
+        .item(TEXT, format_args!("latency {}", time(s.latency_ms())));
     let Ok(audio) = &s.audio else {
         return;
     };
@@ -246,17 +233,24 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     }
 }
 
-fn mebibytes(bytes: u64) -> f64 {
-    bytes as f64 / MIB
+fn mebibytes(bytes: u64) -> f32 {
+    bytes as f32 / MIB
 }
 
-struct Quantity<'a>(&'a Reading, &'static str);
+struct Quantity<T>(Measure<T>, &'static str);
 
-impl core::fmt::Display for Quantity<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.0 {
-            Ok(value) => write!(f, "{} {}", Hundredths(*value), self.1),
-            Err(_) => write!(f, "{}", Shown(self.0)),
-        }
+fn time(reading: Reading) -> Quantity<Hundredths> {
+    Quantity(reading.map(Hundredths), " ms")
+}
+
+impl<T: fmt::Display> fmt::Display for Quantity<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(measure, unit) = self;
+        write!(
+            f,
+            "{}{}",
+            Shown(measure),
+            measure.as_ref().map_or("", |_| *unit)
+        )
     }
 }

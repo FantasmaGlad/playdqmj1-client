@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{History, Metric};
+use playdqmj1_engine::diagnostics::{History, Metric, Words, cause};
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::palette::SERIES;
 use playdqmj1_ui::{Charts, ChartsLayout, FontAtlas, Painter, Rect};
@@ -87,6 +87,50 @@ fn a_spike_is_drawn_above_the_second_it_happened() {
             columns.iter().all(|x| (x - middle).abs() <= 2),
             "{name} at {middle}, spike at {columns:?}"
         );
+    }
+}
+
+#[test]
+fn no_legend_is_cut_at_1280_by_720() {
+    let layout = ChartsLayout::for_surface((1_280, 720), 1);
+    let mut painter = Painter::new(FontAtlas::embedded());
+    for cause in cause::snapshot() {
+        let mut history = History::default();
+        for _ in 0..600 {
+            history.advance(FRAME_NS);
+            history.record(Metric::FramePeriod, Ok(133.7));
+            history.record(Metric::Cpu, Err(cause));
+            history.record(Metric::Gpu, Err(cause));
+            history.record(Metric::ModuleMemory, Err(cause));
+            history.record(Metric::GpuMemory, Ok(4_096.0));
+            history.record(Metric::AudioLoad, Err(cause));
+            history.count(Metric::DroppedFrames, 1_000);
+        }
+        painter.truncate(0);
+        Charts::default().draw(&mut painter, &history, None, &layout);
+        let runs = runs(painter.quads());
+        let missing = format!("n/a ({})", Words(cause));
+        for expected in [
+            "Frame 134 max 134".to_owned(),
+            format!("CPU {missing}"),
+            format!("GPU {missing}"),
+            format!("Module {missing}"),
+            "GPU 4096 max 4096".to_owned(),
+            "Load n/a".to_owned(),
+            "Dropped 600000 worst frame 1000".to_owned(),
+        ] {
+            let whole = runs.iter().any(|run| run.text == expected);
+            assert!(whole, "{expected} missing from {runs:#?}");
+        }
+        for chart in layout.charts {
+            let left = chart.text.0;
+            let above = |run: &&Run| run.x >= left && run.x < left + chart.frame.width;
+            let legend = runs.iter().filter(above);
+            let legend = legend.filter(|run| (chart.text.1..chart.plot.y - 8).contains(&run.y));
+            for run in legend {
+                assert!(run.right <= chart.frame.x + chart.frame.width, "{run:?}");
+            }
+        }
     }
 }
 

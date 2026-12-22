@@ -118,6 +118,21 @@ impl Write for GlyphLine<'_> {
     }
 }
 
+struct Columns(usize);
+
+impl Write for Columns {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 += text.chars().count();
+        Ok(())
+    }
+}
+
+pub fn columns_of(text: fmt::Arguments<'_>) -> usize {
+    let mut columns = Columns(0);
+    let _ = columns.write_fmt(text);
+    columns.0
+}
+
 pub fn pixels(count: impl TryInto<i32>) -> i32 {
     let limit = i32::from(i16::MAX);
     count.try_into().unwrap_or(limit).min(limit)

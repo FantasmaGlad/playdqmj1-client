@@ -93,7 +93,7 @@ fn every_measure_is_printed_under_its_own_name() {
         "Surface 1280x720 @1.50 |",
         "| skipped 2",
         "reconfigured 3",
-        "Memory GPU 3.00 MiB | 9 textures",
+        "Memory GPU 3.00 MiB | textures 9 | module n/a (native target)",
         "Audio live | volume 85%",
         "source 267 kbit/s",
         "output 3072 kbit/s",
@@ -102,6 +102,22 @@ fn every_measure_is_printed_under_its_own_name() {
         "latency 21.34 ms",
     ] {
         assert!(shown.contains(expected), "{expected} missing from {shown}");
+    }
+}
+
+#[test]
+fn an_absent_value_has_no_unit() {
+    let mut without_report = Session::new(0).snapshot(PlatformReport::new("native", "tick_frame"));
+    let with_report = Session::new(0).snapshot(report());
+    without_report.audio_output = OutputReport::without_measures(OutputState::Closed);
+    for snapshot in [without_report, with_report] {
+        let shown = panel(&snapshot);
+        let items = shown.split(['|', '\n']).filter(|item| item.contains("n/a"));
+        let items: Vec<&str> = items.map(str::trim).collect();
+        assert!(items.len() > 10, "{shown}");
+        for item in items {
+            assert!(item.ends_with(')'), "{item}");
+        }
     }
 }
 

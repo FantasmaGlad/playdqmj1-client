@@ -1,7 +1,9 @@
+use core::ops::Range;
+
 use playdqmj1_engine::diagnostics::HISTORY_BUCKETS;
 
-use crate::chart::CHARTS;
 use crate::chart::plot::Y_LABEL_COLUMNS;
+use crate::chart::{CHARTS, Chart};
 use crate::painter::{GLYPH_ADVANCE, LINE_ADVANCE, Rect, pixels};
 
 const MARGIN: i32 = 6;
@@ -9,7 +11,8 @@ const GUTTER: i32 = Y_LABEL_COLUMNS.cast_signed() as i32 * GLYPH_ADVANCE + 4;
 const TIME_LABELS: i32 = LINE_ADVANCE + 4;
 const WIDE_PLOT_HEIGHT: i32 = 96;
 const SMALL_PLOT_HEIGHT: i32 = 48;
-const SMALL_PER_ROW: usize = 2;
+const ROWS: [Range<usize>; 3] = [0..1, 1..3, 3..5];
+const LEGEND_LINES: usize = 2;
 const PANEL_WIDTH: i32 = HISTORY_BUCKETS.cast_signed() as i32 + GUTTER + MARGIN * 2;
 const NARROW_WIDTH: i32 = 480;
 
@@ -33,38 +36,32 @@ impl ChartsLayout {
     pub fn for_surface(size: (u32, u32), scale: i32) -> Self {
         let (surface_width, surface_height) = (pixels(size.0), pixels(size.1));
         let width = (PANEL_WIDTH * scale).min(surface_width);
-        let legend_lines = if width / scale < NARROW_WIDTH { 3 } else { 1 };
-        let wide = height_of(WIDE_PLOT_HEIGHT, legend_lines) * scale;
-        let small = height_of(SMALL_PLOT_HEIGHT, 1) * scale;
-        let rows = pixels((CHARTS.len() - 1).div_ceil(SMALL_PER_ROW));
-        let top = (surface_height - wide - rows * small).max(0);
-        let mut charts = [ChartArea::default(); CHARTS.len()];
-        for (index, chart) in charts.iter_mut().enumerate() {
-            *chart = if index == 0 {
-                area(
-                    Rect {
-                        x: 0,
-                        y: top,
-                        width,
-                        height: wide,
-                    },
-                    legend_lines,
-                    scale,
-                )
+        let narrow = width / scale < NARROW_WIDTH;
+        let rows = ROWS.map(|row| {
+            let lines = legend_lines(&CHARTS[row.clone()], narrow);
+            let plot = if row.len() == 1 {
+                WIDE_PLOT_HEIGHT
             } else {
-                let (row, column) = ((index - 1) / SMALL_PER_ROW, (index - 1) % SMALL_PER_ROW);
-                let half = width / pixels(SMALL_PER_ROW);
-                area(
-                    Rect {
-                        x: pixels(column) * half,
-                        y: top + wide + pixels(row) * small,
-                        width: half,
-                        height: small,
-                    },
-                    1,
-                    scale,
-                )
+                SMALL_PLOT_HEIGHT
             };
+            (row, lines, height_of(plot, lines) * scale)
+        });
+        let height: i32 = rows.iter().map(|(.., height)| height).sum();
+        let top = (surface_height - height).max(0);
+        let mut charts = [ChartArea::default(); CHARTS.len()];
+        let mut y = top;
+        for (row, lines, height) in rows {
+            let width = width / pixels(row.len());
+            for (column, chart) in charts[row].iter_mut().enumerate() {
+                let frame = Rect {
+                    x: pixels(column) * width,
+                    y,
+                    width,
+                    height,
+                };
+                *chart = area(frame, lines, scale);
+            }
+            y += height;
         }
         Self {
             scale,
@@ -72,6 +69,16 @@ impl ChartsLayout {
             top,
             charts,
         }
+    }
+}
+
+fn legend_lines(row: &[Chart], narrow: bool) -> usize {
+    let series = row.iter().map(|chart| chart.series.len()).max();
+    let lines = series.unwrap_or_default();
+    if narrow {
+        lines
+    } else {
+        lines.min(LEGEND_LINES)
     }
 }
 

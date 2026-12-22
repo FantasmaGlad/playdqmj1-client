@@ -3,6 +3,8 @@ pub mod layout;
 pub mod plot;
 pub mod reference;
 
+use core::fmt;
+
 use playdqmj1_engine::diagnostics::{Bucket, HISTORY_BUCKETS, History, Metric, Words, cause};
 
 use crate::chart::axis::{Axis, AxisScale};
@@ -10,7 +12,7 @@ use crate::chart::layout::{ChartArea, ChartsLayout};
 use crate::chart::plot::Plot;
 use crate::chart::reference::FrameReference;
 use crate::figures::Rounded;
-use crate::painter::{Painter, Rect, Rgba, pixels};
+use crate::painter::{Painter, Rect, Rgba, columns_of, pixels};
 use crate::palette::{MUTED, PANEL, SERIES, TEXT};
 
 pub const CPU_BUDGET_MS: f32 = 4.0;
@@ -219,8 +221,20 @@ impl ChartView<'_> {
             let text = format_args!("{OVER_LIMIT_KEY}");
             self.painter.print((x, top), columns_from(x), MUTED, text);
         }
-        let (mut x, mut y) = (left, top + self.painter.line_height());
+        self.legends(columns_from);
+    }
+
+    fn legends(&mut self, columns_from: impl Fn(i32) -> usize) {
+        let (left, top) = self.area.text;
+        let (advance, line_height) = (self.painter.advance(), self.painter.line_height());
+        let (mut x, mut line) = (left, 1);
         for (series, total) in self.chart.series.iter().zip(self.totals) {
+            let legend = self.legend(series, total);
+            let columns = columns_of(format_args!("{legend}"));
+            if x > left && line < self.area.legend_lines && columns > columns_from(x + advance) {
+                (x, line) = (left, line + 1);
+            }
+            let y = top + pixels(line) * line_height;
             let size = SWATCH * self.painter.scale;
             let swatch = Rect {
                 x,
@@ -229,13 +243,10 @@ impl ChartView<'_> {
                 height: size,
             };
             self.painter.rect(swatch, series.color);
-            let text = x + advance;
-            let printed = self.legend(series, total, (text, y), columns_from(text));
-            if self.area.legend_lines > 1 {
-                y += self.painter.line_height();
-            } else {
-                x = text + pixels(printed + 1) * advance;
-            }
+            x += advance;
+            let text = format_args!("{legend}");
+            self.painter.print((x, y), columns_from(x), TEXT, text);
+            x += pixels(columns + 1) * advance;
         }
     }
 
@@ -247,28 +258,14 @@ impl ChartView<'_> {
         self.totals.iter().all(|total| total.count == 0)
     }
 
-    fn legend(&mut self, series: &Series, total: Bucket, at: (i32, i32), columns: usize) -> usize {
-        let label = series.label;
-        let text = match (total.mean(), series.level) {
-            (None, _) if self.is_unavailable() => {
-                let text = format_args!("{label} n/a");
-                return self.painter.print(at, columns, TEXT, text);
-            }
-            (None, _) => {
-                let cause = self.cause(series.metric);
-                return self.painter.print(
-                    at,
-                    columns,
-                    TEXT,
-                    format_args!("{label} n/a ({})", Words(cause)),
-                );
-            }
-            (Some(mean), Level::Peak) => (Rounded(mean), "max", Rounded(total.max)),
-            (Some(_), Level::Total) => (Rounded(total.sum), "worst frame", Rounded(total.max)),
-        };
-        let (value, name, highest) = text;
-        let line = format_args!("{label} {value} {name} {highest}");
-        self.painter.print(at, columns, TEXT, line)
+    fn legend(&self, series: &Series, total: Bucket) -> Legend {
+        let named = !self.is_unavailable();
+        Legend {
+            label: series.label,
+            level: series.level,
+            total,
+            cause: named.then(|| self.cause(series.metric)),
+        }
     }
 
     fn plot(&mut self, columns: &[Bucket], count: usize, references: References) {
@@ -300,6 +297,30 @@ impl ChartView<'_> {
         for (series, columns) in drawn() {
             let limit = references.limit_ms(series.metric);
             plot.line(columns, |b| series.level.of(b), limit, series.color);
+        }
+    }
+}
+
+struct Legend {
+    label: &'static str,
+    level: Level,
+    total: Bucket,
+    cause: Option<&'static str>,
+}
+
+impl fmt::Display for Legend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { label, total, .. } = self;
+        let highest = Rounded(total.max);
+        match (total.mean(), self.level, self.cause) {
+            (Some(mean), Level::Peak, _) => {
+                write!(f, "{label} {} max {highest}", Rounded(mean))
+            }
+            (Some(_), Level::Total, _) => {
+                write!(f, "{label} {} worst frame {highest}", Rounded(total.sum))
+            }
+            (None, _, Some(cause)) => write!(f, "{label} n/a ({})", Words(cause)),
+            (None, _, None) => write!(f, "{label} n/a"),
         }
     }
 }
