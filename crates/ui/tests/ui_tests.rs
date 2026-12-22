@@ -1,5 +1,5 @@
 use playdqmj1_engine::diagnostics::{
-    Costs, EventLog, FramePeriods, GpuReading, LineCosts, Metric, ModelStats, OptionCost,
+    Costs, EventLog, FramePeriods, LineCosts, Metric, ModelStats, OptionCost,
 };
 use playdqmj1_engine::{
     DisplayMode, DrawnPicture, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame,
@@ -66,12 +66,9 @@ const fn timing(dt_ms: f32, cpu_ms: f32) -> FrameTiming {
 
 const TIMING: FrameTiming = timing(20.0, 2.0);
 
-fn rendered(gpu_ms: f32, sample: u32) -> RenderedFrame {
+fn rendered(gpu_ms: f32) -> RenderedFrame {
     RenderedFrame {
-        gpu: GpuReading {
-            ms: Ok(gpu_ms),
-            sample: u64::from(sample),
-        },
+        gpu_ms: Ok(gpu_ms),
         ..RenderedFrame::default()
     }
 }
@@ -91,12 +88,12 @@ fn press_f3(ui: &mut Frontend, chord: Option<Key>) {
 fn run_frames(ui: &mut Frontend, hz: u32, frames: u32) -> u32 {
     let timing = timing(1000.0 / hz as f32, 1.0);
     let mut reports = 0;
-    for sample in 0..frames {
+    for _ in 0..frames {
         ui.begin_frame(timing, (1280, 720), || {
             reports += 1;
             report()
         });
-        ui.end_frame((1280, 720), rendered(0.5, sample));
+        ui.end_frame((1280, 720), rendered(0.5));
     }
     reports
 }
@@ -120,7 +117,6 @@ fn a_closed_overlay_collects_nothing_but_the_history() {
 fn open_text_is_rebuilt_five_times_per_second_in_the_same_buffer() {
     for hz in [60, 144, 240, 1_000] {
         let mut ui = frontend();
-        press_f3(&mut ui, Some(Key::Letter(b'P')));
         press_f3(&mut ui, None);
         run_frames(&mut ui, hz, 12 * hz);
         let buffer = ui.overlay().as_ptr();
@@ -133,7 +129,6 @@ fn open_text_is_rebuilt_five_times_per_second_in_the_same_buffer() {
 #[test]
 fn charts_move_between_two_text_refreshes_without_touching_the_text() {
     let mut ui = frontend();
-    press_f3(&mut ui, Some(Key::Letter(b'P')));
     press_f3(&mut ui, None);
     for dt_ms in [20.0, 90.0, 20.0, 40.0] {
         ui.begin_frame(timing(dt_ms, 1.0), (1280, 720), report);
@@ -248,8 +243,10 @@ fn f3_alone_toggles_and_f3_chords_do_not() {
 
 fn logged_glyphs(ui: &Frontend) -> usize {
     let separator = FontAtlas::glyph('|');
-    let quads = ui.overlay().iter().filter(|quad| quad.color == MUTED);
-    quads.filter(|quad| quad.texels != separator).count()
+    let top = ChartsLayout::for_surface((1280, 720), 1).top;
+    let panel = ui.overlay().iter().filter(|q| i32::from(q.rect[1]) < top);
+    let muted = panel.filter(|quad| quad.color == MUTED);
+    muted.filter(|quad| quad.texels != separator).count()
 }
 
 #[test]
@@ -265,7 +262,6 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert_eq!(logged_glyphs(&ui), "boot".len());
     ui.key_down(Key::F3);
     assert_eq!(ui.key_down(Key::Letter(b'C')), Some(UiEvent::CopySnapshot));
-    assert_eq!(ui.key_down(Key::Letter(b'P')), None);
     assert_eq!(ui.key_down(Key::Letter(b'D')), None);
     ui.key_up(Key::F3);
     assert!(ui.flags.visible);

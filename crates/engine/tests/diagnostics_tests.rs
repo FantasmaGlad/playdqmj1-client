@@ -1,8 +1,8 @@
 use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    Bucket, FrameTimes, GpuReading, HISTORY_BUCKETS, History, JsonObject, Metric, Readings,
-    WINDOW_MS, escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
+    Bucket, FrameTimes, HISTORY_BUCKETS, History, JsonObject, Metric, Readings, WINDOW_MS,
+    escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{ModelSummary, RenderedFrame, RomSummary};
@@ -204,10 +204,6 @@ fn an_empty_window_reports_no_fps() {
     assert_eq!(FrameTimes::default().fps_stats(), None);
 }
 
-const fn gpu(ms: f32, sample: u64) -> GpuReading {
-    GpuReading { ms: Ok(ms), sample }
-}
-
 #[test]
 fn a_time_is_absent_unless_it_is_finite_and_above_the_clock_resolution() {
     for (ms, expected) in [
@@ -244,7 +240,7 @@ fn a_time_the_clock_never_saw_is_absent_in_the_graphs() {
     for _ in 0..600 {
         session.advance(16.0, 0.0);
         session.record_frame(RenderedFrame {
-            gpu: gpu(0.0, 1),
+            gpu_ms: Ok(0.0),
             ..RenderedFrame::default()
         });
     }

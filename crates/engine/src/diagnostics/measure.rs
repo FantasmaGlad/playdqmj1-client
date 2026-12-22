@@ -39,12 +39,6 @@ pub fn measured_percent(ppm: u32) -> Reading {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GpuReading {
-    pub ms: Reading,
-    pub sample: u64,
-}
-
 pub mod cause {
     use super::{MeasureGap, OutputFault};
 

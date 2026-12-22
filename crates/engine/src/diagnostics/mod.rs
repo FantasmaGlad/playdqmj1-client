@@ -22,8 +22,7 @@ pub use history::{
 };
 pub use log::{EVENT_LOG_LEN, EventLog};
 pub use measure::{
-    GpuReading, Measure, Reading, Shown, Words, cause, finite, in_mean, measured_ms,
-    measured_percent,
+    Measure, Reading, Shown, Words, cause, finite, in_mean, measured_ms, measured_percent,
 };
 pub use period::{FramePeriods, PeriodConditions, SETTLE_FRAMES, SETTLE_MS};
 pub use platform::{GpuMemoryStats, GpuReport, PlatformReport, SurfaceStats};

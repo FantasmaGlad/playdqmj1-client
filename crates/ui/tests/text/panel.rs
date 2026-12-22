@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
-    AudioRates, AudioStats, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReading,
-    GpuReport, History, Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
+    AudioRates, AudioStats, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReport, History,
+    Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
 };
 use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Session};
 use playdqmj1_gfx::SurfaceCounters;
@@ -211,13 +211,10 @@ fn a_time_the_clock_did_not_see_is_never_shown_as_zero() {
         cpu_ms: 0.0,
         acquire_ms: Some(0.0),
     };
-    for sample in 1..=100 {
+    for _ in 0..100 {
         ui.begin_frame(timing, (1_280, 720), report);
         let frame = RenderedFrame {
-            gpu: GpuReading {
-                ms: Ok(0.0),
-                sample,
-            },
+            gpu_ms: Ok(0.0),
             acquire_ms: Ok(0.0),
             ..RenderedFrame::default()
         };
@@ -262,6 +259,14 @@ fn the_panel_shows_what_a_frame_waited_for_and_the_present_mode() {
         shown.contains("| mode mailbox | refresh 59.95 Hz |"),
         "{shown}"
     );
+}
+
+#[test]
+fn the_panel_names_its_own_shortcuts_before_any_measure() {
+    let shown = panel(&Session::new(0).snapshot(report()));
+    let expected = "F3+P graphs | F3+C copy as JSON | F3+D clear the log";
+    let second = shown.lines().nth(1).unwrap_or_default();
+    assert_eq!(second, expected, "{shown}");
 }
 
 #[test]

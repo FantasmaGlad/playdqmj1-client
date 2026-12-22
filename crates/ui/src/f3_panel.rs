@@ -52,6 +52,10 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
         )
         .item(TEXT, format_args!("frame {}", Shown(&s.measured_frame)))
         .item(TEXT, format_args!("pauses {}", s.frame_pauses));
+    flow.line()
+        .item(TEXT, format_args!("F3+P graphs"))
+        .item(TEXT, format_args!("F3+C copy as JSON"))
+        .item(TEXT, format_args!("F3+D clear the log"));
     match &s.fps {
         Ok(fps) => frame_rate(flow.line(), fps),
         Err(cause) => {

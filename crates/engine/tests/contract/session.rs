@@ -1,8 +1,6 @@
 use playdqmj1_audio::AudioPlayer;
 use playdqmj1_engine::contract::copy_snapshot_json;
-use playdqmj1_engine::diagnostics::{
-    GpuMemoryStats, GpuReading, GpuReport, Reading, SurfaceStats, cause,
-};
+use playdqmj1_engine::diagnostics::{GpuMemoryStats, GpuReport, Reading, SurfaceStats, cause};
 use playdqmj1_engine::{FrameStats, PlatformReport, RenderedFrame, Session};
 use playdqmj1_gfx::{DrawStats, SurfaceCounters};
 
@@ -61,7 +59,7 @@ fn one_snapshot_groups_the_measures_of_one_frame() -> Result<(), String> {
     };
     let frame = |draw_calls, ms: Reading, acquire_ms| RenderedFrame {
         stats: stats(draw_calls),
-        gpu: GpuReading { ms, sample: 0 },
+        gpu_ms: ms,
         acquire_ms: Ok(acquire_ms),
     };
     session.advance(0.0, 0.0);

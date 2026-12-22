@@ -1,4 +1,4 @@
-use playdqmj1_engine::diagnostics::{GpuReading, PeriodConditions, cause, measured_ms};
+use playdqmj1_engine::diagnostics::{PeriodConditions, cause, measured_ms};
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
     Display, FrameStats, Key, KeyPress, Overlays, PlatformReport, RenderedFrame, Session,
@@ -192,10 +192,7 @@ impl Frontend {
         }
         let frame = RenderedFrame {
             stats,
-            gpu: GpuReading {
-                ms: display.gpu_ms(),
-                sample: display.gpu_samples(),
-            },
+            gpu_ms: display.gpu_ms(),
             acquire_ms: timing.acquire_ms.ok_or(cause::NOT_REPORTED),
         };
         self.end_frame(size, frame);

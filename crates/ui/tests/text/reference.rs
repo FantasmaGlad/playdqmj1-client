@@ -19,9 +19,6 @@ fn report(present_mode: &'static str, refresh_mhz: Option<u32>) -> PlatformRepor
 fn graphs(platform: &PlatformReport, periods: impl IntoIterator<Item = f32>) -> Frontend {
     let mut ui = Frontend::new(Session::new(0));
     ui.key_down(Key::F3);
-    ui.key_down(Key::Letter(b'P'));
-    ui.key_up(Key::F3);
-    ui.key_down(Key::F3);
     ui.key_up(Key::F3);
     for dt_ms in periods {
         let timing = FrameTiming {

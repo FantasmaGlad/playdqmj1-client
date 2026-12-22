@@ -16,8 +16,8 @@ use playdqmj1_core::nds::NdsError;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
-    Costs, EventLog, FramePeriods, FrameTimes, GpuReading, History, JsonObject, Metric,
-    MissedRefreshes, Reading, Readings, WINDOW_MS, cause, measured_ms,
+    Costs, EventLog, FramePeriods, FrameTimes, History, JsonObject, Metric, MissedRefreshes,
+    Reading, Readings, WINDOW_MS, cause, measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -79,7 +79,7 @@ impl ModelSummary {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderedFrame {
     pub stats: FrameStats,
-    pub gpu: GpuReading,
+    pub gpu_ms: Reading,
     pub acquire_ms: Reading,
 }
 
@@ -87,10 +87,7 @@ impl Default for RenderedFrame {
     fn default() -> Self {
         Self {
             stats: FrameStats::default(),
-            gpu: GpuReading {
-                ms: Err(cause::NO_FRAME),
-                sample: 0,
-            },
+            gpu_ms: Err(cause::NO_FRAME),
             acquire_ms: Err(cause::NO_FRAME),
         }
     }
@@ -304,7 +301,7 @@ impl Session {
     }
 
     pub fn record_frame(&mut self, frame: RenderedFrame) {
-        self.readings.gpu_ms = frame.gpu.ms.and_then(measured_ms);
+        self.readings.gpu_ms = frame.gpu_ms.and_then(measured_ms);
         self.rendered = RenderedFrame {
             acquire_ms: frame.acquire_ms.and_then(measured_ms),
             ..frame
