@@ -352,3 +352,33 @@ fn a_context_the_platform_restores_ends_the_wait_of_the_recovery() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_loss_after_a_shown_image_never_counts_with_the_previous_ones() -> Result<(), String> {
+    const LOSSES: u32 = 20;
+    let (mut display, session, screens) = dual_window()?;
+    for loss in 1..=LOSSES {
+        for screen in &screens {
+            screen.faults.borrow_mut().push_back(Fault::Lost);
+        }
+        assert_eq!(frame(&mut display, &session), [WindowState::Recovering; 2]);
+        assert_eq!(frame(&mut display, &session), [WindowState::Ready; 2]);
+        for screen in &screens {
+            assert_eq!(screen.openings.get(), loss + 1);
+        }
+    }
+    for loss in 1..=LOSSES {
+        display.lose_device("the test");
+        display.acquire(0.0);
+        let mut frames = 0;
+        while display.state() != DisplayState::Ready {
+            assert_eq!(display.state(), DisplayState::DeviceRecovering, "{loss}");
+            display.acquire(0.0);
+            frames += 1;
+            assert!(frames < 100, "{loss}");
+        }
+        frame(&mut display, &session);
+    }
+    Ok(())
+}

@@ -8,7 +8,9 @@ use std::rc::Rc;
 use playdqmj1_engine::{
     Display, DisplayConfig, FrameStats, Overlays, Session, SurfaceSource, ToolScene,
 };
-use playdqmj1_gfx::{Acquired, AdapterChoice, MaskImage, Swapchain, SwapchainFrame, wgpu};
+use playdqmj1_gfx::{
+    Acquired, AdapterChoice, GpuContext, MaskImage, Swapchain, SwapchainFrame, wgpu,
+};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -153,7 +155,10 @@ impl Picture {
 }
 
 pub fn picture(display: &Display, screen: &Screen) -> Result<Picture, String> {
-    let ctx = display.context().ok_or("no gpu device")?;
+    picture_of(display.context().ok_or("no gpu device")?, screen)
+}
+
+pub fn picture_of(ctx: &GpuContext, screen: &Screen) -> Result<Picture, String> {
     let texture = screen.texture.borrow();
     let texture = texture.as_ref().ok_or("no picture")?;
     let (width, height) = (texture.width(), texture.height());

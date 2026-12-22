@@ -155,3 +155,21 @@ fn a_model_with_more_texels_than_the_texture_memory_is_refused_and_logged() -> R
     }
     Ok(())
 }
+
+#[test]
+fn every_primitive_keeps_its_front_on_the_same_side() -> Result<(), String> {
+    for (primitive, vertices, expected) in [
+        (0, 6, &[0, 1, 2, 3, 4, 5][..]),
+        (1, 8, &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]),
+        (2, 5, &[0, 1, 2, 2, 1, 3, 2, 3, 4]),
+        (3, 6, &[0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5]),
+    ] {
+        let mut list = vec![BEGIN_TRIANGLES, 0, 0, 0, primitive, 0, 0, 0];
+        for _ in 0..vertices {
+            list.extend([VERTEX_XY, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        let mesh = mesh(&shapes(1), &list)?;
+        assert_eq!(mesh.indices, expected, "{primitive}");
+    }
+    Ok(())
+}

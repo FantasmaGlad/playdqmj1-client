@@ -255,3 +255,37 @@ fn upscaled_copies_stop_at_the_memory_of_the_models_and_say_so() -> Result<(), S
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn one_texture_is_upscaled_apart_for_each_way_to_repeat_it() -> Result<(), String> {
+    let split = pattern(8, |x, y| {
+        [[255, 0, 0, 255], [0, 0, 255, 255]][usize::from(x < 4 || y < 4)]
+    });
+    let quad = |s, t| {
+        let mut quad = Quad::plain(WHITE, 31);
+        (quad.material.address_s, quad.material.address_t) = (s, t);
+        quad.texture = Some(texture(1, 8, &split));
+        quad
+    };
+    let ways = MODES.map(|s| MODES.map(|t| (s, t)));
+    let ways = ways.as_flattened();
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (256, 192))?;
+    let mut scene = scene(Some(camera(PIXEL_ALIGNED_DISTANCE)), None);
+    let mut shared = Vec::new();
+    for (index, (s, t)) in (0..).zip(ways) {
+        let id = ModelId { rom: 1, index };
+        display.insert_model(id, &model(&[quad(*s, *t)])?);
+        scene.instances = vec![Instance::new(id, Mat4::IDENTITY)];
+        display.acquire(16.0);
+        display.render(&scene, Settings::default(), Overlays::default());
+        shared.push(picture(&display, &screen)?.pixels);
+    }
+    for ((s, t), shared) in ways.iter().zip(&shared) {
+        let (_, alone) = draw(quad(*s, *t), 0.0, QualityPreset::Ultra)?;
+        assert!(alone.pixels == *shared, "{s:?} {t:?}");
+    }
+    assert!(shared[0] != shared[4], "the border must depend on the mode");
+    Ok(())
+}

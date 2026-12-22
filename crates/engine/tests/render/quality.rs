@@ -111,6 +111,25 @@ fn supersampling_stays_only_when_the_gpu_keeps_its_budget() {
 }
 
 #[test]
+fn another_picture_size_is_another_load() {
+    let load = |main, second| Load {
+        sizes: [Some(main), second],
+        triangles: Some(700),
+    };
+    let settled = load((1_280, 720), None);
+    let mut trial = Supersampling::default();
+    trial.observe(settled, 0, None);
+    assert!(trial.is_trying(settled));
+    for other in [
+        load((1_280, 721), None),
+        load((1_281, 720), None),
+        load((1_280, 720), Some((256, 192))),
+    ] {
+        assert!(!trial.is_trying(other), "{other:?}");
+    }
+}
+
+#[test]
 fn a_trial_ends_when_as_many_readings_fail_as_it_needs() {
     let load = Load {
         sizes: [Some((1_280, 720)), None],

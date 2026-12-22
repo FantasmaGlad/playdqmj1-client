@@ -3,7 +3,7 @@ use std::rc::Rc;
 use playdqmj1_engine::{
     Instance, Light, LoadedModel, Overlays, QualityPreset, SceneParams, SettingChange, Settings,
 };
-use playdqmj1_gfx::{Mat4, ModelId, Vec3};
+use playdqmj1_gfx::{AddressMode, CullMode, Mat4, ModelId, Vec3};
 
 use crate::models::{Quad, RED, WHITE, camera, model, scene};
 use crate::support::{Screen, display, picture};
@@ -121,5 +121,60 @@ fn a_polygon_without_alpha_is_hidden_and_not_counted() -> Result<(), String> {
     let hidden = Quad::plain(WHITE, 0).at_depth(0.2);
     let color = center(&model(&[hidden, Quad::plain(RED, 31)])?, [Light::OFF; 4])?;
     assert_eq!(color, [255, 0, 0]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_culled_side_is_hidden_and_the_other_is_shown() -> Result<(), String> {
+    const BLACK: [u8; 3] = [0; 3];
+    for (cull, front, back) in [
+        (CullMode::None, [255, 0, 0], [255, 0, 0]),
+        (CullMode::Back, [255, 0, 0], BLACK),
+        (CullMode::Front, BLACK, [255, 0, 0]),
+        (CullMode::All, BLACK, BLACK),
+    ] {
+        let mut quad = Quad::plain(RED, 31);
+        quad.material.cull = cull;
+        let mut model = model(&[quad])?;
+        assert_eq!(center(&model, [Light::OFF; 4])?, front, "{cull:?}");
+        for triangle in model.mesh.indices.as_chunks_mut::<3>().0 {
+            triangle.reverse();
+        }
+        assert_eq!(center(&model, [Light::OFF; 4])?, back, "{cull:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_texture_past_its_border_is_held_repeated_or_mirrored() -> Result<(), String> {
+    let (left, right) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    for (mode, columns) in [
+        (AddressMode::Clamp, [red, blue, blue, blue]),
+        (AddressMode::Repeat, [red, blue, red, blue]),
+        (AddressMode::Mirror, [red, blue, blue, red]),
+    ] {
+        for (column, expected) in (0u8..).zip(columns) {
+            for vertical in [false, true] {
+                let texels = if vertical {
+                    [left, left, right, right]
+                } else {
+                    [left, right, left, right]
+                };
+                let mut quad = Quad::plain(WHITE, 31).textured(1, &texels);
+                quad.material.address_s = mode;
+                quad.material.address_t = mode;
+                let mut model = model(&[quad])?;
+                let at = f32::from(column) / 2.0 + 0.25;
+                for vertex in &mut model.mesh.vertices {
+                    vertex.uv = if vertical { [0.25, at] } else { [at, 0.25] };
+                }
+                let color = center(&model, [Light::OFF; 4])?;
+                assert_eq!(color, expected, "{mode:?} {column} {vertical}");
+            }
+        }
+    }
     Ok(())
 }

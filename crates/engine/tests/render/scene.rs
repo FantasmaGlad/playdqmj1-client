@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::{
-    Display, DisplayMode, FrameStats, Instance, Overlays, Scene, SettingChange, Settings, Window,
+    Display, DisplayMode, FrameStats, Instance, Overlays, QualityPreset, Scene, SettingChange,
+    Settings, Window, WindowState,
 };
 use playdqmj1_gfx::{DrawStats, Mat4, ModelId, OverlayQuad};
 
@@ -189,5 +190,59 @@ fn opaque_draws_of_one_material_become_a_single_call() -> Result<(), String> {
             triangles: 10
         })
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_second_window_is_released_with_the_mode_that_uses_it() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), (16, 16))?;
+    let scene = scene(Some(camera(4.0)), Some(camera(4.0)));
+    for mode in DisplayMode::ALL {
+        display
+            .attach(
+                Window::Secondary,
+                source(&Rc::new(Screen::default())),
+                (32, 32),
+            )
+            .map_err(|err| err.to_string())?;
+        frame(&mut display, &scene, mode);
+        let expected = if mode == DisplayMode::DualWindow {
+            WindowState::Ready
+        } else {
+            WindowState::Detached
+        };
+        assert_eq!(display.window_state(Window::Secondary), expected);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_overlay_is_drawn_around_a_picture_smaller_than_its_window() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (600, 400))?;
+    let corners = [[0, 0], [592, 0], [0, 392], [592, 392], [296, 196]];
+    let overlay = corners.map(|[x, y]| OverlayQuad {
+        rect: [x, y, 8, 8],
+        texels: [0, 0, 1, 1],
+        color: [255, 0, 0, 255],
+    });
+    let settings = Settings::default().with(SettingChange::Quality(QualityPreset::Classic));
+    let overlays = Overlays {
+        main: &overlay,
+        secondary: &[],
+    };
+    display.acquire(16.0);
+    display.render(&scene(Some(camera(4.0)), None), settings, overlays);
+    let picture = picture(&display, &screen)?;
+    for [x, y] in corners {
+        assert_eq!(
+            picture.at(x as u32 + 4, y as u32 + 4),
+            [255, 0, 0],
+            "{x} {y}"
+        );
+    }
+    assert_eq!(picture.at(20, 20), [0, 0, 0]);
     Ok(())
 }
