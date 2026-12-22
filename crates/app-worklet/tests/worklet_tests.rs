@@ -30,6 +30,10 @@ fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() {
     let mut player = WorkletPlayer::new(48_000);
     let mut empty = b"SEQ1".to_vec();
     empty.resize(32, 0);
+    let mut stream = b"STR1".to_vec();
+    stream.extend([0, 0, 224, 2, 127, 64, 0, 0, 12, 0xFF, 0, 0]);
+    stream.extend([1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    stream.resize(24 + 129 * 2, 0);
     for (tag, payload) in [
         (2, empty.clone()),
         (2, empty),
@@ -37,6 +41,10 @@ fn every_command_crosses_the_boundary_and_a_bad_one_is_counted() {
         (6, vec![0, 10, 0]),
         (7, vec![0, 1]),
         (8, vec![0, 64, 16, 0]),
+        (9, stream.clone()),
+        (9, stream),
+        (10, vec![0, 10, 0]),
+        (11, vec![3, 64, 16, 0]),
     ] {
         assert!(player.apply(tag, payload.clone()), "{tag} {payload:?}");
         player.render(128);

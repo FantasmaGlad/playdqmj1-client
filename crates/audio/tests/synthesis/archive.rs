@@ -1,5 +1,7 @@
 const FILE_ALIGN: usize = 0x20;
 const HEADER_LEN: usize = 0x40;
+const INFO_HEADER_LEN: usize = 0x40;
+const STRM_DATA_AT: usize = 0x68;
 const NO_ARCHIVE: u16 = 0xFFFF;
 
 #[derive(Debug, Clone)]
@@ -124,38 +126,119 @@ impl Default for Place {
     }
 }
 
-fn info_block(place: Place) -> Vec<u8> {
-    let sequences = 0x40;
-    let banks = sequences + 8 + 12;
-    let archives = banks + 8 + 12;
-    let players = archives + 8 + 4;
-    let record = players + 4 + (usize::from(place.player) + 1) * 4;
-    let empty = record + 8;
-    let mut body = block_header(*b"INFO", empty + 4);
-    for list in [
-        sequences, empty, banks, archives, players, empty, empty, empty,
-    ] {
-        body.extend(u32_bytes(list));
+type InfoLists = [Vec<Vec<u8>>; 8];
+
+fn info_block(lists: &InfoLists) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut offsets = Vec::new();
+    for records in lists {
+        let start = INFO_HEADER_LEN + body.len();
+        offsets.extend(u32_bytes(start));
+        body.extend(u32_bytes(records.len()));
+        let mut at = start + 4 + records.len() * 4;
+        for record in records {
+            body.extend(u32_bytes(if record.is_empty() { 0 } else { at }));
+            at += record.len();
+        }
+        body.extend(records.concat());
     }
-    body.resize(sequences, 0);
-    body.extend([u32_bytes(1), u32_bytes(sequences + 8)].concat());
-    body.extend([0; 6]);
-    body.extend([place.volume, place.voice_priority]);
-    body.extend([place.player_priority, place.player, 0, 0]);
-    body.extend([u32_bytes(1), u32_bytes(banks + 8)].concat());
-    body.extend([1, 0, 0, 0, 0, 0]);
-    for _ in 0..3 {
-        body.extend(NO_ARCHIVE.to_le_bytes());
+    let mut out = block_header(*b"INFO", INFO_HEADER_LEN + body.len());
+    out.extend(offsets);
+    out.resize(INFO_HEADER_LEN, 0);
+    out.extend(body);
+    out
+}
+
+fn sequence_lists(place: Place) -> InfoLists {
+    let sequence = [
+        &[0; 6][..],
+        &[place.volume, place.voice_priority],
+        &[place.player_priority, place.player, 0, 0],
+    ];
+    let bank = [&[1, 0, 0, 0, 0, 0][..], &NO_ARCHIVE.to_le_bytes().repeat(3)];
+    let mut players = vec![Vec::new(); usize::from(place.player)];
+    players.push([&[1, 0][..], &place.voices.to_le_bytes(), &[0; 4]].concat());
+    [
+        vec![sequence.concat()],
+        Vec::new(),
+        vec![bank.concat()],
+        vec![vec![2, 0, 0, 0]],
+        players,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    ]
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StreamPlace {
+    pub volume: u8,
+    pub priority: u8,
+    pub player: u8,
+}
+
+#[derive(Debug, Clone)]
+pub struct Strm {
+    pub encoding: u8,
+    pub loops: bool,
+    pub clock: u16,
+    pub loop_start: u32,
+    pub blocks: Vec<(usize, Vec<Vec<u8>>)>,
+}
+
+impl Strm {
+    pub fn file(&self) -> Vec<u8> {
+        let shape = |block: Option<&(usize, Vec<Vec<u8>>)>| {
+            block.map_or((0, 0, 0), |(samples, channels)| {
+                (
+                    *samples,
+                    channels.len(),
+                    channels.first().map_or(0, Vec::len),
+                )
+            })
+        };
+        let (samples, channels, len) = shape(self.blocks.first());
+        let (last_samples, _, last_len) = shape(self.blocks.last());
+        let total = self.blocks.iter().map(|(samples, _)| samples).sum();
+        let data = self.blocks.iter().flat_map(|(_, channels)| channels);
+        let data = data.flatten().copied().collect::<Vec<u8>>();
+        let mut out = nitro_header(*b"STRM", STRM_DATA_AT + data.len());
+        out.extend(block_header(*b"HEAD", 0x50));
+        out.extend([self.encoding, u8::from(self.loops), channels as u8, 0]);
+        out.extend([0, 0]);
+        out.extend(self.clock.to_le_bytes());
+        out.extend(self.loop_start.to_le_bytes());
+        for field in [
+            total,
+            STRM_DATA_AT,
+            self.blocks.len(),
+            len,
+            samples,
+            last_len,
+            last_samples,
+        ] {
+            out.extend(u32_bytes(field));
+        }
+        out.resize(STRM_DATA_AT - 8, 0);
+        out.extend(block_header(*b"DATA", 8 + data.len()));
+        out.extend(data);
+        out
     }
-    body.extend([u32_bytes(1), u32_bytes(archives + 8)].concat());
-    body.extend([2, 0, 0, 0]);
-    body.extend(u32_bytes(usize::from(place.player) + 1));
-    body.resize(record - 4, 0);
-    body.extend(u32_bytes(record));
-    body.extend([1, 0]);
-    body.extend(place.voices.to_le_bytes());
-    body.resize(empty + 4, 0);
-    body
+}
+
+pub fn stream_archive(file: Vec<u8>, place: StreamPlace, players: &[&[u8]]) -> Vec<u8> {
+    let StreamPlace {
+        volume,
+        priority,
+        player,
+    } = place;
+    let mut lists = InfoLists::default();
+    lists[6] = players
+        .iter()
+        .map(|voices| [&[voices.len() as u8][..], voices, &[0xFF; 8]].concat())
+        .collect();
+    lists[7] = vec![vec![0, 0, 0, 0, volume, priority, player, 0]];
+    archive_of(&lists, &[file])
 }
 
 pub fn sdat(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> Vec<u8> {
@@ -171,7 +254,11 @@ pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]
 }
 
 pub fn pack(files: &[Vec<u8>; 3], place: Place) -> Vec<u8> {
-    let info = info_block(place);
+    archive_of(&sequence_lists(place), files)
+}
+
+fn archive_of(lists: &InfoLists, files: &[Vec<u8>]) -> Vec<u8> {
+    let info = info_block(lists);
     let fat_offset = HEADER_LEN + info.len();
     let fat_len = 12 + files.len() * 16;
     let mut fat = block_header(*b"FAT ", fat_len);

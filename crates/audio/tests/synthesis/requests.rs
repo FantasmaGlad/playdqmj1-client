@@ -1,91 +1,13 @@
 use std::sync::Arc;
 
-use playdqmj1_audio::driver::Control;
-use playdqmj1_audio::driver::clock::{FRAME_CYCLES, TICK_CYCLES};
 use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality, PreparedSequence};
 
 use crate::archive::{Place, pack, sbnk, sseq, swar};
+use crate::game::Game;
 use crate::mixing::pcm16;
-use crate::trace::{Piece, Trace, Words, number};
 use crate::{BASE_KEY, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract, held_note, patch, render};
 
 const REQUESTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/synthesis/requests");
-const BANK: &str = include_str!("bank.txt");
-
-#[derive(Debug, Default)]
-pub struct Game {
-    piece: Piece,
-    control: Control,
-    until_frame: u32,
-    until_tick: u32,
-}
-
-impl Game {
-    pub fn run(steps: &str) -> Result<(Trace, Trace), String> {
-        let mut game = Self::default();
-        for line in BANK.lines() {
-            game.piece.follow(line)?;
-        }
-        for line in steps.lines() {
-            if let Some(expected) = game.follow(line).map_err(|e| format!("{e}: {line}"))? {
-                return Ok((game.piece.bench.trace(), expected));
-            }
-        }
-        Err(String::from("the expected trace is missing"))
-    }
-
-    fn follow(&mut self, line: &str) -> Result<Option<Trace>, String> {
-        let mut words = line.split_whitespace();
-        let verb = words.next().unwrap_or_default();
-        let words = &mut words;
-        let driver = self.piece.bench.driver();
-        match verb {
-            "play" => self.play(words)?,
-            "stop" => self.control.stop(driver, number(words)?, number(words)?),
-            "pause" => {
-                let player = number(words)?;
-                self.control
-                    .pause(driver, player, number::<u8>(words)? != 0);
-            }
-            "fade" => self
-                .control
-                .fade(number(words)?, number(words)?, number(words)?),
-            "run" => self.run_frames(number(words)?),
-            "expect" => return Trace::read(words).map(Some),
-            other => return Err(format!("unknown request {other}")),
-        }
-        Ok(None)
-    }
-
-    fn play(&mut self, words: &mut Words<'_>) -> Result<(), String> {
-        let place = Place {
-            player: number(words)?,
-            player_priority: number(words)?,
-            volume: number(words)?,
-            voices: number(words)?,
-            voice_priority: number(words)?,
-        };
-        let sequence = self.piece.sequence(words, place)?;
-        self.piece.bench.request(&mut self.control, sequence);
-        Ok(())
-    }
-
-    fn run_frames(&mut self, mut frames: u32) {
-        while frames > 0 {
-            if self.until_frame <= self.until_tick {
-                self.until_tick -= self.until_frame;
-                self.until_frame = FRAME_CYCLES;
-                self.control.frame(self.piece.bench.driver());
-                frames -= 1;
-            } else {
-                self.until_frame -= self.until_tick;
-                self.until_tick = TICK_CYCLES;
-                self.piece.bench.advance(1);
-            }
-        }
-    }
-}
-
 #[test]
 fn requests_of_the_game_write_the_registers_of_the_console() -> Result<(), String> {
     let mut played = 0;
@@ -97,7 +19,7 @@ fn requests_of_the_game_write_the_registers_of_the_console() -> Result<(), Strin
         assert_eq!(trace, expected, "{name}");
         played += 1;
     }
-    assert_eq!(played, 6);
+    assert_eq!(played, 9);
     Ok(())
 }
 

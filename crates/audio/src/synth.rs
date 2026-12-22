@@ -1,15 +1,21 @@
 use alloc::sync::Arc;
 
-use crate::driver::{Control, Driver, Tally};
-use crate::prepared::{PreparedSequence, Summary};
+use crate::driver::{Control, Driver, Streams, Tally};
+use crate::prepared::{PreparedSequence, PreparedStream, Summary};
 use crate::quality::AudioQuality;
 use crate::render::{Clock, Renderer};
 use crate::report::{AudioMetrics, OUTPUT_BITS, OUTPUT_CHANNELS};
-use crate::sounds::{SEQUENCE_SLOTS, Sounds};
+use crate::sounds::Sounds;
 use crate::timeline::{Moment, Timeline};
 
 const SLOWEST_OUTPUT_HZ: u32 = 8_000;
 const FASTEST_OUTPUT_HZ: u32 = 192_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Retired {
+    Sequence(Arc<PreparedSequence>),
+    Stream(Arc<PreparedStream>),
+}
 
 #[derive(Debug)]
 pub struct Synth {
@@ -17,6 +23,7 @@ pub struct Synth {
     timeline: Timeline,
     driver: Driver,
     control: Control,
+    streams: Streams,
     sounds: Sounds,
     renderer: Renderer,
     followed: u32,
@@ -35,6 +42,7 @@ impl Synth {
             timeline: Timeline::new(clock),
             driver: Driver::new(),
             control: Control::new(),
+            streams: Streams::default(),
             sounds: Sounds::new(),
             renderer: Renderer::new(clock),
             followed: 0,
@@ -60,11 +68,19 @@ impl Synth {
             .insert(Arc::clone(&sequence))
             .ok_or_else(|| Arc::clone(&sequence))?;
         if !self.control.play(&mut self.driver, slot, &sequence) {
-            self.sounds.remove(slot);
+            self.sounds.take_sequence_unless(|other| other != slot);
             return Err(sequence);
         }
         self.shown = Some(summary);
         Ok(())
+    }
+
+    pub fn play_stream(&mut self, stream: &Arc<PreparedStream>) -> bool {
+        let Some(slot) = self.sounds.insert_stream(Arc::clone(stream)) else {
+            return false;
+        };
+        let driver = &mut self.driver;
+        self.streams.play(driver, slot, stream, &mut |_| ())
     }
 
     pub fn stop(&mut self, player: u8, frames: u16) {
@@ -79,22 +95,38 @@ impl Synth {
         self.control.fade(player, volume, frames);
     }
 
+    pub fn stop_stream(&mut self, player: u8, frames: u16) {
+        let driver = &mut self.driver;
+        self.streams.stop(driver, player, frames, &mut |_| ());
+    }
+
+    pub fn fade_stream(&mut self, player: u8, volume: u8, frames: u16) {
+        self.streams.fade(player, volume, frames);
+    }
+
     pub const fn halted_sequences(&self) -> u32 {
         self.driver.tally().halted_sequences
     }
 
     pub fn stop_all(&mut self) {
         self.control.stop_all(&mut self.driver);
+        self.streams.stop_all(&mut self.driver, &mut |_| ());
         self.before = self.driver.tally();
     }
 
-    pub fn take_retired(&mut self) -> Option<Arc<PreparedSequence>> {
-        let slot = (0..SEQUENCE_SLOTS as u8).find(|&slot| {
-            self.sounds.sequence(slot).is_some()
-                && !self.driver.uses(slot)
-                && !self.renderer.uses(slot)
-        })?;
-        self.sounds.remove(slot)
+    pub fn take_retired(&mut self) -> Option<Retired> {
+        if let Some(sequence) = self.take_retired_sequence() {
+            return Some(Retired::Sequence(sequence));
+        }
+        let (streams, renderer) = (&self.streams, &self.renderer);
+        let in_use = |slot| streams.uses(slot) || renderer.uses(slot);
+        self.sounds.take_stream_unless(in_use).map(Retired::Stream)
+    }
+
+    pub fn take_retired_sequence(&mut self) -> Option<Arc<PreparedSequence>> {
+        let (driver, renderer) = (&self.driver, &self.renderer);
+        let in_use = |slot| driver.uses(slot) || renderer.uses(slot);
+        self.sounds.take_sequence_unless(in_use)
     }
 
     pub fn render(&mut self, out: &mut [[f32; 2]]) {
@@ -129,6 +161,7 @@ impl Synth {
     fn reach(&mut self, game_frame: bool, tick: bool) {
         if game_frame {
             self.control.frame(&mut self.driver);
+            self.streams.frame(&mut self.driver, &mut |_| ());
         }
         if tick {
             self.driver.tick(&self.sounds, &mut |_| ());
@@ -157,6 +190,7 @@ impl Synth {
             lost_notes: now.lost_notes - before.lost_notes,
             stolen_voices: now.stolen_voices - before.stolen_voices,
             sequence_players: self.control.playing(),
+            stream_players: self.streams.playing(),
             frames_rendered: self.frames_rendered,
             source_bits: self.source_bits,
             output_channels: OUTPUT_CHANNELS,

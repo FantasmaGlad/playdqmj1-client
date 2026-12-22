@@ -47,22 +47,17 @@ impl Shape {
         let Some(at) = channel.wave() else {
             return Self::Silent;
         };
-        let Some(wave) = sounds.wave(at) else {
+        let Some(wave) = sounds.span(at) else {
             return Self::Silent;
         };
         let samples = |count: usize| (count as u64).cast_signed();
-        let len = samples(wave.len());
-        let repeat = if wave.loops {
-            len - samples(wave.loop_start())
-        } else {
-            0
-        };
+        let len = samples(wave.len);
         Self::Wave(WaveSpan {
             slot: at.slot,
-            start: wave.start as usize,
+            start: wave.start,
             len,
-            repeat,
-            bits: wave.format.source_bits(),
+            repeat: wave.loop_start.map_or(0, |start| len - samples(start)),
+            bits: wave.source_bits,
         })
     }
 

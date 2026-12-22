@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use playdqmj1_audio::PreparedSequence;
 use playdqmj1_audio::driver::clock::TICK_CYCLES;
-use playdqmj1_audio::driver::{Control, Driver, RegisterWrite, Setup};
+use playdqmj1_audio::driver::{Control, Driver, RegisterWrite, Setup, Streams};
 use playdqmj1_audio::render::{Clock, ConsoleMixer};
 use playdqmj1_audio::sounds::Sounds;
+use playdqmj1_audio::{PreparedSequence, PreparedStream};
 use playdqmj1_core::nds::digest::sha256;
 
 use crate::archive::{Place, Wave, pack, sbnk_of, sseq, swar};
@@ -28,11 +28,28 @@ impl Trace {
 }
 
 #[derive(Debug, Default)]
+struct Recorder {
+    ticks: u32,
+    records: Vec<u8>,
+}
+
+impl Recorder {
+    fn probe(&mut self) -> impl FnMut(RegisterWrite) {
+        |write: RegisterWrite| {
+            self.records.extend(self.ticks.to_le_bytes());
+            self.records.extend(write.offset.to_le_bytes());
+            self.records.extend(u16::from(write.size).to_le_bytes());
+            self.records.extend(write.value.to_le_bytes());
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct Bench {
     driver: Driver,
+    streams: Streams,
     sounds: Sounds,
-    ticks: u32,
-    pub records: Vec<u8>,
+    recorder: Recorder,
     stream: Option<Stream>,
 }
 
@@ -77,14 +94,8 @@ impl Bench {
 
     pub fn advance(&mut self, ticks: u32) {
         for _ in 0..ticks {
-            self.ticks += 1;
-            let (tick, records) = (self.ticks, &mut self.records);
-            self.driver.tick(&self.sounds, &mut |write: RegisterWrite| {
-                records.extend(tick.to_le_bytes());
-                records.extend(write.offset.to_le_bytes());
-                records.extend(u16::from(write.size).to_le_bytes());
-                records.extend(write.value.to_le_bytes());
-            });
+            self.recorder.ticks += 1;
+            self.driver.tick(&self.sounds, &mut self.recorder.probe());
             if let Some(stream) = &mut self.stream {
                 stream.mixer.follow(self.driver.registers(), &self.sounds);
                 let samples = &mut stream.samples;
@@ -106,25 +117,50 @@ impl Bench {
         }
     }
 
+    pub fn records(&self) -> &[u8] {
+        &self.recorder.records
+    }
+
     pub const fn driver(&mut self) -> &mut Driver {
         &mut self.driver
     }
 
     pub fn request(&mut self, control: &mut Control, sequence: PreparedSequence) -> bool {
-        for slot in 0..33 {
-            if !self.driver.uses(slot) {
-                self.sounds.remove(slot);
-            }
-        }
+        let in_use = |slot| self.driver.uses(slot);
+        while self.sounds.take_sequence_unless(in_use).is_some() {}
         let sequence = Arc::new(sequence);
         let slot = self.sounds.insert(Arc::clone(&sequence));
         slot.is_some_and(|slot| control.play(&mut self.driver, slot, &sequence))
     }
 
+    pub fn request_stream(&mut self, stream: PreparedStream) -> bool {
+        let in_use = |slot| self.streams.uses(slot);
+        while self.sounds.take_stream_unless(in_use).is_some() {}
+        let stream = Arc::new(stream);
+        let (driver, probe) = (&mut self.driver, &mut self.recorder.probe());
+        let slot = self.sounds.insert_stream(Arc::clone(&stream));
+        slot.is_some_and(|slot| self.streams.play(driver, slot, &stream, probe))
+    }
+
+    pub fn stop_stream(&mut self, player: u8, frames: u16) {
+        let probe = &mut self.recorder.probe();
+        self.streams.stop(&mut self.driver, player, frames, probe);
+    }
+
+    pub fn fade_stream(&mut self, player: u8, volume: u8, frames: u16) {
+        self.streams.fade(player, volume, frames);
+    }
+
+    pub fn frame(&mut self, control: &mut Control) {
+        control.frame(&mut self.driver);
+        self.streams
+            .frame(&mut self.driver, &mut self.recorder.probe());
+    }
+
     pub fn trace(&self) -> Trace {
         Trace {
-            writes: self.records.len() / RECORD_LEN,
-            digest: digest(&self.records),
+            writes: self.records().len() / RECORD_LEN,
+            digest: digest(self.records()),
         }
     }
 }

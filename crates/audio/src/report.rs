@@ -8,7 +8,7 @@ const REJECTED_COMMANDS_AT: usize = 9;
 const MASTER_VOLUME_AT: usize = 15;
 const OUTPUT_AT: usize = 18;
 const VOICES_AT: usize = OUTPUT_AT + OUTPUT_WORDS;
-const VOICE_WORDS: usize = 3;
+const VOICE_WORDS: usize = 4;
 pub const REPORT_WORDS: usize = VOICES_AT + VOICE_WORDS;
 pub const OUTPUT_CHANNELS: u8 = 2;
 pub const OUTPUT_BITS: u8 = 32;
@@ -68,6 +68,7 @@ pub struct AudioMetrics {
     pub lost_notes: u32,
     pub stolen_voices: u32,
     pub sequence_players: u32,
+    pub stream_players: u32,
     pub frames_rendered: u64,
     pub source_bits: u64,
     pub output_channels: u8,
@@ -163,7 +164,12 @@ fn metrics_words(m: &AudioMetrics) -> [u32; OUTPUT_AT] {
 }
 
 const fn voice_words(m: &AudioMetrics) -> [u32; VOICE_WORDS] {
-    [m.lost_notes, m.stolen_voices, m.sequence_players]
+    [
+        m.lost_notes,
+        m.stolen_voices,
+        m.sequence_players,
+        m.stream_players,
+    ]
 }
 
 fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
@@ -180,6 +186,7 @@ fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
         lost_notes: words[VOICES_AT],
         stolen_voices: words[VOICES_AT + 1],
         sequence_players: words[VOICES_AT + 2],
+        stream_players: words[VOICES_AT + 3],
         frames_rendered: words_counter(words[11], words[12]),
         source_bits: words_counter(words[13], words[14]),
         output_channels: u8::try_from(words[16]).ok()?,

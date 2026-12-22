@@ -1,46 +1,23 @@
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use core::fmt;
 use core::ops::Range;
 
-use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::audio::sbnk::{Instrument, InstrumentRecord, Sbnk};
 use playdqmj1_core::formats::audio::sseq::Sseq;
 use playdqmj1_core::formats::audio::swar::{Swar, Swav};
 use playdqmj1_core::formats::audio::wave::decode_wave;
 use playdqmj1_core::formats::audio::{BankInfo, SdatIndex, SeqInfo};
 
+use super::{ExtractError, Files};
 use crate::prepared::{NO_WAVE, PreparedSequence, Region, SequenceParts, Summary, Wave};
 
 const NO_WAVE_ARCHIVE: u16 = 0xFFFF;
 const MAX_KEY: u8 = 0x7F;
 const ARCHIVE_ALIGN: u32 = 32;
 const SWAV_HEADER_LEN: usize = 12;
-const INFO_POINTER: usize = 0x18;
-const PLAYER_LIST_POINTER: usize = 0x18;
+const PLAYER_LIST: usize = 0x18;
 const PLAYER_VOICES: usize = 2;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExtractError {
-    UnknownSequence(usize),
-    UnreadableFile(u16),
-    Format(FormatError),
-    TooLarge,
-}
-
-impl fmt::Display for ExtractError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownSequence(index) => write!(f, "no sequence {index} in the sound archive"),
-            Self::UnreadableFile(id) => write!(f, "sound file {id} is outside the archive"),
-            Self::Format(err) => write!(f, "{err}"),
-            Self::TooLarge => f.write_str("sequence data exceeds the 32 bit sample index"),
-        }
-    }
-}
-
-impl core::error::Error for ExtractError {}
 
 type NeededWaves = BTreeMap<(u16, u16), u16>;
 
@@ -57,7 +34,7 @@ pub fn extract_sequence<'r>(
         .copied()
         .flatten()
         .ok_or(unknown)?;
-    let files = Files { index, read };
+    let files = Files::new(index, read);
     let raw = files.file(info.file_id)?;
     let sseq = Sseq::parse(&raw).map_err(ExtractError::Format)?;
     let mut parts = SequenceParts {
@@ -84,38 +61,11 @@ fn summary_of(sequence_id: u16, info: SeqInfo, voices: u16) -> Summary {
     }
 }
 
-struct Files<'i, F> {
-    index: &'i SdatIndex,
-    read: F,
-}
-
 impl<'r, F: Fn(Range<usize>) -> Option<Cow<'r, [u8]>>> Files<'_, F> {
-    fn file(&self, id: u16) -> Result<Cow<'r, [u8]>, ExtractError> {
-        let range = self.index.file_range(id).map_err(ExtractError::Format)?;
-        (self.read)(range).ok_or(ExtractError::UnreadableFile(id))
-    }
-
-    fn word(&self, at: usize) -> Option<usize> {
-        let raw = (self.read)(at..at.checked_add(4)?)?;
-        let word = u32::from_le_bytes(*raw.first_chunk()?);
-        usize::try_from(word).ok()
-    }
-
     fn player_voices(&self, player: u8) -> u16 {
-        self.player_record(player)
+        self.info_record(PLAYER_LIST, player)
             .and_then(|record| self.word(record))
             .map_or(0, |word| (word >> (PLAYER_VOICES * 8)) as u16)
-    }
-
-    fn player_record(&self, player: u8) -> Option<usize> {
-        let info = self.word(INFO_POINTER)?;
-        let list = info.checked_add(self.word(info.checked_add(PLAYER_LIST_POINTER)?)?)?;
-        if usize::from(player) >= self.word(list)? {
-            return None;
-        }
-        let entry = list.checked_add(4 + usize::from(player) * 4)?;
-        let offset = self.word(entry).filter(|&offset| offset != 0)?;
-        info.checked_add(offset)
     }
 
     fn add_bank(&self, bank: &BankInfo, parts: &mut SequenceParts<'_>) {

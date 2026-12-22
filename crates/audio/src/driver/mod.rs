@@ -10,6 +10,7 @@ mod random;
 mod registers;
 mod sequencer;
 mod slots;
+mod streams;
 pub mod tables;
 mod track;
 mod voice;
@@ -20,6 +21,7 @@ pub use fade::LOUDEST;
 pub use player::{PLAYERS, Setup};
 pub use registers::{CHANNELS, Channel, Format, RegisterWrite, Registers};
 pub use sequencer::{FETCHES_PER_TICK, Tally};
+pub use streams::{STREAM_PLAYERS, Streams};
 
 use player::Player;
 use sequencer::{Sequencer, Shared};
@@ -101,6 +103,15 @@ impl Driver {
         if let Some(player) = self.players.get_mut(player) {
             player.attenuation = decibels;
         }
+    }
+
+    fn lock(&mut self, mask: u16, probe: &mut impl FnMut(RegisterWrite)) -> bool {
+        self.voices
+            .lock(mask, &mut self.registers, &mut self.tracks, probe)
+    }
+
+    const fn unlock(&mut self, mask: u16) {
+        self.voices.unlock(mask);
     }
 
     pub fn tick(&mut self, sounds: &Sounds, probe: &mut impl FnMut(RegisterWrite)) {

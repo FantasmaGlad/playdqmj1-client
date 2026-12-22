@@ -4,7 +4,7 @@ use crate::command::AudioCommand;
 use crate::output::OutputReport;
 use crate::prepared::PreparedSequence;
 use crate::report::PlayerReport;
-use crate::synth::Synth;
+use crate::synth::{Retired, Synth};
 use crate::volume::{MasterVolume, VolumeRamp};
 
 #[derive(Debug)]
@@ -53,11 +53,23 @@ impl AudioPlayer {
                 volume,
                 frames,
             } => self.synth.fade(player, volume, frames),
+            AudioCommand::PlayStream(stream) => {
+                self.started = true;
+                if !self.synth.play_stream(&stream) {
+                    self.refused = self.refused.saturating_add(1);
+                }
+            }
+            AudioCommand::StopStream { player, frames } => self.synth.stop_stream(player, frames),
+            AudioCommand::FadeStream {
+                player,
+                volume,
+                frames,
+            } => self.synth.fade_stream(player, volume, frames),
         }
-        self.take_retired()
+        self.synth.take_retired_sequence()
     }
 
-    pub fn take_retired(&mut self) -> Option<Arc<PreparedSequence>> {
+    pub fn take_retired(&mut self) -> Option<Retired> {
         self.synth.take_retired()
     }
 

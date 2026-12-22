@@ -1,17 +1,20 @@
 mod archive;
 mod driver;
 mod extract;
+mod game;
 mod mixing;
 mod report;
 mod requests;
 mod spectrum;
+mod streams;
 mod trace;
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use playdqmj1_audio::{
-    AudioCommand, AudioPlayer, AudioQuality, ExtractError, PreparedSequence, extract_sequence,
+    AudioCommand, AudioPlayer, AudioQuality, ExtractError, PreparedSequence, PreparedStream,
+    extract_sequence, extract_stream,
 };
 use playdqmj1_core::formats::audio::Sdat;
 
@@ -58,6 +61,13 @@ fn player_of(
 fn extract(archive: &[u8], sequence: usize) -> Result<PreparedSequence, ExtractError> {
     let sdat = Sdat::parse(archive).map_err(ExtractError::Format)?;
     extract_sequence(sdat.index(), sequence, |range| {
+        archive.get(range).map(Cow::Borrowed)
+    })
+}
+
+fn extract_first_stream(archive: &[u8]) -> Result<PreparedStream, ExtractError> {
+    let sdat = Sdat::parse(archive).map_err(ExtractError::Format)?;
+    extract_stream(sdat.index(), 0, |range| {
         archive.get(range).map(Cow::Borrowed)
     })
 }

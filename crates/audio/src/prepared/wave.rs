@@ -26,7 +26,7 @@ impl WaveFormat {
         }
     }
 
-    const fn from_code(code: u8) -> Option<Self> {
+    pub(super) const fn from_code(code: u8) -> Option<Self> {
         match code {
             0 => Some(Self::Pcm8),
             1 => Some(Self::Pcm16),
@@ -54,6 +54,14 @@ impl WaveFormat {
             Self::Adpcm => words.saturating_sub(1) * 8,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub len: usize,
+    pub loop_start: Option<usize>,
+    pub source_bits: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +125,15 @@ impl Wave {
         self.format.samples(u64::from(self.loop_words)) as usize
     }
 
+    pub fn span(&self) -> Span {
+        Span {
+            start: self.start as usize,
+            len: self.len(),
+            loop_start: self.loops.then(|| self.loop_start()),
+            source_bits: self.format.source_bits(),
+        }
+    }
+
     pub fn is_playable(&self) -> bool {
         !self.is_empty() && (!self.loops || self.loop_start() < self.len())
     }
@@ -133,15 +150,17 @@ impl Wave {
 
     pub(super) fn append(mut self, pcm: &PcmWave, samples: &mut Vec<i16>) -> Option<Self> {
         let played = pcm.samples.get(..self.len())?;
-        samples.extend([0; LEAD]);
-        self.start = u32::try_from(samples.len()).ok()?;
-        samples.extend(played);
-        if self.loops {
-            let repeated = played[self.loop_start()..].iter().cycle();
-            samples.extend(repeated.take(TAIL));
-        } else {
-            samples.extend([0; TAIL]);
-        }
+        self.start = u32::try_from(samples.len() + LEAD).ok()?;
+        append_guarded(played, self.loops.then(|| self.loop_start()), samples);
         Some(self)
+    }
+}
+
+pub(super) fn append_guarded(played: &[i16], loop_start: Option<usize>, samples: &mut Vec<i16>) {
+    samples.extend([0; LEAD]);
+    samples.extend(played);
+    match loop_start.and_then(|start| played.get(start..)) {
+        Some(repeated) => samples.extend(repeated.iter().cycle().take(TAIL)),
+        None => samples.extend([0; TAIL]),
     }
 }

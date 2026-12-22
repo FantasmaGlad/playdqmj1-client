@@ -116,9 +116,11 @@ fn report_words_carry_wide_counters_and_the_volume() {
         metrics.stolen_voices = 12;
         assert_eq!(metrics.sequence_players, 1);
         metrics.sequence_players = 0x8000_0009;
+        assert_eq!(metrics.stream_players, 0);
+        metrics.stream_players = 13;
     }
     let words = report.to_words();
-    assert_eq!(words[25..], [11, 12, 0x8000_0009]);
+    assert_eq!(words[25..], [11, 12, 0x8000_0009, 13]);
     assert_eq!(PlayerReport::from_words(&words), Some(report));
     let mut invalid = words;
     invalid[15] = 21;

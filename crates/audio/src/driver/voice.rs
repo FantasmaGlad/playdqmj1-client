@@ -175,6 +175,12 @@ impl Voice {
         self.owner = None;
     }
 
+    pub const fn cut(&mut self) {
+        self.cancel();
+        self.active = false;
+        self.changes = Changes(0);
+    }
+
     pub fn launch(&mut self, patch: &NotePatch, launch: &Launch) {
         self.note = launch.note;
         self.velocity = launch.velocity;

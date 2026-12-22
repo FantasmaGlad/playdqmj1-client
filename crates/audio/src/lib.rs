@@ -19,17 +19,17 @@ pub mod timeline;
 pub mod volume;
 
 pub use command::AudioCommand;
-pub use extract::{ExtractError, extract_sequence};
+pub use extract::{ExtractError, extract_sequence, extract_stream};
 pub use memory::CommandMemory;
 pub use output::{
     LoadMeter, MeasureGap, OutputFault, OutputNotice, OutputReport, OutputState, Recovery,
     SynthesisLoad, spread_stereo,
 };
 pub use player::AudioPlayer;
-pub use prepared::PreparedSequence;
+pub use prepared::{PreparedSequence, PreparedStream};
 pub use quality::AudioQuality;
 pub use report::{
     AudioMetrics, AudioRates, OUTPUT_BITS, OUTPUT_CHANNELS, PlayerReport, REPORT_WORDS,
 };
-pub use synth::Synth;
+pub use synth::{Retired, Synth};
 pub use volume::{MasterVolume, VolumeRamp};

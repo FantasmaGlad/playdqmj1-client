@@ -101,6 +101,21 @@ fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
                 frames: u16::MAX,
             },
         ),
+        (
+            10,
+            AudioCommand::StopStream {
+                player: 3,
+                frames: 0x0140,
+            },
+        ),
+        (
+            11,
+            AudioCommand::FadeStream {
+                player: 2,
+                volume: 127,
+                frames: 0x0102,
+            },
+        ),
     ];
     for (expected, command) in commands {
         let (tag, payload) = command.clone().into_parts();
@@ -122,6 +137,12 @@ fn commands_round_trip_through_parts_and_malformed_parts_are_rejected() {
         (8, &[0, 128, 0, 0]),
         (8, &[0, 0, 0]),
         (9, &[]),
+        (9, b"STR1"),
+        (10, &[4, 0, 0]),
+        (10, &[0, 0]),
+        (11, &[4, 0, 0, 0]),
+        (11, &[0, 128, 0, 0]),
+        (12, &[]),
         (u8::MAX, &[0]),
     ] {
         let refused = AudioCommand::from_parts(tag, payload.to_vec());
@@ -146,6 +167,15 @@ fn a_command_out_of_range_is_refused_and_counted() {
             volume: 128,
             frames: 1,
         },
+        AudioCommand::StopStream {
+            player: 4,
+            frames: 0,
+        },
+        AudioCommand::FadeStream {
+            player: 0,
+            volume: 128,
+            frames: 1,
+        },
     ];
     for (refused, command) in (1..).zip(out_of_range) {
         player.apply(command);
@@ -155,7 +185,7 @@ fn a_command_out_of_range_is_refused_and_counted() {
         player: 31,
         frames: 9,
     });
-    assert_eq!(player.report().rejected_commands, 3);
+    assert_eq!(player.report().rejected_commands, 5);
 }
 
 #[test]

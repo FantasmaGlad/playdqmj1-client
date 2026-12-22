@@ -1,10 +1,12 @@
 mod sequence;
+mod stream;
 mod wave;
 
 pub use sequence::{
     NO_WAVE, NOISE_KIND, PSG_KIND, PreparedSequence, Region, SequenceParts, Summary,
 };
-pub use wave::{LEAD, TAIL, Wave, WaveFormat};
+pub use stream::{PreparedStream, STREAM_CHANNELS, StreamHead};
+pub use wave::{LEAD, Span, TAIL, Wave, WaveFormat};
 
 fn word(bytes: &[u8], index: usize) -> u32 {
     bytes

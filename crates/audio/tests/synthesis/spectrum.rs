@@ -220,7 +220,7 @@ fn a_quality_resumes_a_wave_where_the_other_left_it() {
     }
 }
 
-fn largest_step(samples: &[f32]) -> f32 {
+pub fn largest_step(samples: &[f32]) -> f32 {
     let steps = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs());
     steps.fold(0.0, f32::max)
 }

@@ -1,10 +1,11 @@
 use core::time::Duration;
 use std::sync::Arc;
 
+use playdqmj1_audio::prepared::{StreamHead, WaveFormat};
 use playdqmj1_audio::{
     AudioCommand, AudioQuality, CommandMemory, LoadMeter, MasterVolume, MeasureGap, OutputFault,
-    OutputNotice, OutputReport, OutputState, PlayerReport, PreparedSequence, Recovery,
-    SynthesisLoad, spread_stereo,
+    OutputNotice, OutputReport, OutputState, PlayerReport, PreparedSequence, PreparedStream,
+    Recovery, SynthesisLoad, spread_stereo,
 };
 
 const fn ms(value: u64) -> Duration {
@@ -174,6 +175,50 @@ fn a_replay_restores_each_music_with_its_volume_and_pause_and_one_effect() -> Re
     assert_eq!(replayed(&requests), paused);
     let ended = [&requests[..], &[stop(0), stop(9), pause(1, false)]].concat();
     assert_eq!(replayed(&ended), [play(theme), fade(1, 60, 0)]);
+    let all = [&requests[..], &[AudioCommand::StopAll]].concat();
+    assert_eq!(replayed(&all), []);
+    Ok(())
+}
+
+fn stream(player: u8, priority: u8, looped: bool) -> Result<Arc<PreparedStream>, String> {
+    let head = StreamHead {
+        stream_id: 7,
+        period: 736,
+        volume: 100,
+        priority,
+        player,
+        format: WaveFormat::Pcm8,
+        voices: [Some(12 + player), None],
+        len: 8,
+        loop_start: looped.then_some(0),
+    };
+    let stream = PreparedStream::encode(&head, &[vec![0; 8]]);
+    stream.map(Arc::new).ok_or(String::from("refused stream"))
+}
+
+#[test]
+fn a_replay_restores_the_streams_that_never_end() -> Result<(), String> {
+    let play = AudioCommand::PlayStream;
+    let [wind, rain] = [stream(0, 64, true)?, stream(2, 64, true)?];
+    let fade = |player, frames| AudioCommand::FadeStream {
+        player,
+        volume: 30,
+        frames,
+    };
+    let stop = |player| AudioCommand::StopStream { player, frames: 0 };
+    let requests = [
+        play(Arc::clone(&wind)),
+        play(stream(1, 64, false)?),
+        play(stream(0, 63, false)?),
+        play(Arc::clone(&rain)),
+        fade(2, 40),
+        fade(1, 40),
+        stop(3),
+    ];
+    let endless = [play(Arc::clone(&wind)), play(rain), fade(2, 0)];
+    assert_eq!(replayed(&requests), endless);
+    let replaced = [&requests[..], &[play(stream(0, 64, false)?), stop(2)]].concat();
+    assert_eq!(replayed(&replaced), []);
     let all = [&requests[..], &[AudioCommand::StopAll]].concat();
     assert_eq!(replayed(&all), []);
     Ok(())

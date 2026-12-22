@@ -2,7 +2,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::command::AudioCommand;
-use crate::prepared::PreparedSequence;
+use crate::driver::STREAM_PLAYERS;
+use crate::prepared::{PreparedSequence, PreparedStream};
 
 const MUSIC_PLAYERS: usize = 3;
 
@@ -34,11 +35,35 @@ impl Playing {
     }
 }
 
+#[derive(Debug, Clone)]
+struct Streaming {
+    stream: Arc<PreparedStream>,
+    volume: Option<u8>,
+}
+
+impl Streaming {
+    fn gives_way_to(&self, stream: &PreparedStream) -> bool {
+        self.stream.head().priority <= stream.head().priority
+    }
+
+    fn commands(&self) -> impl Iterator<Item = AudioCommand> {
+        let player = self.stream.head().player;
+        let fade = self.volume.map(|volume| AudioCommand::FadeStream {
+            player,
+            volume,
+            frames: 0,
+        });
+        let play = AudioCommand::PlayStream(Arc::clone(&self.stream));
+        [Some(play), fade].into_iter().flatten()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CommandMemory {
     quality: Option<AudioCommand>,
     volume: Option<AudioCommand>,
     playing: [Option<Playing>; MUSIC_PLAYERS + 1],
+    streaming: [Option<Streaming>; STREAM_PLAYERS as usize],
 }
 
 impl CommandMemory {
@@ -46,15 +71,11 @@ impl CommandMemory {
         match command {
             AudioCommand::SetQuality(_) => self.quality = Some(command.clone()),
             AudioCommand::SetMasterVolume(_) => self.volume = Some(command.clone()),
-            AudioCommand::Play(sequence) => {
-                let player = usize::from(sequence.summary().player);
-                self.playing[player.min(MUSIC_PLAYERS)] = Some(Playing {
-                    sequence: Arc::clone(sequence),
-                    volume: None,
-                    paused: false,
-                });
+            AudioCommand::Play(sequence) => self.remember_sequence(sequence),
+            AudioCommand::StopAll => {
+                self.playing = Default::default();
+                self.streaming = Default::default();
             }
-            AudioCommand::StopAll => self.playing = Default::default(),
             AudioCommand::Stop { player, .. } => {
                 let stopped = |playing: &mut Playing| playing.player() == *player;
                 for playing in &mut self.playing {
@@ -71,6 +92,41 @@ impl CommandMemory {
                     playing.volume = Some(*volume);
                 }
             }
+            AudioCommand::PlayStream(stream) => self.remember_stream(stream),
+            AudioCommand::StopStream { player, .. } => {
+                if let Some(streaming) = self.streaming.get_mut(usize::from(*player)) {
+                    *streaming = None;
+                }
+            }
+            AudioCommand::FadeStream { player, volume, .. } => {
+                let streaming = self.streaming.get_mut(usize::from(*player));
+                if let Some(streaming) = streaming.and_then(Option::as_mut) {
+                    streaming.volume = Some(*volume);
+                }
+            }
+        }
+    }
+
+    fn remember_sequence(&mut self, sequence: &Arc<PreparedSequence>) {
+        let player = usize::from(sequence.summary().player);
+        self.playing[player.min(MUSIC_PLAYERS)] = Some(Playing {
+            sequence: Arc::clone(sequence),
+            volume: None,
+            paused: false,
+        });
+    }
+
+    fn remember_stream(&mut self, stream: &Arc<PreparedStream>) {
+        let streaming = &mut self.streaming[usize::from(stream.head().player)];
+        let free = streaming
+            .as_ref()
+            .is_none_or(|streaming| streaming.gives_way_to(stream));
+        if free {
+            let endless = stream.head().loop_start.is_some();
+            *streaming = endless.then(|| Streaming {
+                stream: Arc::clone(stream),
+                volume: None,
+            });
         }
     }
 
@@ -82,6 +138,9 @@ impl CommandMemory {
     pub fn replay(&self) -> impl Iterator<Item = AudioCommand> {
         let settings = [&self.quality, &self.volume].into_iter().flatten().cloned();
         let playing = self.playing.iter().flatten().flat_map(Playing::commands);
-        settings.chain(playing).collect::<Vec<_>>().into_iter()
+        let streaming = self.streaming.iter().flatten();
+        let streaming = streaming.flat_map(Streaming::commands);
+        let commands = settings.chain(playing).chain(streaming);
+        commands.collect::<Vec<_>>().into_iter()
     }
 }

@@ -13,12 +13,14 @@ pub struct Reservation {
 #[derive(Debug, Clone)]
 pub struct Voices {
     voices: [Voice; CHANNELS],
+    locked: u16,
 }
 
 impl Voices {
     pub const fn new() -> Self {
         Self {
             voices: [Voice::new(); CHANNELS],
+            locked: 0,
         }
     }
 
@@ -38,9 +40,10 @@ impl Voices {
         owner: u8,
         tracks: &mut [Track; TRACKS],
     ) -> Option<Reservation> {
+        let free = allowed & !self.locked;
         let index = SEARCH_ORDER
             .into_iter()
-            .filter(|&index| allowed >> index & 1 != 0)
+            .filter(|&index| free >> index & 1 != 0)
             .min_by_key(|&index| {
                 let voice = &self.voices[usize::from(index)];
                 (voice.priority(), voice.loudness())
@@ -56,6 +59,31 @@ impl Voices {
             voice: usize::from(index),
             was_held,
         })
+    }
+
+    pub fn lock(
+        &mut self,
+        mask: u16,
+        registers: &mut Registers,
+        tracks: &mut [Track; TRACKS],
+        probe: &mut impl FnMut(RegisterWrite),
+    ) -> bool {
+        if self.locked & mask != 0 {
+            return false;
+        }
+        self.locked |= mask;
+        for (index, voice) in (0u8..).zip(&mut self.voices) {
+            if mask >> index & 1 != 0 {
+                detach(voice, index, tracks);
+                registers.stop(usize::from(index), probe);
+                voice.cut();
+            }
+        }
+        true
+    }
+
+    pub const fn unlock(&mut self, mask: u16) {
+        self.locked &= !mask;
     }
 
     pub fn follow(&mut self, track: &Track, settings: &Settings, expires: bool) {
