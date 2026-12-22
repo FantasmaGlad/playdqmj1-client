@@ -20,7 +20,7 @@ fn shift_and_an_arrow_set_any_format_without_leaving_the_row() {
     ] {
         let action = menu.handle(press(key, true), shaped);
         let Some(MenuAction::Setting(change)) = action else {
-            panic!("{key:?} {action:?}");
+            unreachable!("{key:?} {action:?}");
         };
         shaped.apply(change);
         assert_eq!(shaped.format.id().to_string(), expected);
