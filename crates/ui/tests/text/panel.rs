@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
-    DebugSnapshot, EventLog, GpuMemoryStats, GpuReading, GpuReport, History, Metric, OutputReport,
-    SynthesisLoad,
+    AudioRates, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReading, GpuReport, History,
+    Metric, OutputReport, OutputState, SurfaceStats, SynthesisLoad,
 };
 use playdqmj1_engine::{Key, PlatformReport, RenderedFrame, Session};
 use playdqmj1_gfx::SurfaceCounters;
@@ -34,6 +34,99 @@ fn panel(snapshot: &DebugSnapshot) -> String {
         (1_280, 720),
     );
     text(painter.quads())
+}
+
+#[test]
+fn every_measure_is_printed_under_its_own_name() {
+    let mut snapshot = Session::new(0).snapshot(report());
+    snapshot.fps = Ok(FpsStats {
+        instant: Ok(60.0),
+        min: 21.0,
+        one_percent_low: Some(43.0),
+        point_one_percent_low: Some(32.0),
+        median_ms: 16.6,
+        jitter_ms: Ok(0.25),
+        samples: 1_200,
+    });
+    snapshot.cpu_ms = Ok(1.25);
+    (snapshot.ds_frames, snapshot.ds_frames_dropped) = (1_000, 7);
+    snapshot.draw_calls = Ok(12);
+    snapshot.triangles = Ok(345);
+    snapshot.overlay_triangles = Ok(678);
+    snapshot.platform.surface = Some(SurfaceStats {
+        width: 1_280,
+        height: 720,
+        dpi_scale: 1.5,
+    });
+    if let Some(gpu) = snapshot.platform.gpu.as_mut() {
+        gpu.gpu_ms = Some(0.5);
+        gpu.memory = GpuMemoryStats {
+            textures: 9,
+            allocated_bytes: 3 << 20,
+        };
+        gpu.counters = SurfaceCounters {
+            skipped: 2,
+            reconfigured: 3,
+        };
+    }
+    snapshot.audio_volume_percent = Ok(85);
+    snapshot.audio_output = OutputReport {
+        load: Ok(SynthesisLoad {
+            mean_ppm: 3_100,
+            max_ppm: 12_500,
+        }),
+        latency_us: Ok(21_340),
+        ..OutputReport::without_measures(OutputState::Live)
+    };
+    snapshot.audio_rates = Ok(AudioRates {
+        output_bits_per_second: 3_072_000,
+        source_bits_per_second: 267_432,
+    });
+    let shown = panel(&snapshot).replace('\n', " ");
+    for expected in [
+        "FPS 60 | min 21 | 1% 43 | 0.1% 32 | jitter 0.25 ms | 1200 frames",
+        "CPU 1.25 ms (tick frame) |",
+        "| GPU 0.50 ms",
+        "DS frames 1000 | dropped 7",
+        "GPU vulkan | Test GPU",
+        "Draws 12 | tris 345 | overlay tris 678",
+        "Surface 1280x720 @1.50 |",
+        "| skipped 2",
+        "reconfigured 3",
+        "Memory GPU 3.00 MiB | 9 textures",
+        "Audio live | volume 85%",
+        "source 267 kbit/s",
+        "output 3072 kbit/s",
+        "load 0.31%",
+        "peak 1.25%",
+        "latency 21.34 ms",
+    ] {
+        assert!(shown.contains(expected), "{expected} missing from {shown}");
+    }
+}
+
+#[test]
+fn the_open_panel_is_written_again_every_two_hundred_milliseconds() {
+    let mut ui = Frontend::new(Session::new(0));
+    ui.key_down(Key::F3);
+    ui.key_up(Key::F3);
+    let timing = FrameTiming {
+        dt_ms: 50.0,
+        cpu_ms: 1.0,
+        acquire_ms: None,
+    };
+    let refreshes: Vec<bool> = (0..9)
+        .map(|_| {
+            let mut asked = false;
+            ui.begin_frame(timing, (1_280, 720), || {
+                asked = true;
+                report()
+            });
+            asked
+        })
+        .collect();
+    let expected = [true, false, false, false, true, false, false, false, true];
+    assert_eq!(refreshes, expected);
 }
 
 #[test]

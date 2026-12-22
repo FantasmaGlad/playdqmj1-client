@@ -2,8 +2,8 @@ use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
     Bucket, CostConditions, CostTable, FrameCost, FrameTimes, GpuReading, HISTORY_BUCKETS, History,
-    JsonObject, Metric, OptionCost, Reading, SETTLE_FRAMES, SETTLE_MS, escape_json, measured_ms,
-    sha256_prefix, sha256_prefix_from_hex,
+    JsonObject, Metric, OptionCost, Reading, Readings, SETTLE_FRAMES, SETTLE_MS, escape_json,
+    measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
@@ -147,6 +147,16 @@ fn tail_lows_are_ranks_of_the_window_and_not_its_worst_frame() -> Result<(), Str
             .is_ok_and(|ms| (ms - 95.0 / 2_999.0).abs() < 0.001)
     );
     Ok(())
+}
+
+#[test]
+fn exactly_one_slow_frame_in_a_hundred_does_not_lower_the_one_percent_low() {
+    let low = |slow: usize| {
+        let stats = filled(&[(1_000 - slow, 5.0), (slow, 50.0)]).fps_stats();
+        stats.and_then(|stats| stats.one_percent_low)
+    };
+    assert_eq!(low(10), Some(200.0));
+    assert_eq!(low(11), Some(20.0));
 }
 
 #[test]
@@ -511,6 +521,33 @@ fn the_first_frame_and_missing_readings_are_not_drawn() {
     assert_eq!(total(history, Metric::AudioRate).mean(), Some(192.0));
     assert_eq!(history.cause(Metric::AudioRate), None);
     assert_eq!(total(history, Metric::FramePeriod).mean(), Some(10.0));
+}
+
+#[test]
+fn each_reading_fills_its_own_series() {
+    let mut session = Session::new(0);
+    session.advance(16.0, 1.0);
+    session.readings = Readings {
+        gpu_ms: Ok(0.5),
+        audio_load_percent: Ok(3.0),
+        audio_rate_kbit_s: Ok(192.0),
+        module_memory_mib: Ok(33.0),
+        gpu_memory_mib: Ok(12.0),
+    };
+    session.advance(20.0, 2.0);
+    for (metric, expected) in [
+        (Metric::FramePeriod, 20.0),
+        (Metric::Cpu, 2.0),
+        (Metric::Gpu, 0.5),
+        (Metric::AudioLoad, 3.0),
+        (Metric::AudioRate, 192.0),
+        (Metric::ModuleMemory, 33.0),
+        (Metric::GpuMemory, 12.0),
+        (Metric::DroppedFrames, 0.0),
+    ] {
+        let mean = total(&session.history, metric).mean();
+        assert_eq!(mean, Some(expected), "{metric:?}");
+    }
 }
 
 #[test]

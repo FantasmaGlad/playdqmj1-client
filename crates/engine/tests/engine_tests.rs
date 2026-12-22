@@ -1,4 +1,4 @@
-use playdqmj1_audio::AudioCommand;
+use playdqmj1_audio::{AudioCommand, AudioQuality};
 use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
 use playdqmj1_engine::{
     DisplayMode, DsClock, MasterVolume, QualityPreset, Session, SettingChange, SettingKind,
@@ -109,6 +109,17 @@ fn volume_stops_at_its_ends_and_the_other_settings_wrap() {
         .with(SettingChange::Quality(QualityPreset::Ultra))
         .cycled(SettingKind::Quality, true);
     assert_eq!(after_last, SettingChange::Quality(QualityPreset::Classic));
+}
+
+#[test]
+fn a_new_session_first_sends_its_sound_settings_to_the_player() {
+    assert_eq!(
+        Session::new(0).drain_audio_commands(),
+        [
+            AudioCommand::SetQuality(AudioQuality::Ultra),
+            AudioCommand::SetMasterVolume(MasterVolume::FULL),
+        ]
+    );
 }
 
 #[test]
