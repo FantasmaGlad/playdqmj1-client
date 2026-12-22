@@ -91,6 +91,20 @@ fn a_refused_file_is_explained_once_until_it_is_dismissed() {
 }
 
 #[test]
+fn a_page_that_holds_the_home_screen_is_never_covered_by_another_one() {
+    let mut ui = Frontend::in_page(Session::new(0));
+    assert_eq!(draw(&mut ui), 0);
+    assert_eq!(ui.key_down(Key::Enter), None);
+    assert_eq!(ui.pointer_down(), None);
+    ui.session.refuse_rom("not a regular file (x)");
+    assert_eq!(draw(&mut ui), 0);
+    ui.session.log.push("texture 3 rejected");
+    assert_ne!(draw(&mut ui), 0);
+    ui.key_down(Key::Escape);
+    assert!(ui.menu.open);
+}
+
+#[test]
 fn long_reasons_wrap_between_words_and_split_only_what_cannot_fit() {
     let lines = |text, columns| wrapped(text, columns).collect::<Vec<&str>>();
     assert_eq!(lines("", 5), Vec::<&str>::new());

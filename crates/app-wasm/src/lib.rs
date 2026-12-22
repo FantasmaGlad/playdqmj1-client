@@ -59,7 +59,7 @@ impl PlayDqmj1Session {
     #[wasm_bindgen(constructor)]
     pub fn new(instance_id: u8) -> Self {
         Self {
-            frontend: Frontend::new(Session::new(instance_id)),
+            frontend: Frontend::in_page(Session::new(instance_id)),
             display: None,
             canvas: None,
             width: 1280,
@@ -75,19 +75,12 @@ impl PlayDqmj1Session {
     pub fn load_rom(&mut self, rom: js_sys::Uint8Array) -> Result<String, JsValue> {
         let source = Box::new(JsRomSource::new(rom));
         let summary = self.session().load_rom(source).map_err(js_error)?;
+        self.frontend.menu.open = false;
         Ok(summary.to_json())
     }
 
     pub fn max_rom_bytes() -> u32 {
         u32::try_from(MAX_ROM_BYTES).unwrap_or(u32::MAX)
-    }
-
-    pub fn rom_reading(&mut self, done: u32, total: u32) {
-        self.frontend.rom_reading(u64::from(done), u64::from(total));
-    }
-
-    pub fn refuse_rom(&mut self, reason: &str) {
-        self.frontend.refuse_rom(reason);
     }
 
     pub fn is_rom_ready(&self) -> bool {
@@ -220,11 +213,6 @@ impl PlayDqmj1Session {
             repeat,
             command,
         })?;
-        Some(self.event_json(event))
-    }
-
-    pub fn pointer_down(&self) -> Option<String> {
-        let event = self.frontend.pointer_down()?;
         Some(self.event_json(event))
     }
 

@@ -9,7 +9,7 @@ use crate::chart::reference::FrameReference;
 use crate::debug_f3::DebugFlags;
 use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
-use crate::home::{self, HomeView};
+use crate::home::{self, HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuView};
 use crate::menu_layout::MenuLayout;
 use crate::painter::{Painter, Rect, pixels};
@@ -45,6 +45,7 @@ impl SurfaceLayout {
 pub struct OverlayState<'a> {
     pub flags: DebugFlags,
     pub menu: &'a EscMenu,
+    pub host: HomeHost,
     pub size: (u32, u32),
     pub elapsed_ms: f32,
 }
@@ -103,7 +104,7 @@ impl Overlay {
         state: OverlayState<'_>,
         platform: impl FnOnce() -> PlatformReport,
     ) {
-        let home = HomeView::is_shown(session, state.menu);
+        let home = HomeView::is_shown(session, state.menu, state.host);
         self.stale |= home != self.home;
         self.home = home;
         let banner = self.follow_log(session, state) && !state.flags.visible;
@@ -188,7 +189,7 @@ impl Overlay {
             self.stale |= !state.flags.visible;
         }
         if let RomStage::Refused(reason) = session.rom_stage()
-            && self.home
+            && (self.home || state.host == HomeHost::Page)
             && session.log.lines().next_back() == Some(reason)
         {
             self.banner_ms = 0.0;

@@ -8,7 +8,7 @@ use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
-use crate::home::HomeView;
+use crate::home::{HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuAction};
 use crate::overlay::{Overlay, OverlayState};
 
@@ -31,6 +31,7 @@ pub struct Frontend {
     pub session: Session,
     pub flags: DebugFlags,
     pub menu: EscMenu,
+    host: HomeHost,
     chord: F3Chord,
     overlay: Overlay,
     tool: ToolScene,
@@ -42,9 +43,17 @@ impl Frontend {
             session,
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
+            host: HomeHost::Client,
             chord: F3Chord::default(),
             overlay: Overlay::new(),
             tool: ToolScene::default(),
+        }
+    }
+
+    pub fn in_page(session: Session) -> Self {
+        Self {
+            host: HomeHost::Page,
+            ..Self::new(session)
         }
     }
 
@@ -78,7 +87,7 @@ impl Frontend {
             return self.shortcut(shortcut);
         }
         if key == Key::Escape {
-            if self.menu.open || !self.session.dismiss_refusal() {
+            if self.menu.open || !self.dismiss_refusal() {
                 self.menu.open = !self.menu.open;
             }
             return None;
@@ -131,7 +140,11 @@ impl Frontend {
     }
 
     pub fn pointer_down(&self) -> Option<UiEvent> {
-        HomeView::is_shown(&self.session, &self.menu).then_some(UiEvent::OpenRom)
+        HomeView::is_shown(&self.session, &self.menu, self.host).then_some(UiEvent::OpenRom)
+    }
+
+    fn dismiss_refusal(&mut self) -> bool {
+        self.host == HomeHost::Client && self.session.dismiss_refusal()
     }
 
     fn shortcut(&mut self, shortcut: F3Shortcut) -> Option<UiEvent> {
@@ -199,6 +212,7 @@ impl Frontend {
         let state = OverlayState {
             flags: self.flags,
             menu: &self.menu,
+            host: self.host,
             size,
             elapsed_ms: self.session.elapsed_ms(),
         };

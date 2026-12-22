@@ -40,6 +40,12 @@ pub fn layout(surface: (u32, u32)) -> PanelGrid {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeHost {
+    Client,
+    Page,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HomeView<'a> {
     pub stage: RomStage<'a>,
     pub loaded: bool,
@@ -53,8 +59,8 @@ impl<'a> HomeView<'a> {
         }
     }
 
-    pub fn is_shown(session: &Session, menu: &EscMenu) -> bool {
-        !menu.open && session.rom_stage() != RomStage::Ready
+    pub(crate) fn is_shown(session: &Session, menu: &EscMenu, host: HomeHost) -> bool {
+        host == HomeHost::Client && !menu.open && session.rom_stage() != RomStage::Ready
     }
 
     pub fn draw(self, painter: &mut Painter, grid: &PanelGrid) {

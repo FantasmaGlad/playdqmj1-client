@@ -39,6 +39,19 @@ fn frontend() -> Frontend {
     ui
 }
 
+#[test]
+fn escape_opens_the_menu_at_once_when_the_page_explains_the_refusal() {
+    for (mut ui, opened) in [
+        (Frontend::new(Session::new(0)), false),
+        (Frontend::in_page(Session::new(0)), true),
+    ] {
+        insert(&mut ui);
+        ui.session.refuse_rom("not a regular file (x)");
+        ui.key_down(Key::Escape);
+        assert_eq!(ui.menu.open, opened);
+    }
+}
+
 fn report() -> PlatformReport {
     PlatformReport::new("native", "tick_frame")
 }
