@@ -24,7 +24,7 @@ tar -xzf playdqmj1-linux-x86_64.tar.gz
 playdqmj1-linux-x86_64/bin/playdqmj1
 ```
 
-On Windows, the installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\PlayDQMJ1`. `/S` installs without a window, and `uninstall.exe /S` in that folder removes the client the same way. Both keep the settings in `%APPDATA%\PlayDQMJ1` and end with code 0, or 2 when they are refused, for example while the client runs.
+On Windows, the installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\PlayDQMJ1`. `/S` installs without a window and ends with code 2 when it is refused, for example while the client runs. `uninstall.exe /S` in that folder removes the client without a window, or changes nothing while it runs. Both keep the settings in `%APPDATA%\PlayDQMJ1`.
 
 On macOS, open the disk image and move the application to Applications.
 

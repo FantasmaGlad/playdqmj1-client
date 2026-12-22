@@ -81,13 +81,15 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
   Section "Uninstall"
     ClearErrors
     Delete "$INSTDIR\playdqmj1.exe"
+    !insertmacro FailOnErrors "The removal"
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\rust-standard-library.html"
     Delete "$INSTDIR\uninstall.exe"
     Delete "$SMPROGRAMS\PlayDQMJ1.lnk"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
-    RMDir "$INSTDIR"
     !insertmacro FailOnErrors "The removal"
+    RMDir "$INSTDIR"
+    ClearErrors
     DetailPrint "The settings are kept in $APPDATA\PlayDQMJ1."
   SectionEnd
 !else

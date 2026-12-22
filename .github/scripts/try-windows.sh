@@ -80,8 +80,21 @@ check_running() {
   check_exit "an installation while the application runs" 2 "$setup" /S
   check_exit "a removal while the application runs" 2 "$folder/uninstall.exe" /S "_?=$(native "$folder")"
   check_installed
+  check_exit "the same removal, which does not wait" 0 "$folder/uninstall.exe" /S
+  sleep 5
+  check_installed
   check_exit "the end of the application" 0 taskkill /F /IM playdqmj1.exe
   wait || true
+}
+
+check_foreign_file() {
+  cp "$folder/uninstall.exe" "$work/uninstall.exe"
+  printf kept > "$folder/file-of-the-user"
+  check_exit "a removal beside a file of the user" 0 "$work/uninstall.exe" /S "_?=$(native "$folder")"
+  [ "$(ls -A "$folder")" = file-of-the-user ] || fail "$folder holds $(ls -A "$folder")"
+  rm "$folder/file-of-the-user"
+  check_exit "an installation after a removal" 0 "$setup" /S
+  check_installed
 }
 
 [ ! -e "$folder" ] || fail "$folder exists before the test"
@@ -93,6 +106,7 @@ create_client
 "$scripts/try-client.sh" "$client" "$version" "$revision"
 check_exit "an installation over the same version" 0 "$setup" /S
 check_running
+check_foreign_file
 check_exit "a silent removal" 0 "$folder/uninstall.exe" /S
 check_removed
 rm -r "$(dirname "$settings")"
