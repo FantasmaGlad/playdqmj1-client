@@ -86,13 +86,6 @@ impl GpuContext {
         wgpu::util::new_instance_with_webgpu_detection(descriptor).await
     }
 
-    pub async fn request(
-        instance: wgpu::Instance,
-        compatible_surface: Option<&wgpu::Surface<'_>>,
-    ) -> Result<Self, ContextError> {
-        Self::request_adapter(instance, compatible_surface, AdapterChoice::Fastest).await
-    }
-
     pub async fn request_adapter(
         instance: wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,

@@ -6,7 +6,9 @@ use crate::diagnostics::{
     Costs, LineCosts, MAX_COMPARED_VALUES, Measure, OptionCost, Reading, cause,
 };
 use crate::layout::{Window, screen_layout};
-use crate::output::{DrawnPicture, OutputMode, effective_quality, output_mode, scene_passes};
+use crate::output::{
+    DrawnPicture, OutputMode, effective_quality, filter_of, output_mode, scene_passes,
+};
 use crate::renderer::{Renderer, WindowFrame};
 use crate::scene::Scene;
 use crate::settings::{DisplayMode, QualityPreset, SettingKind, Settings};
@@ -87,14 +89,6 @@ impl Comparisons {
             self.publish(kind, None);
         }
         current
-    }
-}
-
-pub(super) const fn filter_of(quality: QualityPreset) -> FilterMode {
-    match quality {
-        QualityPreset::Classic => FilterMode::NearestDs,
-        QualityPreset::High => FilterMode::LinearSmooth,
-        QualityPreset::Ultra => FilterMode::Detailed,
     }
 }
 

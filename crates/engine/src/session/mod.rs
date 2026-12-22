@@ -13,7 +13,6 @@ use core::fmt;
 
 use playdqmj1_audio::{AudioCommand, AudioQuality, PlayerReport};
 use playdqmj1_core::nds::NdsError;
-use playdqmj1_gfx::FilterMode;
 
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
@@ -238,14 +237,6 @@ impl Session {
                     .push(AudioCommand::SetMasterVolume(volume));
             }
             SettingChange::Display(_) | SettingChange::Vsync(_) => {}
-        }
-    }
-
-    pub const fn filter(&self) -> FilterMode {
-        if self.settings.ds_native() {
-            FilterMode::NearestDs
-        } else {
-            FilterMode::LinearSmooth
         }
     }
 

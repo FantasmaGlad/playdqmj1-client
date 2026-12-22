@@ -5,7 +5,7 @@ mod state;
 
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 
-use comparison::{Comparisons, filter_of};
+use comparison::Comparisons;
 use lifecycle::{configure, open_surface};
 
 use playdqmj1_gfx::{
@@ -17,7 +17,7 @@ use crate::device::{DeviceRecovery, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
-use crate::output::{OutputMode, effective_quality, output_mode};
+use crate::output::{OutputMode, effective_quality, filter_of, output_mode};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};

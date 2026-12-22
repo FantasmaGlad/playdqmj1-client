@@ -131,10 +131,6 @@ pub struct Skeleton {
 }
 
 impl Skeleton {
-    pub fn nodes(&self) -> &[Mat4] {
-        &self.rest
-    }
-
     pub const fn matrix_count(&self) -> usize {
         self.matrices
     }

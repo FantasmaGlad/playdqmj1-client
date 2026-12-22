@@ -1,6 +1,6 @@
 use core::fmt;
 
-use playdqmj1_gfx::{Camera, MSAA_SAMPLES, Scaling, TargetSpec};
+use playdqmj1_gfx::{Camera, FilterMode, MSAA_SAMPLES, Scaling, TargetSpec};
 
 use crate::layout::{DS_SCREEN_HEIGHT, DS_SCREEN_WIDTH, ScreenLayout, ViewportRect, ds_rect};
 use crate::scene::Cameras;
@@ -33,6 +33,14 @@ pub const fn effective_quality(settings: Settings) -> QualityPreset {
         QualityPreset::Classic
     } else {
         settings.quality
+    }
+}
+
+pub const fn filter_of(quality: QualityPreset) -> FilterMode {
+    match quality {
+        QualityPreset::Classic => FilterMode::NearestDs,
+        QualityPreset::High => FilterMode::LinearSmooth,
+        QualityPreset::Ultra => FilterMode::Detailed,
     }
 }
 

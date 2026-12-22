@@ -2,7 +2,7 @@ use playdqmj1_audio::MasterVolume;
 
 use crate::BUILD_VERSION;
 use crate::diagnostics::{AudioStats, DebugSnapshot, Measure, ModelStats, PlatformReport, cause};
-use crate::output::DrawnPicture;
+use crate::output::{DrawnPicture, effective_quality, filter_of};
 use crate::session::Session;
 
 const NO_REGION: &str = "unloaded";
@@ -30,7 +30,7 @@ impl Session {
             ds_frames_dropped: self.clock.dropped,
             model: self.model_stats().ok_or(cause::NO_MODEL),
             settings: *self.settings(),
-            texture_filter: self.filter().as_str(),
+            texture_filter: filter_of(effective_quality(self.settings)).as_str(),
             audio: self.audio_stats(),
             audio_output: self.audio_output(),
             audio_volume_percent: self.audio_volume_percent(),
