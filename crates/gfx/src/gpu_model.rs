@@ -13,7 +13,7 @@ use crate::pipeline::{
     PipelineKey, SamplerKey,
 };
 
-const MIN_UPSCALE_COST: u64 = 1 << 14;
+const MIN_UPSCALE_COST: u64 = 1 << 15;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DrawStats {
