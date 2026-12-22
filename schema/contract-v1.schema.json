@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/FantasmaGlad/playdqmj1-client/schema/contract-v0.schema.json",
-  "title": "PlayDQMJ1 module contract v0",
+  "$id": "https://github.com/FantasmaGlad/playdqmj1-client/schema/contract-v1.schema.json",
+  "title": "PlayDQMJ1 module contract v1",
   "$defs": {
     "display_mode": {
       "type": "string",

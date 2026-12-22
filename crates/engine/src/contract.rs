@@ -1,8 +1,6 @@
 use crate::diagnostics::JsonObject;
 use crate::settings::{SettingChange, SettingKind, Settings};
 
-pub const CONTRACT_VERSION: u32 = 0;
-
 pub fn settings_json(settings: &Settings) -> String {
     SettingKind::ALL
         .into_iter()

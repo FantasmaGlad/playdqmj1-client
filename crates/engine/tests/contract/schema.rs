@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-const SCHEMA: &str = include_str!("../../../../schema/contract-v0.schema.json");
+const SCHEMA: &str = include_str!("../../../../schema/contract-v1.schema.json");
 
 pub fn schema() -> Result<Value, String> {
     serde_json::from_str(SCHEMA).map_err(|e| e.to_string())
