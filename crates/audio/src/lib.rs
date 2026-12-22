@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod channel;
+pub mod driver;
 pub mod envelope;
 pub mod extract;
 pub mod memory;
@@ -13,6 +14,8 @@ pub mod prepared;
 pub mod psg;
 pub mod report;
 pub mod sequencer;
+mod series;
+pub mod sounds;
 pub mod volume;
 
 pub use channel::AudioQuality;

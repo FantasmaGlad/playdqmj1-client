@@ -13,6 +13,7 @@ fn looped(encoding: u8, bytes: usize) -> Wave {
         encoding,
         loops: true,
         sample_rate: 24_000,
+        timer: 0,
         loop_start: 1,
         data: vec![0; bytes],
     }
@@ -53,12 +54,12 @@ fn source_rate_counts_the_wave_bits_the_voices_walk() {
 fn a_wave_that_ends_counts_each_of_its_samples_once() {
     let wave = Wave {
         loops: false,
-        ..looped(ADPCM, 4 + 50)
+        ..looped(ADPCM, 4 + 52)
     };
     let mut player = start(&held_note(BASE_KEY), &[patch(WAVE_KIND)], &[wave]);
     render(&mut player, 48_000);
     let metrics = player.report().metrics;
-    assert_eq!(metrics.map(|m| m.source_bits), Some(100 * 4));
+    assert_eq!(metrics.map(|m| m.source_bits), Some(104 * 4));
     assert_eq!(metrics.map(|m| m.frames_rendered), Some(48_000));
     assert_eq!(metrics.map(|m| m.active_channels), Some(0));
 }

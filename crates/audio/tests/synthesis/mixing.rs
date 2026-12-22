@@ -16,6 +16,7 @@ fn pcm16(sample_rate: u16, loop_start: u16, samples: &[i16]) -> Wave {
         encoding: PCM16,
         loops: true,
         sample_rate,
+        timer: 0,
         loop_start,
         data: samples.iter().flat_map(|s| s.to_le_bytes()).collect(),
     }
@@ -166,6 +167,7 @@ fn scene_waves() -> Vec<Wave> {
             encoding: ADPCM,
             loops: true,
             sample_rate: 16_000,
+            timer: 0,
             loop_start: 9,
             data: [vec![0, 4, 30, 0], adpcm].concat(),
         },
@@ -173,6 +175,7 @@ fn scene_waves() -> Vec<Wave> {
             encoding: PCM8,
             loops: false,
             sample_rate: 11_025,
+            timer: 0,
             loop_start: 0,
             data: (0..=255).collect(),
         },

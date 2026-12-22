@@ -1,0 +1,15 @@
+play 0 0 64 0 fe030093012200008102c50c3c64008018c43c801840645a8030c400435a14803cff810c305028802894240000
+advance 130
+pause 0 1
+advance 80
+pause 0 0
+advance 150
+pause 0 0
+advance 90
+pause 0 1
+advance 40
+pause 0 1
+advance 20
+pause 0 0
+advance 200
+expect 447 8e1bf8c76e5d234d

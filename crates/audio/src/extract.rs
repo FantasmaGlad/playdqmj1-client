@@ -7,14 +7,19 @@ use core::ops::Range;
 use playdqmj1_core::formats::FormatError;
 use playdqmj1_core::formats::audio::sbnk::{Instrument, InstrumentRecord, Sbnk};
 use playdqmj1_core::formats::audio::sseq::Sseq;
-use playdqmj1_core::formats::audio::swar::{Swar, WaveEncoding};
+use playdqmj1_core::formats::audio::swar::{Swar, Swav};
 use playdqmj1_core::formats::audio::wave::decode_wave;
-use playdqmj1_core::formats::audio::{BankInfo, SdatIndex};
+use playdqmj1_core::formats::audio::{BankInfo, SdatIndex, SeqInfo};
 
-use crate::prepared::{NO_WAVE, PreparedSequence, Region, SequenceParts};
+use crate::prepared::{NO_WAVE, PreparedSequence, Region, SequenceParts, Summary, Wave};
 
 const NO_WAVE_ARCHIVE: u16 = 0xFFFF;
 const MAX_KEY: u8 = 0x7F;
+const ARCHIVE_ALIGN: u32 = 32;
+const SWAV_HEADER_LEN: usize = 12;
+const INFO_POINTER: usize = 0x18;
+const PLAYER_LIST_POINTER: usize = 0x18;
+const PLAYER_VOICES: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractError {
@@ -56,8 +61,7 @@ pub fn extract_sequence<'r>(
     let raw = files.file(info.file_id)?;
     let sseq = Sseq::parse(&raw).map_err(ExtractError::Format)?;
     let mut parts = SequenceParts {
-        sequence_id,
-        bank_id: info.bank_id,
+        summary: summary_of(sequence_id, info, files.player_voices(info.player_id)),
         bytecode: sseq.bytecode(),
         ..SequenceParts::default()
     };
@@ -65,6 +69,19 @@ pub fn extract_sequence<'r>(
         files.add_bank(bank, &mut parts);
     }
     PreparedSequence::encode(&parts).ok_or(ExtractError::TooLarge)
+}
+
+fn summary_of(sequence_id: u16, info: SeqInfo, voices: u16) -> Summary {
+    Summary {
+        sequence_id,
+        bank_id: info.bank_id,
+        volume: info.volume,
+        voice_priority: info.channel_priority,
+        player_priority: info.player_priority,
+        player: info.player_id,
+        voices,
+        ..Summary::default()
+    }
 }
 
 struct Files<'i, F> {
@@ -78,16 +95,39 @@ impl<'r, F: Fn(Range<usize>) -> Option<Cow<'r, [u8]>>> Files<'_, F> {
         (self.read)(range).ok_or(ExtractError::UnreadableFile(id))
     }
 
+    fn word(&self, at: usize) -> Option<usize> {
+        let raw = (self.read)(at..at.checked_add(4)?)?;
+        let word = u32::from_le_bytes(*raw.first_chunk()?);
+        usize::try_from(word).ok()
+    }
+
+    fn player_voices(&self, player: u8) -> u16 {
+        self.player_record(player)
+            .and_then(|record| self.word(record))
+            .map_or(0, |word| (word >> (PLAYER_VOICES * 8)) as u16)
+    }
+
+    fn player_record(&self, player: u8) -> Option<usize> {
+        let info = self.word(INFO_POINTER)?;
+        let list = info.checked_add(self.word(info.checked_add(PLAYER_LIST_POINTER)?)?)?;
+        if usize::from(player) >= self.word(list)? {
+            return None;
+        }
+        let entry = list.checked_add(4 + usize::from(player) * 4)?;
+        let offset = self.word(entry).filter(|&offset| offset != 0)?;
+        info.checked_add(offset)
+    }
+
     fn add_bank(&self, bank: &BankInfo, parts: &mut SequenceParts<'_>) {
         let raw = self.file(bank.file_id).ok();
         let Some(sbnk) = raw.as_deref().and_then(|raw| Sbnk::parse(raw).ok()) else {
-            parts.rejected_instruments += 1;
+            parts.summary.rejected_instruments += 1;
             return;
         };
         for record in sbnk.instruments() {
             let instrument = record.as_ref().map(InstrumentRecord::instrument);
             if matches!(instrument, Some(Err(_))) {
-                parts.rejected_instruments += 1;
+                parts.summary.rejected_instruments += 1;
             }
             let instrument = instrument.and_then(Result::ok);
             parts
@@ -95,11 +135,13 @@ impl<'r, F: Fn(Range<usize>) -> Option<Cow<'r, [u8]>>> Files<'_, F> {
                 .push(instrument.as_ref().map_or_else(Vec::new, regions_of));
         }
         let mut needed = needed_waves(&parts.programs);
+        let mut address = 0;
         for (slot, &archive) in (0u16..).zip(&bank.wave_archives) {
             let mut waves = needed.range_mut((slot, 0)..=(slot, u16::MAX)).peekable();
             if archive != NO_WAVE_ARCHIVE && waves.peek().is_some() {
-                self.add_waves(archive, waves, parts);
+                self.add_waves(archive, address, waves, parts);
             }
+            address += self.archive_len(archive).next_multiple_of(ARCHIVE_ALIGN);
         }
         for region in parts.programs.iter_mut().flatten().filter(|r| r.is_wave()) {
             let patch = &mut region.patch;
@@ -110,9 +152,18 @@ impl<'r, F: Fn(Range<usize>) -> Option<Cow<'r, [u8]>>> Files<'_, F> {
         }
     }
 
+    fn archive_len(&self, archive: u16) -> u32 {
+        let info = self.index.wave_archives().get(usize::from(archive));
+        info.and_then(Option::as_ref)
+            .and_then(|info| self.index.file_range(info.file_id).ok())
+            .and_then(|range| u32::try_from(range.len()).ok())
+            .unwrap_or(0)
+    }
+
     fn add_waves<'n>(
         &self,
         archive: u16,
+        address: u32,
         needed: impl Iterator<Item = (&'n (u16, u16), &'n mut u16)>,
         parts: &mut SequenceParts<'_>,
     ) {
@@ -120,23 +171,37 @@ impl<'r, F: Fn(Range<usize>) -> Option<Cow<'r, [u8]>>> Files<'_, F> {
         let raw = info
             .and_then(Option::as_ref)
             .and_then(|info| self.file(info.file_id).ok());
-        let Some(swar) = raw.as_deref().and_then(|raw| Swar::parse(raw).ok()) else {
-            parts.rejected_waves += 1;
+        let Some((raw, swar)) = raw
+            .as_deref()
+            .and_then(|raw| Some((raw, Swar::parse(raw).ok()?)))
+        else {
+            parts.summary.rejected_waves += 1;
             return;
         };
         for (&(_, wave), slot) in needed {
-            let Some(encoded) = swar.waves().get(usize::from(wave)) else {
+            let Some(sample) = swar.waves().get(usize::from(wave)) else {
                 continue;
             };
-            match decode_wave(encoded) {
-                Ok(pcm) if !pcm.samples.is_empty() => {
-                    *slot = u16::try_from(parts.waves.len()).unwrap_or(NO_WAVE);
-                    parts.push_wave(&pcm, source_bits(encoded.encoding));
-                }
-                Ok(_) | Err(_) => parts.rejected_waves += 1,
+            let following = &swar.waves()[usize::from(wave)..];
+            let data = raw.len() - following.iter().map(swav_len).sum::<usize>() + SWAV_HEADER_LEN;
+            match u32::try_from(data)
+                .ok()
+                .and_then(|data| add_wave(sample, address + data, parts))
+            {
+                Some(index) => *slot = index,
+                None => parts.summary.rejected_waves += 1,
             }
         }
     }
+}
+
+const fn swav_len(swav: &Swav<'_>) -> usize {
+    SWAV_HEADER_LEN + swav.samples.len()
+}
+
+fn add_wave(swav: &Swav<'_>, address: u32, parts: &mut SequenceParts<'_>) -> Option<u16> {
+    let wave = Wave::describe(swav, address).filter(Wave::is_playable)?;
+    parts.push_wave(wave, &decode_wave(swav).ok()?)
 }
 
 fn needed_waves(programs: &[Vec<Region>]) -> NeededWaves {
@@ -164,13 +229,4 @@ fn regions_of(instrument: &Instrument) -> Vec<Region> {
         }
     }
     regions
-}
-
-const fn source_bits(encoding: WaveEncoding) -> u8 {
-    match encoding {
-        WaveEncoding::ImaAdpcm => 4,
-        WaveEncoding::Pcm8 => 8,
-        WaveEncoding::Pcm16 => 16,
-        WaveEncoding::Unknown(_) => 0,
-    }
 }

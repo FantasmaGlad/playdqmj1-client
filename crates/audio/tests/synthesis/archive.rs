@@ -7,8 +7,15 @@ pub struct Wave {
     pub encoding: u8,
     pub loops: bool,
     pub sample_rate: u16,
+    pub timer: u16,
     pub loop_start: u16,
     pub data: Vec<u8>,
+}
+
+impl Wave {
+    fn length_words(&self) -> usize {
+        (self.data.len() / 4).saturating_sub(usize::from(self.loop_start))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -56,17 +63,22 @@ impl Patch {
 
 pub fn sbnk(records: &[(u8, Vec<u8>)]) -> Vec<u8> {
     let mut start = 60 + records.len() * 4;
-    let total = start + records.iter().map(|(_, r)| r.len()).sum::<usize>();
-    let mut out = nitro_header(*b"SBNK", total);
-    out.extend(block_header(*b"DATA", total - 16));
-    out.extend([0; 32]);
-    out.extend(u32_bytes(records.len()));
+    let mut out = u32_bytes(records.len()).to_vec();
     for (kind, record) in records {
         let offset = u32_bytes(start);
         out.extend([*kind, offset[0], offset[1], 0]);
         start += record.len();
     }
     out.extend(records.iter().flat_map(|(_, record)| record));
+    sbnk_of(&out)
+}
+
+pub fn sbnk_of(body: &[u8]) -> Vec<u8> {
+    let total = 56 + body.len();
+    let mut out = nitro_header(*b"SBNK", total);
+    out.extend(block_header(*b"DATA", total - 16));
+    out.extend([0; 32]);
+    out.extend(body);
     out
 }
 
@@ -84,9 +96,9 @@ pub fn swar(waves: &[Wave]) -> Vec<u8> {
     for wave in waves {
         out.extend([wave.encoding, u8::from(wave.loops)]);
         out.extend(wave.sample_rate.to_le_bytes());
-        out.extend([0, 0]);
+        out.extend(wave.timer.to_le_bytes());
         out.extend(wave.loop_start.to_le_bytes());
-        out.extend([0; 4]);
+        out.extend(u32_bytes(wave.length_words()));
         out.extend(&wave.data);
     }
     out
@@ -123,7 +135,10 @@ pub fn sdat(bytecode: &[u8], patches: &[Patch], waves: &[Wave]) -> Vec<u8> {
 }
 
 pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]) -> Vec<u8> {
-    let files = [sseq(bytecode), sbnk(records), swar(waves)];
+    pack(&[sseq(bytecode), sbnk(records), swar(waves)])
+}
+
+pub fn pack(files: &[Vec<u8>; 3]) -> Vec<u8> {
     let info = info_block();
     let fat_offset = HEADER_LEN + info.len();
     let fat_len = 12 + files.len() * 16;
@@ -131,7 +146,7 @@ pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]
     fat.extend(u32_bytes(files.len()));
     let mut data = Vec::new();
     let data_offset = (fat_offset + fat_len).next_multiple_of(FILE_ALIGN);
-    for file in &files {
+    for file in files {
         fat.extend(u32_bytes(data_offset + data.len()));
         fat.extend(u32_bytes(file.len()));
         fat.extend([0; 8]);

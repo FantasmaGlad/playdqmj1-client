@@ -13,6 +13,7 @@ fn wave(encoding: u8, loop_start: u16, data: Vec<u8>) -> Wave {
         encoding,
         loops: true,
         sample_rate: 0,
+        timer: 0,
         loop_start,
         data,
     }
@@ -46,15 +47,15 @@ fn only_the_waves_the_bank_names_are_extracted() -> Result<(), ExtractError> {
     ];
     let archive = sdat(&held_note(BASE_KEY), &[playing(1), playing(1)], &waves);
     let sequence = extract(&archive, 0)?;
-    assert!(sequence.byte_len() < 128, "{}", sequence.byte_len());
+    assert!(sequence.byte_len() < 256, "{}", sequence.byte_len());
     assert_eq!(sequence.bytecode(), held_note(BASE_KEY));
     let used = sequence.resolve(1, BASE_KEY).map(|patch| patch.wave);
     assert_eq!(used, Some(0));
     let Some(wave) = used.and_then(|index| sequence.wave(index)) else {
         unreachable!("the bank names one wave");
     };
-    assert_eq!((wave.sample_rate, wave.source_bits), (1, 16));
-    assert_eq!((wave.loops, wave.loop_start, wave.len), (true, 2, 4));
+    assert_eq!((wave.sample_rate, wave.format.source_bits()), (1, 16));
+    assert_eq!((wave.loops, wave.loop_start(), wave.len()), (true, 2, 4));
     let view = wave.view(sequence.samples());
     let levels = view.map(|v| [v.at(0), v.at(1), v.at(2)]);
     assert_eq!(levels, Some([-1.0, 0.0, 32_767.0 / 32_768.0]));

@@ -1,7 +1,9 @@
 mod archive;
+mod driver;
 mod extract;
 mod mixing;
 mod report;
+mod trace;
 
 use std::borrow::Cow;
 use std::sync::Arc;
