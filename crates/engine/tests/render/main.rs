@@ -1,4 +1,5 @@
 mod comparison;
+mod doubled;
 mod doubling;
 mod fidelity;
 mod models;

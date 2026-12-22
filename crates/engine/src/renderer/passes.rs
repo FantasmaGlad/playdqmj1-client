@@ -3,7 +3,8 @@ use playdqmj1_gfx::{
     SceneUniforms, wgpu,
 };
 
-use super::{FrameStats, Renderer, Target, VIEWS_PER_WINDOW, WindowFrame};
+use super::targets::Target;
+use super::{FrameStats, Renderer, VIEWS_PER_WINDOW, WindowFrame};
 use crate::layout::ViewportRect;
 use crate::output::{DrawnPicture, ScenePass, ScreenView};
 use crate::scene::{Scene, SceneParams};

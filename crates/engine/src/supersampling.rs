@@ -1,6 +1,7 @@
 const BUDGET_MS: f32 = 4.0;
 const SETTLE_SAMPLES: u32 = 10;
 const TRIAL_SAMPLES: usize = 31;
+const MAGNITUDES: usize = u32::BITS as usize + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Load {
@@ -10,8 +11,12 @@ pub struct Load {
 
 impl Load {
     fn is_like(self, other: Self) -> bool {
-        let magnitude = |load: Self| load.triangles.and_then(u32::checked_ilog2);
-        self.sizes == other.sizes && magnitude(self) == magnitude(other)
+        self.sizes == other.sizes && self.magnitude() == other.magnitude()
+    }
+
+    fn magnitude(self) -> usize {
+        let magnitude = self.triangles.and_then(u32::checked_ilog2);
+        magnitude.map_or(0, |magnitude| magnitude as usize + 1)
     }
 }
 
@@ -27,6 +32,7 @@ enum Trial {
 pub struct Supersampling {
     trial: Trial,
     load: Option<Load>,
+    verdicts: [Option<bool>; MAGNITUDES],
     seen: u64,
     skipped: u32,
     failures: usize,
@@ -38,6 +44,7 @@ impl Default for Supersampling {
         Self {
             trial: Trial::Done { double: false },
             load: None,
+            verdicts: [None; MAGNITUDES],
             seen: 0,
             skipped: 0,
             failures: 0,
@@ -72,6 +79,26 @@ impl Supersampling {
         self.enter(Trial::Done { double: false });
     }
 
+    fn follow(&mut self, load: Load) {
+        let resized = self.load.is_none_or(|known| known.sizes != load.sizes);
+        if resized {
+            self.verdicts = [None; MAGNITUDES];
+        }
+        let verdict = self.verdicts[load.magnitude()];
+        let unknown = if self.is_on() && !resized {
+            Trial::Double
+        } else {
+            Trial::Single
+        };
+        self.load = Some(load);
+        self.enter(verdict.map_or(unknown, |double| Trial::Done { double }));
+    }
+
+    fn conclude(&mut self, load: Load, double: bool) {
+        self.verdicts[load.magnitude()] = Some(double);
+        self.enter(Trial::Done { double });
+    }
+
     fn enter(&mut self, trial: Trial) {
         self.trial = trial;
         self.skipped = 0;
@@ -81,9 +108,8 @@ impl Supersampling {
 
     pub fn observe(&mut self, load: Load, readings: u64, gpu_ms: Option<f32>) {
         if !self.is_trying(load) {
-            self.load = Some(load);
+            self.follow(load);
             self.seen = readings;
-            self.enter(Trial::Single);
             return;
         }
         let fresh = readings != self.seen;
@@ -106,11 +132,10 @@ impl Supersampling {
         if self.times.len() == TRIAL_SAMPLES {
             self.times.sort_by(f32::total_cmp);
             let median = self.times[TRIAL_SAMPLES / 2];
-            self.enter(match self.trial {
-                Trial::Single if median * 2.0 <= BUDGET_MS => Trial::Double,
-                Trial::Double if median <= BUDGET_MS => Trial::Done { double: true },
-                _ => Trial::Done { double: false },
-            });
+            match self.trial {
+                Trial::Single if median * 2.0 <= BUDGET_MS => self.enter(Trial::Double),
+                trial => self.conclude(load, trial == Trial::Double && median <= BUDGET_MS),
+            }
         }
     }
 }

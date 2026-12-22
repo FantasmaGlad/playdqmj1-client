@@ -97,6 +97,10 @@ impl Swapchain for SimulatedSwapchain {
     }
 }
 
+pub fn swapchain(screen: &Rc<Screen>) -> Box<dyn Swapchain> {
+    Box::new(SimulatedSwapchain(Rc::clone(screen)))
+}
+
 pub fn source(screen: &Rc<Screen>) -> SurfaceSource {
     let screen = Rc::clone(screen);
     SurfaceSource::new(move |_| {
@@ -106,7 +110,7 @@ pub fn source(screen: &Rc<Screen>) -> SurfaceSource {
             screen.refused_openings.set(refused - 1);
             return Err(String::from("refused by the test"));
         }
-        Ok(Box::new(SimulatedSwapchain(Rc::clone(&screen))))
+        Ok(swapchain(&screen))
     })
 }
 

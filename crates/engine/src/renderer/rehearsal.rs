@@ -1,7 +1,8 @@
 use playdqmj1_gfx::{COLOR_TEXEL_BYTES, IntervalTimer, SceneTarget, wgpu};
 
 use super::passes::Picture;
-use super::{Renderer, Target, WindowFrame};
+use super::targets::{Target, Targets};
+use super::{Renderer, WindowFrame};
 use crate::diagnostics::{Reading, cause, measured_ms};
 use crate::output::{ScenePass, scene_passes};
 use crate::stopwatch::Stopwatch;
@@ -16,29 +17,21 @@ struct Output {
 pub(super) struct Rehearsal {
     timer: Option<IntervalTimer>,
     outputs: Vec<Output>,
-    targets: Vec<(usize, Target)>,
+    targets: Targets,
 }
 
 impl Rehearsal {
     pub(super) fn textures(&self) -> u32 {
-        let targets = self.targets.iter();
-        self.outputs.len() as u32
-            + targets
-                .map(|(_, target)| target.scene.texture_count())
-                .sum::<u32>()
+        self.outputs.len() as u32 + self.targets.textures()
     }
 
     pub(super) fn bytes(&self) -> u64 {
         let texels = |output: &Output| u64::from(output.size.0) * u64::from(output.size.1);
         let outputs: u64 = self.outputs.iter().map(texels).sum();
-        let targets: u64 = self.targets.iter().map(|(_, t)| t.scene.bytes()).sum();
         let timer = self.timer.as_ref();
-        outputs * COLOR_TEXEL_BYTES + targets + timer.map_or(0, IntervalTimer::allocated_bytes)
-    }
-
-    fn target(&self, slot: usize, pass: &ScenePass) -> Option<&Target> {
-        let targets = self.targets.iter().filter(|(index, _)| *index == slot);
-        targets.map(|(_, target)| target).find(|t| t.fits(pass))
+        outputs * COLOR_TEXEL_BYTES
+            + self.targets.bytes()
+            + timer.map_or(0, IntervalTimer::allocated_bytes)
     }
 }
 
@@ -69,7 +62,7 @@ impl Renderer {
         let rehearsal = self.rehearsal.get_or_insert_with(|| Rehearsal {
             timer: IntervalTimer::new(device, queue),
             outputs: Vec::new(),
-            targets: Vec::new(),
+            targets: Targets::default(),
         });
         for frame in frames {
             let ids = frame.scene.instances.iter().map(|instance| instance.model);
@@ -103,9 +96,9 @@ impl Renderer {
         for (slot, pass) in passes.iter().enumerate() {
             let Some(pass) = pass else { continue };
             if self.rehearsal_target(slot, pass).is_none() {
-                let target = self.create_target(pass);
+                let target = self.create_target(frame, slot, pass);
                 if let Some(rehearsal) = self.rehearsal.as_mut() {
-                    rehearsal.targets.push((slot, target));
+                    rehearsal.targets.push(target);
                 }
             }
         }
@@ -121,14 +114,9 @@ impl Renderer {
     }
 
     fn rehearsal_target(&self, slot: usize, pass: &ScenePass) -> Option<&Target> {
-        let shown = self
-            .targets
-            .iter()
-            .filter_map(|window| window[slot].as_ref());
-        shown.into_iter().find(|t| t.fits(pass)).or_else(|| {
-            let rehearsal = self.rehearsal.as_ref()?;
-            rehearsal.target(slot, pass)
-        })
+        let rehearsed = self.rehearsal.iter().map(|rehearsal| &rehearsal.targets);
+        let mut kept = self.targets.iter().chain(rehearsed);
+        kept.find_map(|targets| targets.find(slot, pass))
     }
 
     fn draw_rehearsal(&mut self, frames: &[WindowFrame<'_>]) {

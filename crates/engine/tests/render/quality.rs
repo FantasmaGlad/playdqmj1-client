@@ -100,7 +100,8 @@ fn trial(costs: [f32; 2]) -> (bool, u64) {
         samples,
         None,
     );
-    assert!(trial.is_measuring() && !trial.is_on());
+    assert!(trial.is_measuring());
+    assert_eq!(trial.is_on(), settled);
     (settled, samples)
 }
 
@@ -109,6 +110,61 @@ fn supersampling_stays_only_when_the_gpu_keeps_its_budget() {
     assert_eq!(trial([1.0, 3.5]), (true, 82));
     assert_eq!(trial([1.0, 4.5]), (false, 82));
     assert_eq!(trial([2.5, 1.0]), (false, 41));
+}
+
+const SIZES: [Option<(u32, u32)>; 2] = [Some((1_280, 720)), None];
+
+const fn weighing(triangles: u32) -> Load {
+    Load {
+        sizes: SIZES,
+        triangles: Some(triangles),
+    }
+}
+
+fn settle(trial: &mut Supersampling, load: Load, samples: &mut u64, costs: [f32; 2]) -> u64 {
+    let start = *samples;
+    trial.observe(load, *samples, None);
+    while trial.is_measuring() && *samples < start + 1_000 {
+        *samples += 1;
+        let cost = costs[usize::from(trial.is_on())];
+        trial.observe(load, *samples, Some(cost));
+    }
+    *samples - start
+}
+
+#[test]
+fn a_verdict_is_kept_for_each_load_and_an_unknown_load_keeps_the_picture() {
+    let (light, other, heavy) = (weighing(700), weighing(1_500), weighing(5_000));
+    let mut trial = Supersampling::default();
+    let samples = &mut 0;
+    assert_eq!(settle(&mut trial, light, samples, [1.0, 3.0]), 82);
+    trial.observe(other, *samples, None);
+    assert!(trial.is_on() && trial.is_measuring());
+    assert_eq!(settle(&mut trial, other, samples, [9.0, 3.5]), 41);
+    assert!(trial.is_on());
+    assert_eq!(settle(&mut trial, heavy, samples, [9.0, 4.5]), 41);
+    assert!(!trial.is_on());
+    for (load, double) in [(light, true), (heavy, false), (other, true), (heavy, false)] {
+        assert_eq!(settle(&mut trial, load, samples, [9.0; 2]), 0);
+        assert_eq!(trial.is_on(), double, "{load:?}");
+    }
+    trial.stop();
+    trial.observe(light, *samples, None);
+    assert!(trial.is_measuring() && !trial.is_on());
+}
+
+#[test]
+fn a_gpu_that_gave_no_time_is_asked_again_for_the_next_load() {
+    let mut trial = Supersampling::default();
+    let (first, second) = (weighing(700), weighing(1_500));
+    trial.observe(first, 0, None);
+    for reading in 1..=31 {
+        trial.observe(first, reading, None);
+    }
+    assert!(trial.has_failed());
+    trial.observe(second, 31, None);
+    trial.observe(first, 31, None);
+    assert!(trial.is_measuring() && !trial.is_on());
 }
 
 #[test]
