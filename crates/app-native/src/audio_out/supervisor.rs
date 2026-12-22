@@ -9,11 +9,13 @@ use playdqmj1_audio::{
     AudioCommand, CommandMemory, OutputFault, OutputState, PlayerReport, Recovery,
 };
 
+use super::devices::SoundNodes;
 use super::faults::{StreamEvent, classify};
 use super::renderer::{COMMAND_SLOTS, ControlPorts, RenderPorts, Shared, lock, ports};
 
 const WATCH: Duration = Duration::from_millis(250);
 const RESEND: Duration = Duration::from_millis(5);
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum Event {
@@ -45,8 +47,16 @@ impl StreamLink {
     }
 }
 
-pub struct Supervisor<S, F> {
+#[derive(Debug)]
+struct MissingDevice {
+    nodes: SoundNodes,
+    since: Duration,
+}
+
+pub struct Supervisor<S, F, N> {
     open: F,
+    nodes: N,
+    missing: Option<MissingDevice>,
     stream: Option<(S, ControlPorts)>,
     events: Sender<Event>,
     shared: Arc<Shared>,
@@ -56,13 +66,16 @@ pub struct Supervisor<S, F> {
     generation: u32,
 }
 
-impl<S, F> Supervisor<S, F>
+impl<S, F, N> Supervisor<S, F, N>
 where
     F: FnMut(RenderPorts, StreamLink) -> Result<S, OutputFault>,
+    N: FnMut() -> Option<SoundNodes>,
 {
-    pub fn new(open: F, events: Sender<Event>, shared: Arc<Shared>) -> Self {
+    pub fn new(open: F, nodes: N, events: Sender<Event>, shared: Arc<Shared>) -> Self {
         Self {
             open,
+            nodes,
+            missing: None,
             stream: None,
             events,
             shared,
@@ -79,7 +92,7 @@ where
         loop {
             self.step(clock);
             match events.recv_timeout(self.next_wake(clock())) {
-                Ok(Event::Command(command)) => self.command(command),
+                Ok(Event::Command(command)) => self.command(command, clock()),
                 Ok(Event::Stream { generation, kind }) => {
                     self.stream_event(generation, kind, clock());
                 }
@@ -102,12 +115,14 @@ where
             self.fail(OutputFault::Stalled, now);
         }
         if self.recovery.until_retry(now) == Some(Duration::ZERO) {
-            self.reopen(clock);
+            self.retry(clock);
         }
         self.forward();
     }
 
-    fn command(&mut self, command: AudioCommand) {
+    fn command(&mut self, command: AudioCommand, now: Duration) {
+        let asked = |missing: &mut MissingDevice| now.saturating_sub(missing.since) >= ASK_AGAIN;
+        self.missing.take_if(asked);
         self.desired.remember(&command);
         if self.stream.is_some() {
             self.pending.push_back(command);
@@ -129,6 +144,27 @@ where
         self.pending.clear();
         self.recovery.failed(fault, now);
         *lock(&self.shared.status) = (self.recovery.state(), None);
+    }
+
+    fn retry(&mut self, clock: impl Fn() -> Duration) {
+        let nodes = (self.nodes)();
+        let known = self.missing.as_ref().map(|missing| &missing.nodes);
+        if let OutputState::Down(fault) = self.recovery.state()
+            && known.is_some()
+            && known == nodes.as_ref()
+        {
+            self.recovery.failed(fault, clock());
+            return;
+        }
+        self.reopen(&clock);
+        let absent = matches!(
+            self.recovery.state(),
+            OutputState::Down(OutputFault::NoDevice | OutputFault::DeviceUnavailable)
+        );
+        self.missing = nodes.filter(|_| absent).map(|nodes| MissingDevice {
+            nodes,
+            since: clock(),
+        });
     }
 
     fn reopen(&mut self, clock: impl Fn() -> Duration) {
@@ -176,6 +212,7 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::ffi::OsString;
     use std::rc::Rc;
     use std::sync::mpsc;
 
@@ -193,12 +230,15 @@ mod tests {
         fault: Option<OutputFault>,
         opening: Duration,
         time: Duration,
+        openings: u32,
+        nodes: Option<SoundNodes>,
     }
 
     type Shelf = Rc<RefCell<Bench>>;
     type Opener = Box<dyn FnMut(RenderPorts, StreamLink) -> Result<(), OutputFault>>;
+    type Lister = Box<dyn FnMut() -> Option<SoundNodes>>;
 
-    fn bench() -> (Supervisor<(), Opener>, Receiver<Event>, Shelf) {
+    fn bench() -> (Supervisor<(), Opener, Lister>, Receiver<Event>, Shelf) {
         let shelf = Shelf::default();
         let shared = Arc::new(Shared::default());
         let (events, receiver) = mpsc::channel();
@@ -207,6 +247,7 @@ mod tests {
             let mut bench = slots.borrow_mut();
             let opening = bench.opening;
             bench.time += opening;
+            bench.openings += 1;
             if let Some(fault) = bench.fault {
                 return Err(fault);
             }
@@ -215,7 +256,10 @@ mod tests {
             bench.links.push(link);
             Ok(())
         });
-        (Supervisor::new(open, events, shared), receiver, shelf)
+        let listed = Rc::clone(&shelf);
+        let nodes: Lister = Box::new(move || listed.borrow().nodes.clone());
+        let supervisor = Supervisor::new(open, nodes, events, shared);
+        (supervisor, receiver, shelf)
     }
 
     fn fill(shelf: &Shelf, frames: usize) {
@@ -236,8 +280,8 @@ mod tests {
         let (mut supervisor, receiver, shelf) = bench();
         let shared = Arc::clone(&supervisor.shared);
         assert_eq!(shared.report().output.state, OutputState::Closed);
-        supervisor.command(AudioCommand::SetQuality(AudioQuality::Classic));
-        supervisor.command(AudioCommand::SetMasterVolume(MasterVolume::MUTE));
+        supervisor.command(AudioCommand::SetQuality(AudioQuality::Classic), ms(0));
+        supervisor.command(AudioCommand::SetMasterVolume(MasterVolume::MUTE), ms(0));
         supervisor.step(|| ms(0));
         fill(&shelf, 512);
         let live = shared.report();
@@ -304,6 +348,72 @@ mod tests {
         assert_eq!(supervisor.next_wake(ms(2_100)), ms(250));
     }
 
+    fn nodes(names: &[&str]) -> SoundNodes {
+        names.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn an_absent_device_is_opened_again_only_when_the_sound_nodes_change() {
+        let (mut supervisor, _receiver, shelf) = bench();
+        shelf.borrow_mut().nodes = Some(nodes(&["controlC0"]));
+        shelf.borrow_mut().fault = Some(OutputFault::DeviceUnavailable);
+        for second in 0..60 {
+            supervisor.step(|| ms(second * 1_000));
+        }
+        assert_eq!(shelf.borrow().openings, 1);
+        let down = OutputState::Down(OutputFault::DeviceUnavailable);
+        assert_eq!(supervisor.shared.report().output.state, down);
+        assert!(supervisor.next_wake(ms(60_000)) <= ms(8_000));
+        shelf.borrow_mut().nodes = Some(nodes(&["controlC0", "pcmC1D0p"]));
+        shelf.borrow_mut().fault = None;
+        supervisor.step(|| ms(68_000));
+        assert_eq!(shelf.borrow().openings, 2);
+        assert_eq!(supervisor.recovery.state(), OutputState::Live);
+    }
+
+    #[test]
+    fn a_sound_command_asks_an_absent_device_again_after_ten_seconds() {
+        let (mut supervisor, _receiver, shelf) = bench();
+        shelf.borrow_mut().nodes = Some(nodes(&[]));
+        shelf.borrow_mut().fault = Some(OutputFault::NoDevice);
+        let mute = AudioCommand::SetMasterVolume(MasterVolume::MUTE);
+        supervisor.step(|| ms(0));
+        for (second, openings) in [(1, 1), (9, 1), (12, 1), (20, 1), (28, 1)] {
+            supervisor.step(|| ms(second * 1_000));
+            assert_eq!(shelf.borrow().openings, openings, "{second} s");
+            if second < 10 {
+                supervisor.command(mute.clone(), ms(second * 1_000));
+            }
+        }
+        supervisor.command(mute, ms(29_000));
+        supervisor.step(|| ms(36_000));
+        assert_eq!(shelf.borrow().openings, 2);
+    }
+
+    #[test]
+    fn a_device_that_is_busy_lost_or_unlisted_is_always_tried_again() {
+        for (fault, listed) in [
+            (OutputFault::DeviceBusy, Some(nodes(&["controlC0"]))),
+            (OutputFault::StreamFailed, Some(nodes(&[]))),
+            (OutputFault::DeviceUnavailable, None),
+        ] {
+            let (mut supervisor, _receiver, shelf) = bench();
+            shelf.borrow_mut().nodes = listed;
+            shelf.borrow_mut().fault = Some(fault);
+            for step in 0..4 {
+                supervisor.step(|| ms(step * 1_000));
+            }
+            assert_eq!(shelf.borrow().openings, 4, "{fault:?}");
+        }
+        let (mut supervisor, _receiver, shelf) = bench();
+        shelf.borrow_mut().nodes = Some(nodes(&["controlC0"]));
+        supervisor.step(|| ms(0));
+        supervisor.stream_event(1, ErrorKind::DeviceNotAvailable, ms(500));
+        supervisor.step(|| ms(1_000));
+        assert_eq!(shelf.borrow().openings, 2);
+        assert_eq!(supervisor.recovery.state(), OutputState::Live);
+    }
+
     #[test]
     fn a_stream_without_callbacks_is_rebuilt() {
         let (mut supervisor, _receiver, shelf) = bench();
@@ -359,7 +469,7 @@ mod tests {
         supervisor.step(|| ms(0));
         for step in 0..=MasterVolume::MAX_STEP {
             if let Some(volume) = MasterVolume::from_step(step) {
-                supervisor.command(AudioCommand::SetMasterVolume(volume));
+                supervisor.command(AudioCommand::SetMasterVolume(volume), ms(0));
             }
         }
         while !supervisor.pending.is_empty() {
@@ -383,8 +493,8 @@ mod tests {
         let first = empty()?;
         let watch = Arc::downgrade(&first);
         supervisor.step(|| ms(0));
-        supervisor.command(AudioCommand::Play(first));
-        supervisor.command(AudioCommand::Play(empty()?));
+        supervisor.command(AudioCommand::Play(first), ms(0));
+        supervisor.command(AudioCommand::Play(empty()?), ms(0));
         supervisor.step(|| ms(1));
         fill(&shelf, 16);
         assert_eq!(watch.strong_count(), 1);

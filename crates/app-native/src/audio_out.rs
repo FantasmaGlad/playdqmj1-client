@@ -1,3 +1,4 @@
+mod devices;
 mod faults;
 mod renderer;
 mod supervisor;
@@ -11,6 +12,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use playdqmj1_audio::{AudioCommand, OutputFault, OutputState, PlayerReport};
 
+use devices::sound_nodes;
 use faults::fault_of;
 use renderer::{RenderPorts, Renderer, Shared};
 use supervisor::{Event, StreamLink, Supervisor};
@@ -26,7 +28,12 @@ impl AudioOutput {
     pub fn open() -> Result<Self, String> {
         let (events, receiver) = mpsc::channel();
         let shared = Arc::new(Shared::default());
-        let supervisor = Supervisor::new(open_stream, events.clone(), Arc::clone(&shared));
+        let supervisor = Supervisor::new(
+            open_stream,
+            sound_nodes,
+            events.clone(),
+            Arc::clone(&shared),
+        );
         let handle = thread::Builder::new()
             .name(String::from("audio-output"))
             .spawn(move || supervisor.run(&receiver))
