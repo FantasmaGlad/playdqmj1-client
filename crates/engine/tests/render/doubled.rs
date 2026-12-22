@@ -11,7 +11,7 @@ use playdqmj1_gfx::{
 };
 
 use crate::models::{Quad, RED, camera, model, scene};
-use crate::support::{FORMAT, Screen, atlas, display, finish, swapchain};
+use crate::support::{FORMAT, Screen, atlas, display, finish, source, swapchain};
 
 const SIZE: (u32, u32) = (64, 48);
 const MOST_FRAMES: u32 = 20_000;
@@ -156,6 +156,27 @@ fn another_device_is_measured_like_the_first() -> Result<(), String> {
     frame(&mut display, &scene, with(QualityPreset::Ultra));
     assert_eq!(display.output(), Some(window(4, 1)));
     frame(&mut display, &scene, with(QualityPreset::Ultra));
+    assert_ne!(display.gpu_timing(), Some(TimingState::Idle));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_closed_window_weighs_nothing_in_the_next_measure() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), SIZE)?;
+    display
+        .attach(Window::Secondary, source(&Rc::default()), SIZE)
+        .map_err(|err| err.to_string())?;
+    let light = weighing(&mut display, 0, 32)?;
+    let heavy = weighing(&mut display, 1, 65)?;
+    let dual = with(QualityPreset::Ultra).with(SettingChange::Display(DisplayMode::DualWindow));
+    for _ in 0..3 {
+        frame(&mut display, &light, dual);
+    }
+    settle(&mut display, &light)?;
+    for _ in 0..2 {
+        frame(&mut display, &heavy, with(QualityPreset::Ultra));
+    }
     assert_ne!(display.gpu_timing(), Some(TimingState::Idle));
     Ok(())
 }

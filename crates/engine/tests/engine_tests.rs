@@ -1,7 +1,7 @@
 use playdqmj1_audio::{AudioCommand, AudioQuality};
 use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
 use playdqmj1_engine::{
-    DisplayMode, DsClock, MasterVolume, PictureFormat, QualityPreset, ScreenLayout, Session,
+    DisplayMode, DsClock, MasterVolume, Orbit, PictureFormat, QualityPreset, ScreenLayout, Session,
     SettingChange, SettingKind, Settings, ValueId, ViewportRect, VsyncMode, Window, screen_layout,
 };
 
@@ -134,6 +134,25 @@ fn a_volume_change_reaches_the_audio_player() {
         session.drain_audio_commands(),
         [AudioCommand::SetMasterVolume(MasterVolume::MUTE)]
     );
+}
+
+#[test]
+fn the_camera_turns_at_its_speed_and_moves_between_two_steps() {
+    let mut orbit = Orbit::default();
+    let start = orbit.angle;
+    orbit.step(60);
+    let turned = 60.0 * 0.45 * 560_190.0 / 33_513_982.0;
+    assert!((orbit.angle - start - turned).abs() < 1e-4, "{orbit:?}");
+    let angle = |alpha: f32| {
+        let eye = orbit.cameras(alpha).top.map(|camera| camera.eye);
+        eye.map(|eye| eye.x.atan2(eye.z))
+    };
+    let step = 0.45 * 560_190.0 / 33_513_982.0;
+    for (alpha, behind) in [(1.0, 0.0), (0.5, 0.5), (0.0, 1.0)] {
+        let expected = orbit.angle - behind * step;
+        let near = angle(alpha).is_some_and(|angle| (angle - expected).abs() < 1e-4);
+        assert!(near, "{alpha} {:?} {expected}", angle(alpha));
+    }
 }
 
 fn laid(mode: DisplayMode, window: Window, size: (u32, u32)) -> ScreenLayout {

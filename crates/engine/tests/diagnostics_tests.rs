@@ -1,8 +1,8 @@
 use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    Bucket, FrameTimes, HISTORY_BUCKETS, History, JsonObject, Metric, Readings, WINDOW_MS,
-    escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
+    Bucket, EVENT_LOG_LEN, EventLog, FrameTimes, HISTORY_BUCKETS, History, JsonObject, Metric,
+    Readings, WINDOW_MS, escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{ModelSummary, RenderedFrame, RomSummary};
@@ -275,6 +275,16 @@ fn a_column_inside_a_long_frame_shows_its_time() {
     assert_eq!(means, [90.0; 6]);
     let total = total(&history, Metric::Cpu);
     assert_eq!(total.mean(), Some(90.0));
+}
+
+#[test]
+fn the_log_keeps_its_last_lines() {
+    let mut log = EventLog::default();
+    for line in 0..EVENT_LOG_LEN + 3 {
+        log.push(line.to_string());
+    }
+    assert_eq!(log.len(), EVENT_LOG_LEN);
+    assert_eq!(log.lines().next(), Some("3"));
 }
 
 #[test]
