@@ -1,7 +1,7 @@
 use core::fmt;
 use std::rc::Rc;
 
-use playdqmj1_gfx::{GpuContext, Swapchain, WindowSurface, wgpu};
+use playdqmj1_gfx::{GpuContext, Swapchain, SystemDisplay, WindowSurface, wgpu};
 
 use crate::display::DisplayError;
 use crate::layout::Window;
@@ -10,7 +10,10 @@ use crate::recovery::Recovery;
 type OpenSwapchain = dyn Fn(&wgpu::Instance) -> Result<Box<dyn Swapchain>, String>;
 
 #[derive(Clone)]
-pub struct SurfaceSource(Rc<OpenSwapchain>);
+pub struct SurfaceSource {
+    open: Rc<OpenSwapchain>,
+    display: Option<Rc<dyn Fn() -> SystemDisplay>>,
+}
 
 impl fmt::Debug for SurfaceSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,11 +25,26 @@ impl SurfaceSource {
     pub fn new(
         open: impl Fn(&wgpu::Instance) -> Result<Box<dyn Swapchain>, String> + 'static,
     ) -> Self {
-        Self(Rc::new(open))
+        Self {
+            open: Rc::new(open),
+            display: None,
+        }
+    }
+
+    #[must_use]
+    pub fn on_display(self, display: impl wgpu::wgt::WgpuHasDisplayHandle + Clone) -> Self {
+        Self {
+            display: Some(Rc::new(move || Box::new(display.clone()))),
+            ..self
+        }
+    }
+
+    pub fn display(&self) -> Option<SystemDisplay> {
+        self.display.as_ref().map(|display| display())
     }
 
     pub fn open(&self, instance: &wgpu::Instance) -> Result<Box<dyn Swapchain>, DisplayError> {
-        (self.0)(instance).map_err(DisplayError::Surface)
+        (self.open)(instance).map_err(DisplayError::Surface)
     }
 }
 

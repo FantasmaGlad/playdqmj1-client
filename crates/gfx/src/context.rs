@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::errors::ErrorQueue;
 
+pub type SystemDisplay = Box<dyn wgpu::wgt::WgpuHasDisplayHandle>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterSummary {
     pub name: String,
@@ -76,11 +78,12 @@ impl GpuContext {
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
     }
 
-    pub async fn detect_instance() -> wgpu::Instance {
-        wgpu::util::new_instance_with_webgpu_detection(
-            wgpu::InstanceDescriptor::new_without_display_handle(),
-        )
-        .await
+    pub async fn detect_instance(display: Option<SystemDisplay>) -> wgpu::Instance {
+        let descriptor = match display {
+            Some(display) => wgpu::InstanceDescriptor::new_with_display_handle(display),
+            None => wgpu::InstanceDescriptor::new_without_display_handle(),
+        };
+        wgpu::util::new_instance_with_webgpu_detection(descriptor).await
     }
 
     pub async fn request(

@@ -116,7 +116,7 @@ impl NativeApp {
             unlocked: self.frontend.session.settings().vsync == VsyncMode::Unlocked,
         };
         let mut display = pollster::block_on(Display::create(
-            window_source(&main),
+            window_source(&main).on_display(event_loop.owned_display_handle()),
             (size.width, size.height),
             config,
             self.frontend.atlas(),

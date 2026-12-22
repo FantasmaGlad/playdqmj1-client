@@ -1,14 +1,17 @@
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use playdqmj1_engine::{
-    Display, DisplayMode, DisplayState, Instance, Overlays, Recovery, Session, SettingChange,
-    Settings, Window, WindowState,
+    Display, DisplayConfig, DisplayMode, DisplayState, Instance, Overlays, Recovery, Session,
+    SettingChange, Settings, Window, WindowState,
 };
 
-use playdqmj1_gfx::{Mat4, ModelId, wgpu};
+use playdqmj1_gfx::wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle};
+use playdqmj1_gfx::{AdapterChoice, Mat4, ModelId, wgpu};
 
 use crate::models::{Quad, RED, camera, model, scene};
-use crate::support::{Fault, Screen, display, draw, picture, source};
+use crate::support::{Fault, Screen, atlas, display, draw, finish, picture, source};
 
 const FRAME_MS: f32 = 16.0;
 
@@ -101,6 +104,44 @@ fn a_window_that_cannot_reopen_is_retried_and_does_not_stop_the_other() -> Resul
     }
     assert_eq!(screens[0].openings.get(), 5);
     assert!((22..=30).contains(&frames), "{frames}");
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+struct WatchedDisplay(Arc<AtomicU32>);
+
+impl HasDisplayHandle for WatchedDisplay {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(DisplayHandle::windows())
+    }
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn every_device_is_opened_on_the_display_of_the_window() -> Result<(), String> {
+    let watched = WatchedDisplay::default();
+    let asked = || watched.0.swap(0, Ordering::Relaxed);
+    let source = source(&Rc::new(Screen::default())).on_display(watched.clone());
+    let config = DisplayConfig {
+        adapter: AdapterChoice::Software,
+        unlocked: false,
+    };
+    let opened = finish(Display::create(source, (64, 48), config, &atlas()));
+    let mut display = opened.map_err(|err| err.to_string())?;
+    assert!(asked() > 0);
+    let session = Session::new(0);
+    frame(&mut display, &session);
+    assert_eq!(asked(), 0);
+    display.lose_device("the test");
+    for _ in 0..1_000 {
+        frame(&mut display, &session);
+        if display.state() == DisplayState::Ready {
+            break;
+        }
+    }
+    assert_eq!(display.state(), DisplayState::Ready);
+    assert!(asked() > 0);
     Ok(())
 }
 

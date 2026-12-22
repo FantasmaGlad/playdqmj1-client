@@ -18,7 +18,9 @@ pub mod upscale;
 
 pub use bytemuck;
 pub use camera::Camera;
-pub use context::{AdapterChoice, AdapterSummary, ContextError, GpuContext, backend_id};
+pub use context::{
+    AdapterChoice, AdapterSummary, ContextError, GpuContext, SystemDisplay, backend_id,
+};
 pub use errors::ErrorQueue;
 pub use gpu_model::{DrawStats, GpuDraw, GpuModel};
 pub use gpu_texture::{GpuTexture, TextureCache, TextureKey};
