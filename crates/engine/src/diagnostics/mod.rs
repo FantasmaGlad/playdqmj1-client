@@ -10,7 +10,9 @@ pub mod snapshot;
 pub use playdqmj1_audio::{AudioRates, OutputReport, OutputState, SynthesisLoad};
 
 pub use cost::{CostConditions, CostTable, FrameCost, OptionCost, SETTLE_FRAMES, SETTLE_MS};
-pub use frame_times::{FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES};
+pub use frame_times::{
+    FpsStats, FrameTimes, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES, WINDOW_MS,
+};
 pub use history::{
     BUCKETS_PER_SECOND, Bucket, HISTORY_BUCKETS, HISTORY_SECONDS, History, MEMORY_NOT_SAMPLED,
     Metric, Readings,

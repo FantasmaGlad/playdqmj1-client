@@ -110,23 +110,25 @@ fn the_open_panel_is_written_again_every_two_hundred_milliseconds() {
     let mut ui = Frontend::new(Session::new(0));
     ui.key_down(Key::F3);
     ui.key_up(Key::F3);
-    let timing = FrameTiming {
-        dt_ms: 50.0,
-        cpu_ms: 1.0,
-        acquire_ms: None,
+    let mut refreshes = |dt_ms: f32| {
+        let timing = FrameTiming {
+            dt_ms,
+            cpu_ms: 1.0,
+            acquire_ms: None,
+        };
+        let mut asked = false;
+        ui.begin_frame(timing, (1_280, 720), || {
+            asked = true;
+            report()
+        });
+        asked
     };
-    let refreshes: Vec<bool> = (0..9)
-        .map(|_| {
-            let mut asked = false;
-            ui.begin_frame(timing, (1_280, 720), || {
-                asked = true;
-                report()
-            });
-            asked
-        })
-        .collect();
+    let frames = [50.0; 9].map(&mut refreshes);
     let expected = [true, false, false, false, true, false, false, false, true];
-    assert_eq!(refreshes, expected);
+    assert_eq!(frames, expected);
+    assert!(!refreshes(f32::NAN));
+    let frames = [50.0; 5].map(&mut refreshes);
+    assert_eq!(frames, [false, false, false, true, false]);
 }
 
 #[test]
@@ -149,7 +151,7 @@ fn a_time_the_clock_did_not_see_is_never_shown_as_zero() {
             acquire_ms: Ok(0.0),
             ..RenderedFrame::default()
         };
-        ui.end_frame(timing, (1_280, 720), frame);
+        ui.end_frame((1_280, 720), frame);
     }
     let shown = text(ui.overlay());
     let missing = "n/a (below clock resolution)";

@@ -18,7 +18,7 @@ use playdqmj1_gfx::FilterMode;
 use crate::clock::{DsClock, FrameSteps};
 use crate::diagnostics::{
     CostTable, EventLog, FrameTimes, GpuReading, History, JsonObject, Metric, Reading, Readings,
-    cause, measured_ms,
+    WINDOW_MS, cause, measured_ms,
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
@@ -120,6 +120,7 @@ pub struct Session {
     scene_revision: u32,
     steps: FrameSteps,
     pub frame_index: u64,
+    elapsed_ms: f32,
     pub cpu_ms: Reading,
     pub present_wait_ms: Reading,
     rendered: RenderedFrame,
@@ -154,6 +155,7 @@ impl Session {
             scene_revision: 0,
             steps: FrameSteps::default(),
             frame_index: 0,
+            elapsed_ms: 0.0,
             cpu_ms: Err(cause::NO_FRAME),
             present_wait_ms: Err(cause::NO_FRAME),
             rendered: RenderedFrame::default(),
@@ -258,13 +260,14 @@ impl Session {
         }
         self.last_frame = self.rendered;
         self.progress_loading(SCAN_BYTES_PER_FRAME);
-        let elapsed_ns = (f64::from(dt_ms.max(0.0)) * NANOS_PER_MS) as u64;
+        self.elapsed_ms = bounded_ms(dt_ms);
+        let elapsed_ns = (f64::from(self.elapsed_ms) * NANOS_PER_MS) as u64;
         if !first {
             self.history.advance(elapsed_ns);
         }
-        if dt_ms >= PAUSE_MS {
+        if self.elapsed_ms >= PAUSE_MS {
             self.pauses = self.pauses.saturating_add(u32::from(!first));
-            self.frame_times.pause(dt_ms);
+            self.frame_times.pause(self.elapsed_ms);
             self.steps = self.clock.advance(0);
             return self.steps;
         }
@@ -272,13 +275,12 @@ impl Session {
         self.steps = self.clock.advance(elapsed_ns);
         self.orbit.step(self.steps.steps);
         if !first {
-            self.record_history(dt_ms, self.clock.dropped - dropped);
+            self.record_history(measured_ms(dt_ms), self.clock.dropped - dropped);
         }
         self.steps
     }
 
-    fn record_history(&mut self, dt_ms: f32, dropped: u64) {
-        let period = measured_ms(dt_ms);
+    fn record_history(&mut self, period: Reading, dropped: u64) {
         match period {
             Ok(ms) => self.frame_times.push(ms),
             Err(cause) => self.frame_times.miss(cause),
@@ -293,6 +295,10 @@ impl Session {
         history.record(Metric::ModuleMemory, readings.module_memory_mib);
         history.record(Metric::GpuMemory, readings.gpu_memory_mib);
         history.count(Metric::DroppedFrames, dropped);
+    }
+
+    pub const fn elapsed_ms(&self) -> f32 {
+        self.elapsed_ms
     }
 
     pub const fn alpha(&self) -> f32 {
@@ -313,6 +319,14 @@ impl Session {
 
     pub(crate) fn audio_metrics(&self) -> Option<playdqmj1_audio::AudioMetrics> {
         self.audio_report.and_then(|report| report.metrics)
+    }
+}
+
+const fn bounded_ms(ms: f32) -> f32 {
+    if ms.is_nan() {
+        0.0
+    } else {
+        ms.clamp(0.0, WINDOW_MS)
     }
 }
 

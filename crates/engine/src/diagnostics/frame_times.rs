@@ -2,6 +2,7 @@ use crate::diagnostics::measure::{Reading, cause, measured_ms};
 
 const SLICES: usize = 6;
 const SLICE_MS: f32 = 5_000.0;
+pub const WINDOW_MS: f32 = SLICES as f32 * SLICE_MS;
 const FINE_CLASSES: usize = 2_000;
 const FINE_CLASS_MS: f32 = 0.02;
 const FINE_LIMIT_MS: f32 = FINE_CLASSES as f32 * FINE_CLASS_MS;
@@ -78,7 +79,7 @@ impl FrameTimes {
     }
 
     pub fn pause(&mut self, pause_ms: f32) {
-        self.elapse(pause_ms.min(SLICES as f32 * SLICE_MS));
+        self.elapse(pause_ms.min(WINDOW_MS));
         self.last_ms = Err(cause::AFTER_PAUSE);
     }
 

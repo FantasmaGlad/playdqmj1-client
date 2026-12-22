@@ -30,7 +30,7 @@ fn graphs(platform: &PlatformReport, periods: impl IntoIterator<Item = f32>) -> 
             acquire_ms: None,
         };
         ui.begin_frame(timing, SURFACE, || platform.clone());
-        ui.end_frame(timing, SURFACE, RenderedFrame::default());
+        ui.end_frame(SURFACE, RenderedFrame::default());
     }
     ui
 }

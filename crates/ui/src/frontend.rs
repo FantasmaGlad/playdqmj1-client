@@ -178,7 +178,7 @@ impl Frontend {
             },
             acquire_ms: timing.acquire_ms.ok_or(cause::NOT_REPORTED),
         };
-        self.end_frame(timing, size, frame);
+        self.end_frame(size, frame);
         stats
     }
 
@@ -193,12 +193,12 @@ impl Frontend {
             flags: self.flags,
             menu: &self.menu,
             size,
-            elapsed_ms: timing.dt_ms,
+            elapsed_ms: self.session.elapsed_ms(),
         };
         self.overlay.prepare(&mut self.session, state, platform);
     }
 
-    pub fn end_frame(&mut self, timing: FrameTiming, size: (u32, u32), frame: RenderedFrame) {
+    pub fn end_frame(&mut self, size: (u32, u32), frame: RenderedFrame) {
         let session = &mut self.session;
         session.record_frame(frame);
         if !self.menu.open || session.is_loading() {
@@ -217,7 +217,7 @@ impl Frontend {
             conditions,
             FrameCost {
                 frame_index: session.frame_index,
-                dt_ms: timing.dt_ms,
+                dt_ms: session.elapsed_ms(),
                 cpu_ms: session.cpu_ms,
                 gpu: GpuReading {
                     ms: session.readings.gpu_ms,

@@ -82,7 +82,7 @@ fn run_frames(ui: &mut Frontend, hz: u32, frames: u32) -> u32 {
             reports += 1;
             report()
         });
-        ui.end_frame(timing, (1280, 720), rendered(0.5, sample));
+        ui.end_frame((1280, 720), rendered(0.5, sample));
     }
     reports
 }
@@ -578,7 +578,7 @@ fn costs_are_measured_only_while_the_menu_is_open() {
     let run = |ui: &mut Frontend, frames: u32| {
         for sample in 0..frames {
             draw(ui);
-            ui.end_frame(TIMING, (1280, 720), rendered(1.0, sample));
+            ui.end_frame((1280, 720), rendered(1.0, sample));
         }
     };
     run(&mut ui, 100);

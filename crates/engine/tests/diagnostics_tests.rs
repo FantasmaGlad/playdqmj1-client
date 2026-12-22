@@ -2,8 +2,8 @@ use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
     Bucket, CostConditions, CostTable, FrameCost, FrameTimes, GpuReading, HISTORY_BUCKETS, History,
-    JsonObject, Metric, OptionCost, Reading, Readings, SETTLE_FRAMES, SETTLE_MS, escape_json,
-    measured_ms, sha256_prefix, sha256_prefix_from_hex,
+    JsonObject, Metric, OptionCost, Reading, Readings, SETTLE_FRAMES, SETTLE_MS, WINDOW_MS,
+    escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
@@ -500,6 +500,40 @@ fn a_pause_is_a_hole_and_never_a_value() {
         let first = columns.iter().position(|b| b.count > 0).unwrap_or(0);
         let holes = columns[first..].iter().filter(|b| b.count == 0).count();
         assert!((178..=180).contains(&holes), "{holes} holes");
+    }
+}
+
+#[test]
+fn a_time_that_is_undefined_infinite_or_negative_spoils_no_statistic() {
+    let run = |poison: Option<f32>| {
+        let mut session = Session::new(0);
+        for _ in 0..600 {
+            session.advance(16.0, 1.0);
+        }
+        if let Some(poison) = poison {
+            session.advance(poison, poison);
+            assert!(session.cpu_ms.is_err(), "{poison}");
+            assert!(
+                (0.0..=WINDOW_MS).contains(&session.elapsed_ms()),
+                "{poison}"
+            );
+        }
+        for _ in 0..15_000 {
+            session.advance(4.0, 1.0);
+        }
+        session
+    };
+    let control = run(None);
+    for poison in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0e9, 0.0] {
+        let session = run(Some(poison));
+        let stats = |session: &Session| session.frame_times.fps_stats();
+        assert_eq!(stats(&session), stats(&control), "{poison}");
+        for metric in [Metric::FramePeriod, Metric::Cpu] {
+            let total = |session: &Session| total(&session.history, metric);
+            assert_eq!(total(&session), total(&control), "{poison} {metric:?}");
+        }
+        assert!(session.clock.frames.abs_diff(control.clock.frames) <= 1);
+        assert_eq!(session.clock.dropped, 0, "{poison}");
     }
 }
 
