@@ -216,6 +216,9 @@ impl Display {
         overlays: Overlays<'_>,
     ) -> FrameStats {
         self.sync(settings);
+        if !self.has_frame() {
+            return FrameStats::default();
+        }
         let Some(mode) = self.choose_output(settings) else {
             return FrameStats::default();
         };
@@ -229,25 +232,32 @@ impl Display {
         };
         let mut encoded = renderer.begin(scene, filter, timed, &mut missing);
         self.report_missing(missing);
-        let mut stats = FrameStats::default();
-        for (window, overlay) in [
+        let drawn = [
             (Window::Main, overlays.main),
             (Window::Secondary, overlays.secondary),
-        ] {
-            let drawn = self.draw_window(
-                &mut encoded,
-                scene,
-                (settings.display, mode, filter),
-                window,
-                overlay,
-            );
-            stats = stats.merged(drawn.unwrap_or_default());
-        }
+        ]
+        .map(|(window, overlay)| {
+            let drawing = (settings.display, mode, filter);
+            let stats = self.draw_window(&mut encoded, scene, drawing, window, overlay);
+            (window, stats)
+        });
         if let Some(renderer) = self.renderer.as_mut() {
             self.drawn = renderer.submit(encoded);
         }
+        let stats = self.count_drawn(drawn);
         self.drawn_triangles = stats.scene.map(|scene| scene.triangles);
         self.continue_comparison(scene, settings);
+        stats
+    }
+
+    fn count_drawn(&mut self, drawn: [(Window, Option<FrameStats>); 2]) -> FrameStats {
+        let mut stats = FrameStats::default();
+        for (window, drawn) in drawn {
+            let Some(drawn) = drawn else { continue };
+            self.slot_mut(window).presented();
+            self.device.reset();
+            stats = stats.merged(drawn);
+        }
         stats
     }
 
@@ -322,10 +332,7 @@ impl Display {
             filter,
             overlay,
         };
-        let stats = self.renderer.as_mut()?.draw(encoded, surface, &frame)?;
-        slot.presented();
-        self.device.reset();
-        Some(stats)
+        self.renderer.as_mut()?.draw(encoded, surface, &frame)
     }
 
     pub fn take_events(&mut self) -> Vec<String> {

@@ -17,6 +17,7 @@ pub enum Fault {
     Lost,
     Invalid,
     Outdated,
+    Skipped,
 }
 
 #[derive(Debug, Default)]
@@ -78,6 +79,7 @@ impl Swapchain for SimulatedSwapchain {
             Some(Fault::Lost) => Acquired::Lost,
             Some(Fault::Invalid) => Acquired::Invalid,
             Some(Fault::Outdated) => Acquired::Outdated,
+            Some(Fault::Skipped) => Acquired::Skipped,
             None => match self.0.texture.borrow().as_ref() {
                 Some(texture) => {
                     let frame = SwapchainFrame::offscreen(texture.clone());

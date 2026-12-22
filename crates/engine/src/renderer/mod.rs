@@ -170,17 +170,16 @@ impl Renderer {
                 self.palettes.write(&self.ctx.queue, index, &self.matrices);
             }
         }
-        let descriptor = wgpu::CommandEncoderDescriptor {
-            label: Some("ds_frame"),
-        };
-        let mut encoder = self.ctx.device.create_command_encoder(&descriptor);
         if filter == FilterMode::Detailed {
             let ids = scene.instances.iter().map(|instance| instance.model);
             self.models
-                .upscale_textures(&self.ctx, &mut self.pipeline, &mut encoder, ids);
+                .upscale_textures(&self.ctx, &mut self.pipeline, ids);
         }
+        let descriptor = wgpu::CommandEncoderDescriptor {
+            label: Some("ds_frame"),
+        };
         EncodedFrame {
-            encoder,
+            encoder: self.ctx.device.create_command_encoder(&descriptor),
             targets: Vec::new(),
         }
     }

@@ -5,6 +5,7 @@ mod quality;
 mod recovery;
 mod reference;
 mod scene;
+mod skipping;
 mod support;
 mod surface;
 mod timing;

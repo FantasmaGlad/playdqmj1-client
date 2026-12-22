@@ -101,14 +101,8 @@ impl ModelCache {
         if filter != FilterMode::Detailed {
             return true;
         }
-        let mut encoder = ctx
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        if self.upscale(ctx, pipeline, &mut encoder, ids.clone()) {
-            ctx.queue.submit([encoder.finish()]);
-        }
-        let mut models = ids.filter_map(|id| self.get(id));
-        models.all(GpuModel::is_detailed)
+        self.upscale(ctx, pipeline, ids.clone());
+        self.is_detailed(ids)
     }
 
     pub fn return_filters(&mut self) {
@@ -130,30 +124,41 @@ impl ModelCache {
         &mut self,
         ctx: &GpuContext,
         pipeline: &mut DsPipeline,
-        encoder: &mut wgpu::CommandEncoder,
-        ids: impl Iterator<Item = ModelId>,
+        ids: impl Iterator<Item = ModelId> + Clone,
     ) {
-        if self.upscale(ctx, pipeline, encoder, ids) {
+        if !self.is_detailed(ids.clone()) && self.upscale(ctx, pipeline, ids) {
             self.evict();
         }
+    }
+
+    fn is_detailed(&self, ids: impl Iterator<Item = ModelId>) -> bool {
+        let mut models = ids.filter_map(|id| self.get(id));
+        models.all(GpuModel::is_detailed)
     }
 
     fn upscale(
         &mut self,
         ctx: &GpuContext,
         pipeline: &mut DsPipeline,
-        encoder: &mut wgpu::CommandEncoder,
         ids: impl Iterator<Item = ModelId>,
     ) -> bool {
+        let descriptor = wgpu::CommandEncoderDescriptor {
+            label: Some("ds_texture_upscale"),
+        };
+        let mut encoder = ctx.device.create_command_encoder(&descriptor);
         let mut cost = UPSCALE_COST_PER_FRAME;
         for id in ids {
             let model = self.entries.get_mut(&id);
             if let Some(model) = model.and_then(|entry| entry.model.as_mut()) {
                 let shared = (&mut *pipeline, &mut self.textures);
-                model.upscale_textures(ctx, shared, encoder, &mut cost);
+                model.upscale_textures(ctx, shared, &mut encoder, &mut cost);
             }
         }
-        cost < UPSCALE_COST_PER_FRAME
+        let upscaled = cost < UPSCALE_COST_PER_FRAME;
+        if upscaled {
+            ctx.queue.submit([encoder.finish()]);
+        }
+        upscaled
     }
 
     pub fn get(&self, id: ModelId) -> Option<&GpuModel> {
