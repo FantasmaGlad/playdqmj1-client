@@ -75,12 +75,13 @@ where
 
     pub fn run(mut self, events: &Receiver<Event>) {
         let start = Instant::now();
+        let clock = || start.elapsed();
         loop {
-            self.step(start.elapsed());
-            match events.recv_timeout(self.next_wake(start.elapsed())) {
+            self.step(clock);
+            match events.recv_timeout(self.next_wake(clock())) {
                 Ok(Event::Command(command)) => self.command(command),
                 Ok(Event::Stream { generation, kind }) => {
-                    self.stream_event(generation, kind, start.elapsed());
+                    self.stream_event(generation, kind, clock());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return,
@@ -95,12 +96,13 @@ where
         self.recovery.until_retry(now).unwrap_or(WATCH)
     }
 
-    fn step(&mut self, now: Duration) {
+    fn step(&mut self, clock: impl Fn() -> Duration) {
+        let now = clock();
         if self.recovery.is_stalled(self.shared.frames(), now) {
             self.fail(OutputFault::Stalled, now);
         }
         if self.recovery.until_retry(now) == Some(Duration::ZERO) {
-            self.reopen(now);
+            self.reopen(clock);
         }
         self.forward();
     }
@@ -129,7 +131,7 @@ where
         *lock(&self.shared.status) = (self.recovery.state(), None);
     }
 
-    fn reopen(&mut self, now: Duration) {
+    fn reopen(&mut self, clock: impl Fn() -> Duration) {
         let (control, render) = ports();
         self.generation = self.generation.wrapping_add(1);
         *lock(&self.shared.live) = PlayerReport::default();
@@ -138,7 +140,9 @@ where
             shared: Arc::clone(&self.shared),
             generation: self.generation,
         };
-        match (self.open)(render, link) {
+        let opened = (self.open)(render, link);
+        let now = clock();
+        match opened {
             Ok(stream) => {
                 self.stream = Some((stream, control));
                 self.pending = self.desired.replay().collect();
@@ -187,6 +191,8 @@ mod tests {
         renderers: Vec<Renderer>,
         links: Vec<StreamLink>,
         fault: Option<OutputFault>,
+        opening: Duration,
+        time: Duration,
     }
 
     type Shelf = Rc<RefCell<Bench>>;
@@ -199,6 +205,8 @@ mod tests {
         let slots = Rc::clone(&shelf);
         let open: Opener = Box::new(move |ports, link| {
             let mut bench = slots.borrow_mut();
+            let opening = bench.opening;
+            bench.time += opening;
             if let Some(fault) = bench.fault {
                 return Err(fault);
             }
@@ -230,7 +238,7 @@ mod tests {
         assert_eq!(shared.report().output.state, OutputState::Closed);
         supervisor.command(AudioCommand::SetQuality(AudioQuality::Classic));
         supervisor.command(AudioCommand::SetMasterVolume(MasterVolume::MUTE));
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         fill(&shelf, 512);
         let live = shared.report();
         assert_eq!(live.output.state, OutputState::Live);
@@ -253,16 +261,16 @@ mod tests {
         assert_eq!(down.metrics, None);
         assert_eq!(down.output.load, Err(MeasureGap::OutputClosed));
 
-        supervisor.step(ms(349));
+        supervisor.step(|| ms(349));
         assert_eq!(supervisor.next_wake(ms(349)), ms(1));
-        supervisor.step(ms(350));
+        supervisor.step(|| ms(350));
         assert_eq!(
             shared.report().output.state,
             OutputState::Down(OutputFault::NoDevice)
         );
         assert_eq!(supervisor.next_wake(ms(350)), ms(500));
         shelf.borrow_mut().fault = None;
-        supervisor.step(ms(850));
+        supervisor.step(|| ms(850));
         fill(&shelf, 512);
         let restored = shared.report();
         assert_eq!(restored.output.state, OutputState::Live);
@@ -274,19 +282,42 @@ mod tests {
     }
 
     #[test]
+    fn the_stall_and_retry_delays_start_when_the_opening_ends() {
+        let (mut supervisor, _receiver, shelf) = bench();
+        shelf.borrow_mut().opening = ms(2_100);
+        let clock = || shelf.borrow().time;
+        supervisor.step(clock);
+        assert_eq!(clock(), ms(2_100));
+        for waited in [0, 300, 1_999] {
+            supervisor.step(|| ms(2_100 + waited));
+            assert_eq!(supervisor.recovery.state(), OutputState::Live, "{waited}");
+        }
+        assert_eq!(shelf.borrow().renderers.len(), 1);
+        supervisor.step(|| ms(4_100));
+        let stalled = OutputState::Down(OutputFault::Stalled);
+        assert_eq!(supervisor.recovery.state(), stalled);
+
+        let (mut supervisor, _receiver, shelf) = bench();
+        shelf.borrow_mut().opening = ms(2_100);
+        shelf.borrow_mut().fault = Some(OutputFault::DeviceBusy);
+        supervisor.step(|| shelf.borrow().time);
+        assert_eq!(supervisor.next_wake(ms(2_100)), ms(250));
+    }
+
+    #[test]
     fn a_stream_without_callbacks_is_rebuilt() {
         let (mut supervisor, _receiver, shelf) = bench();
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         fill(&shelf, 512);
-        supervisor.step(ms(1_000));
-        supervisor.step(ms(2_999));
+        supervisor.step(|| ms(1_000));
+        supervisor.step(|| ms(2_999));
         assert_eq!(supervisor.recovery.state(), OutputState::Live);
-        supervisor.step(ms(3_000));
+        supervisor.step(|| ms(3_000));
         assert_eq!(
             supervisor.shared.report().output.state,
             OutputState::Down(OutputFault::Stalled)
         );
-        supervisor.step(ms(3_250));
+        supervisor.step(|| ms(3_250));
         assert_eq!(shelf.borrow().renderers.len(), 2);
         assert_eq!(supervisor.recovery.state(), OutputState::Live);
     }
@@ -294,7 +325,7 @@ mod tests {
     #[test]
     fn errors_from_a_replaced_stream_are_ignored_and_notices_keep_it_live() {
         let (mut supervisor, receiver, shelf) = bench();
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         supervisor.stream_event(0, ErrorKind::DeviceNotAvailable, ms(1));
         assert_eq!(supervisor.recovery.state(), OutputState::Live);
         supervisor.stream_event(1, ErrorKind::DeviceChanged, ms(1));
@@ -309,7 +340,7 @@ mod tests {
     #[test]
     fn a_callback_of_any_size_is_filled_in_whole() {
         let (mut supervisor, _receiver, shelf) = bench();
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         let mut rendered = 0;
         for frames in [1, 255, 256, 257, 5_000] {
             let mut data = vec![9.0; frames * 2];
@@ -325,14 +356,14 @@ mod tests {
     #[test]
     fn a_full_command_queue_keeps_the_commands_in_order() {
         let (mut supervisor, _receiver, shelf) = bench();
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         for step in 0..=MasterVolume::MAX_STEP {
             if let Some(volume) = MasterVolume::from_step(step) {
                 supervisor.command(AudioCommand::SetMasterVolume(volume));
             }
         }
         while !supervisor.pending.is_empty() {
-            supervisor.step(ms(1));
+            supervisor.step(|| ms(1));
             assert!(!supervisor.next_wake(ms(1)).is_zero());
             fill(&shelf, 16);
         }
@@ -351,13 +382,13 @@ mod tests {
         let (mut supervisor, _receiver, shelf) = bench();
         let first = empty()?;
         let watch = Arc::downgrade(&first);
-        supervisor.step(ms(0));
+        supervisor.step(|| ms(0));
         supervisor.command(AudioCommand::Play(first));
         supervisor.command(AudioCommand::Play(empty()?));
-        supervisor.step(ms(1));
+        supervisor.step(|| ms(1));
         fill(&shelf, 16);
         assert_eq!(watch.strong_count(), 1);
-        supervisor.step(ms(2));
+        supervisor.step(|| ms(2));
         assert_eq!(watch.strong_count(), 0);
         Ok(())
     }
