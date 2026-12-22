@@ -3,10 +3,13 @@ use std::rc::Rc;
 use playdqmj1_engine::{
     Display, Instance, Overlays, QualityPreset, Scene, SettingChange, Settings,
 };
-use playdqmj1_gfx::{AddressMode, Mat4, ModelId};
+use playdqmj1_gfx::{
+    AdapterChoice, AddressMode, DsPipeline, FilterMode, GpuContext, GpuModel, Mat4, ModelId,
+    TextureCache, wgpu,
+};
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
-use crate::support::{Picture, Screen, display, picture};
+use crate::support::{FORMAT, Picture, Screen, display, finish, picture};
 
 const ID: ModelId = ModelId { rom: 1, index: 0 };
 const PIXEL_ALIGNED_DISTANCE: f32 = 3.621_32;
@@ -123,6 +126,41 @@ fn an_upscaled_diagonal_is_sharp_and_a_ramp_stays_smooth() -> Result<(), String>
     for x in 72..180 {
         let step = ramp.at(x + 1, 96)[0].abs_diff(ramp.at(x, 96)[0]);
         assert!(step <= 5, "{x}: {step}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn textures_are_upscaled_only_once_the_detailed_filter_is_set() -> Result<(), String> {
+    const COST: u64 = 1 << 20;
+    let request =
+        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
+    let ctx = finish(request).map_err(|err| err.to_string())?;
+    let mut pipeline = DsPipeline::new(&ctx.device, FORMAT);
+    let mut cache = TextureCache::new(&ctx);
+    let mut quad = Quad::plain(WHITE, 31);
+    quad.texture = Some(texture(1, 8, &pattern(8, |x, _| [x as u8, 0, 0, 255])));
+    let loaded = model(&[quad])?;
+    let images = &loaded.textures.images;
+    let mut model = GpuModel::upload(&ctx, &mut cache, 1, &loaded.mesh, images).ok_or("empty")?;
+    let mut encoder = ctx
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for (filter, upscales) in [
+        (None, false),
+        (Some(FilterMode::LinearSmooth), false),
+        (Some(FilterMode::Detailed), true),
+        (Some(FilterMode::Detailed), false),
+    ] {
+        if let Some(filter) = filter {
+            model.set_filter(&ctx, &mut pipeline, filter);
+        }
+        let mut cost = COST;
+        let shared = (&mut pipeline, &mut cache);
+        model.upscale_textures(&ctx, shared, &mut encoder, &mut cost);
+        assert_eq!(cost < COST, upscales, "{filter:?}");
+        assert_eq!(model.material_group(0).is_some(), filter.is_some());
     }
     Ok(())
 }
