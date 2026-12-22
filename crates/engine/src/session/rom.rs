@@ -1,3 +1,4 @@
+use playdqmj1_audio::AudioCommand;
 use playdqmj1_core::nds::NdsError;
 use playdqmj1_core::nds::region::Region;
 
@@ -111,6 +112,7 @@ impl Session {
             store: Some(store),
             ..RomState::default()
         };
+        self.audio_outbox.push(AudioCommand::StopAll);
         self.sequence_index = None;
         self.select_sequence(0);
         self.model = None;
@@ -289,6 +291,24 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines[0].contains("truncated"), "{lines:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn another_rom_stops_the_sound_even_without_a_sequence_of_its_own() -> Result<(), SessionError>
+    {
+        let mut session = Session::new(0);
+        session.load_rom(Box::new(cartridge(*b"AJRP")))?;
+        session.drain_audio_commands();
+        assert_eq!(session.load_rom(Box::new(vec![0; 9])).ok(), None);
+        assert_eq!(session.drain_audio_commands().len(), 0);
+        let summary = session.load_rom(Box::new(cartridge(*b"AJRP")))?;
+        assert_eq!(summary.sequences, 0);
+        let commands = session.drain_audio_commands();
+        assert!(
+            matches!(commands[..], [AudioCommand::StopAll]),
+            "{commands:?}"
+        );
         Ok(())
     }
 
