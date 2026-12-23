@@ -25,6 +25,22 @@ impl<T: Copy, const MAX: usize> Few<T, MAX> {
         Ok(())
     }
 
+    pub const fn one(item: T) -> Self {
+        let mut few = Self::EMPTY;
+        if let Some(first) = few.0.first_mut() {
+            *first = Some(item);
+        }
+        few
+    }
+
+    pub fn push_or_end_with(&mut self, item: T, last: T) {
+        if self.push(item).is_err()
+            && let Some(place) = self.0.last_mut()
+        {
+            *place = Some(last);
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
         self.0.iter().flatten().copied()
     }

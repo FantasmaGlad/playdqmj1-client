@@ -4,6 +4,8 @@ const SHORTEST_PAUSE: u16 = 16;
 const PAUSE_STRIDE: u16 = 8;
 const AWAITS_KEY: u8 = 7;
 
+pub(crate) const LONGEST_PAUSE: u16 = SHORTEST_PAUSE + PAUSE_STRIDE * (AWAITS_KEY as u16 - 1);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Pace {
     #[default]

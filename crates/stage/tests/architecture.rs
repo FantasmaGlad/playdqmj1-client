@@ -4,16 +4,20 @@ const TABLES: [&str; 3] = ["package", "dependencies", "lints"];
 const CORE: &str = "playdqmj1-core";
 const BARRED: [&str; 5] = ["std", "unsafe", "static", "f32", "f64"];
 const ROOT: &str = "playdqmj1_core";
-const MODULES: [&str; 8] = [
-    "formats", "look", "monster", "proto", "scenery", "sim", "staging", "tables",
+const MODULES: [&str; 9] = [
+    "formats", "look", "monster", "proto", "scenery", "sim", "staging", "tables", "text",
 ];
-const ADMITTED: [&str; 16] = [
+const ADMITTED: [&str; 23] = [
     "ActionKind",
     "BattleLooks",
     "Board",
+    "ChangeSource",
+    "Effect",
     "EffectTable",
     "Events",
     "LOOK_POSTURES",
+    "LogEvent",
+    "LossCause",
     "MAX_LOG_EVENTS",
     "MAX_SLOTS",
     "MessageSections",
@@ -22,8 +26,16 @@ const ADMITTED: [&str; 16] = [
     "SCENERY_NAME_LEN",
     "SIDE_SLOTS",
     "ShownEvent",
+    "TextCommand",
+    "TextToken",
+    "TextTokens",
     "WhipEffectTable",
     "item_slot",
+];
+
+const PREPARED_BEFORE_A_STEP: [&str; 4] = ["lengths.rs", "lib.rs", "opening.rs", "script.rs"];
+const ALLOCATING: [&str; 9] = [
+    "alloc", "Box", "String", "Vec", "clone", "collect", "format", "to_owned", "vec",
 ];
 
 fn foreign_lines(manifest: &str) -> Vec<&str> {
@@ -70,6 +82,13 @@ fn barred_words(source: &str) -> Vec<&str> {
     names
         .filter(|word| BARRED.contains(word))
         .chain(numbers.filter(|word| is_float(word)))
+        .collect()
+}
+
+fn allocating_words(source: &str) -> Vec<&str> {
+    source
+        .split(|sign: char| !(sign.is_alphanumeric() || sign == '_'))
+        .filter(|word| ALLOCATING.contains(word))
         .collect()
 }
 
@@ -150,6 +169,34 @@ fn the_sources_hold_no_clock_no_file_no_global_no_float_and_no_rule() -> std::io
         read += 1;
     }
     assert!(read > 1);
+    Ok(())
+}
+
+#[test]
+fn the_sources_of_a_step_allocate_nothing() -> std::io::Result<()> {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut read = Vec::new();
+    for entry in std::fs::read_dir(sources)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if PREPARED_BEFORE_A_STEP.contains(&name.as_str()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path())?;
+        assert_eq!(allocating_words(&text), Vec::<&str>::new(), "{name}");
+        read.push(name);
+    }
+    assert!(
+        ["actors.rs", "play.rs", "stage.rs", "window.rs"]
+            .iter()
+            .all(|&name| { read.iter().any(|one| one == name) })
+    );
+    for word in ALLOCATING {
+        assert_eq!(
+            allocating_words(&format!("let held = {word}::one();")),
+            [word]
+        );
+    }
     Ok(())
 }
 

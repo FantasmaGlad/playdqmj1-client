@@ -8,7 +8,7 @@ use crate::gap::Gap;
 
 pub const MAX_EFFECTS: usize = 8;
 pub const MAX_SOUNDS: usize = 4;
-pub const MAX_GAPS: usize = 4;
+pub const MAX_GAPS: usize = 8;
 pub const OPAQUE: u8 = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,29 @@ pub struct Moment {
     pub caption: Option<Caption>,
     pub sounds: Few<Sound, MAX_SOUNDS>,
     pub gaps: Few<Gap, MAX_GAPS>,
+    pub unstaged: u16,
+}
+
+impl Moment {
+    pub(crate) fn note(&mut self, gap: Gap) {
+        self.gaps.push_or_end_with(gap, Gap::Crowded);
+    }
+
+    pub(crate) fn hear(&mut self, sound: Sound) {
+        if self.sounds.push(sound).is_err() {
+            self.note(Gap::Crowded);
+        }
+    }
+
+    pub(crate) fn actor_mut(&mut self, slot: u8) -> Option<&mut Actor> {
+        self.actors.get_mut(usize::from(slot))?.as_mut()
+    }
+
+    pub(crate) fn clear_numbers(&mut self) {
+        for actor in self.actors.iter_mut().flatten() {
+            actor.number = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +104,8 @@ pub struct Number {
 pub enum NumberKind {
     Damage,
     Healing,
-    Mana,
+    ManaLost,
+    ManaGained,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

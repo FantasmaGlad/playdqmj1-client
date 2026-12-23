@@ -77,6 +77,7 @@ fn full_moment(raw: i32) -> Result<Moment, Full> {
         }),
         sounds: filled::<_, MAX_SOUNDS>(Sound::Sequence(132))?,
         gaps: filled::<_, MAX_GAPS>(Gap::Crowded)?,
+        unstaged: 1,
     })
 }
 
@@ -100,7 +101,7 @@ fn a_moment_carries_the_items_that_its_reference_gives() -> Result<(), Full> {
     let mut moment = full_moment(0)?;
     assert_eq!(moment.effects.iter().count(), 8);
     assert_eq!(moment.sounds.iter().count(), 4);
-    assert_eq!(moment.gaps.iter().count(), 4);
+    assert_eq!(moment.gaps.iter().count(), 8);
     assert_eq!(moment.sounds.push(Sound::Music(56)), Err(Full { max: 4 }));
     assert_eq!(OPAQUE, 31);
     Ok(())
@@ -111,12 +112,17 @@ fn a_gap_says_its_cause() {
     let said = [
         Gap::UnknownFighter { slot: 5 },
         Gap::MissingModel { slot: 7 },
-        Gap::UnstagedEvent { rank: 12 },
+        Gap::MaybeLeft { slot: 2 },
         Gap::UnstagedEffect { effect: 95 },
         Gap::MissingMessage {
             section: 2,
             index: 326,
         },
+        Gap::BrokenMessage {
+            section: 1,
+            index: 15,
+        },
+        Gap::SilentEntrance,
         Gap::MissingPosture {
             slot: 4,
             posture: 3,
@@ -129,9 +135,11 @@ fn a_gap_says_its_cause() {
     let expected = [
         "no fighter stands in slot 5",
         "the figure of slot 7 has no model",
-        "event 12 has no staging, only a line",
+        "the board does not say whether the monster of slot 2 has left",
         "effect 95 has no staging",
         "section 2 of the messages holds no entry 326",
+        "entry 15 of section 1 is cut short or pauses too often",
+        "no line is known for a battle without a master",
         "the fighter of slot 4 has no posture 3",
         "effect file 60 has no length",
         "the events of slot 1 do not add up to its board",

@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+mod action;
+mod actors;
 pub mod few;
 pub mod fx;
 pub mod gap;
@@ -9,8 +11,11 @@ pub mod lengths;
 pub mod moment;
 pub mod opening;
 pub mod pace;
+mod play;
 pub mod script;
+pub mod stage;
 pub mod tables;
+mod window;
 
 pub use few::{Few, Full};
 pub use fx::{Fx, Point};
@@ -22,5 +27,8 @@ pub use moment::{
 };
 pub use opening::{Figure, Master, Opening, OpeningError};
 pub use pace::{MessageSpeed, Pace, REFRESHES_PER_STEP};
+pub use play::LONGEST_SCRIPT;
 pub use script::{Script, ScriptError};
+pub use stage::{Stage, StageError};
 pub use tables::StageTables;
+pub use window::MAX_WAITS;
