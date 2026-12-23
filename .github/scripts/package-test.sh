@@ -279,7 +279,14 @@ create_engine() {
   cat > "$work/engine/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[ "$1" = run ] || { echo image && exit; }
+if [ "$1" = build ]; then
+  echo attempt >> "${ATTEMPTS:-/dev/null}"
+  [ "$(wc -l < "${ATTEMPTS:-/dev/null}")" -ge "${BUILT_AT:-0}" ] || { echo "download failed" >&2 && exit 1; }
+  while [ "$#" -gt 1 ] && [ "$1" != --iidfile ]; do shift; done
+  [ "$1" != --iidfile ] || echo image > "$2"
+  echo image
+  exit
+fi
 while [ "$1" != bash ]; do
   if [ "$1" = --volume ] && [ -e "${2%%:*}/config.toml" ]; then
     echo "the container reads ${2%%:*}/config.toml" >&2
@@ -297,6 +304,17 @@ check_container() {
   mkdir "$work/cargo-home"
   echo 'build.rustc-wrapper = "absent"' > "$work/cargo-home/config.toml"
   accepts "container: the configuration of cargo stays outside" "${run[@]}"
+}
+
+check_image() {
+  local run=("PATH=$work/patient:$work/engine:$PATH" "ATTEMPTS=$work/attempts" "$scripts/build-image.sh" arch "$work")
+  mkdir "$work/patient"
+  printf '#!/bin/sh\n' > "$work/patient/sleep"
+  chmod +x "$work/patient/sleep"
+  accepts_with "image: a download that fails twice" "image" env BUILT_AT=3 "${run[@]}"
+  : > "$work/attempts"
+  refuses "image: the output of a download that always fails" "download failed" env BUILT_AT=9 "${run[@]}"
+  accepts_with "image: the attempts end" 3 grep -c attempt "$work/attempts"
 }
 
 create_linters() {
@@ -367,6 +385,7 @@ check_declared_version
 create_engine
 create_toolchain
 check_container
+check_image
 check_lint
 check_licenses
 check_trials

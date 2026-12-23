@@ -15,7 +15,7 @@ mkdir "$work/context"
 
 lint() {
   local image
-  image=$("$engine" build --quiet --network host --target "$1" --file "$scripts/../../packaging/linux/Dockerfile" "$work/context")
+  image=$("$scripts/build-image.sh" "$1" "$work/context")
   "$engine" run --rm --network none --volume "$directory:/packages:ro" "$image" bash -euc "$2"
 }
 
