@@ -33,13 +33,25 @@ check_libraries() {
     | grep -vxF libdbus-1.so.3)
 }
 
+check_window() {
+  local home code=0
+  home=$(mktemp -d)
+  timeout 60 bash -c 'until [ -S /tmp/.X11-unix/X0 ]; do sleep 0.1; done'
+  HOME="$home" timeout 60 "$client" > "$home/output" 2>&1 || code=$?
+  [ "$code" -eq 0 ] || { echo "ERROR: the window ends with code $code: $(cat "$home/output")" >&2; exit 1; }
+  echo "$client: its window opens and closes"
+}
+
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
   [ -s "$prefix/$file" ] || { echo "ERROR: $prefix/$file is absent" >&2; exit 1; }
 done
 "$scripts/try-client.sh" "$client" "$2" "$3"
 case "$distribution" in
   arch-arm | archive) ;;
-  *) check_libraries ;;
+  *)
+    check_libraries
+    check_window
+    ;;
 esac
 "${remove[@]}"
 left=(/{etc,home,opt,root,srv,usr,var}/**/*dqmj1*)
