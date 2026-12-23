@@ -1,4 +1,7 @@
-use playdqmj1_audio::{AudioCommand, AudioQuality, AudioRates, MasterVolume, PlayerReport};
+use playdqmj1_audio::driver::Format;
+use playdqmj1_audio::{
+    AudioCommand, AudioPlayer, AudioQuality, AudioRates, MasterVolume, PlayerReport,
+};
 
 use crate::archive::Wave;
 use crate::{
@@ -167,4 +170,21 @@ fn report_words_carry_wide_counters_and_the_volume() {
     let mut invalid = words;
     invalid[15] = 21;
     assert_eq!(PlayerReport::from_words(&invalid), None);
+}
+
+#[test]
+fn the_registers_show_the_voice_of_a_note() {
+    let mut player = start(&held_note(BASE_KEY), &[patch(PSG_KIND)], &[]);
+    let voices = |player: &AudioPlayer| {
+        let channels = player.registers().channels().iter();
+        let busy = channels.filter(|channel| channel.is_busy());
+        busy.map(|channel| (channel.format(), channel.duty(), channel.volume()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(voices(&player), []);
+    render(&mut player, 4_800);
+    assert_eq!(voices(&player), [(Format::Generator, 0, 127)]);
+    player.apply(AudioCommand::StopAll);
+    render(&mut player, 48_000);
+    assert_eq!(voices(&player), []);
 }

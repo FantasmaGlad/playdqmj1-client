@@ -1,6 +1,6 @@
 use alloc::sync::Arc;
 
-use crate::driver::{Control, Driver, Streams, Tally};
+use crate::driver::{Control, Driver, Registers, Streams, Tally};
 use crate::prepared::{PreparedSequence, PreparedStream, Summary};
 use crate::quality::AudioQuality;
 use crate::render::{Clock, Renderer};
@@ -53,6 +53,10 @@ impl Synth {
 
     pub const fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    pub const fn registers(&self) -> &Registers {
+        self.driver.registers()
     }
 
     pub const fn set_quality(&mut self, quality: AudioQuality) {

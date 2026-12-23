@@ -1,6 +1,7 @@
 use alloc::sync::Arc;
 
 use crate::command::AudioCommand;
+use crate::driver::Registers;
 use crate::output::OutputReport;
 use crate::prepared::PreparedSequence;
 use crate::report::PlayerReport;
@@ -30,6 +31,10 @@ impl AudioPlayer {
 
     pub const fn sample_rate(&self) -> u32 {
         self.synth.sample_rate()
+    }
+
+    pub const fn registers(&self) -> &Registers {
+        self.synth.registers()
     }
 
     pub fn apply(&mut self, command: AudioCommand) -> Option<Arc<PreparedSequence>> {

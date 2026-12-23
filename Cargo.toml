@@ -18,7 +18,7 @@ license = "MIT"
 repository = "https://github.com/FantasmaGlad/playdqmj1-client"
 
 [workspace.dependencies]
-playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "336c56c99caebf36d238095821827d7b2cbaeb04" }
+playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "1610bcfd31432609b3d6c1875f5a714d583d2c1c" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
 wasm-bindgen = "=0.2.130"
