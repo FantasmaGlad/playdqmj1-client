@@ -115,6 +115,32 @@ fn a_script_refuses_the_events_of_another_viewer() -> Result<(), Box<dyn std::er
 }
 
 #[test]
+fn a_script_refuses_the_outline_of_an_own_event() -> Result<(), Box<dyn std::error::Error>> {
+    let restored = LogEvent::MpChanged {
+        target: 4,
+        delta: 3,
+        source: ChangeSource::Action,
+    };
+    let used = LogEvent::ItemUsed {
+        actor: 7,
+        item_id: 1,
+        consumed: true,
+    };
+    let own = board(&[4], &[0])?;
+    let other = board(&[0], &[4])?;
+    for event in [HEALED, restored, used] {
+        let log = [LogEvent::Fainted { target: 0 }, event];
+        for viewer in [0, SPECTATOR_SIDE] {
+            let shown = Events::new(&log, viewer)?;
+            let refusal = Err(ScriptError::OtherViewer { rank: 1 });
+            assert_eq!(Script::new(&shown, own), refusal, "{event:?}");
+            assert!(Script::new(&shown, other).is_ok(), "{event:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_length_is_kept_within_the_files_of_the_game() -> Result<(), LengthError> {
     let mut lengths = Lengths::default();
     assert_eq!(lengths.posture(5, Posture::ATTACK), None);

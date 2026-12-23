@@ -2,12 +2,13 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use playdqmj1_core::proto::{Board, Events, ShownEvent};
-use playdqmj1_core::sim::MAX_LOG_EVENTS;
+use playdqmj1_core::sim::{MAX_LOG_EVENTS, Outline, SIDE_SLOTS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptError {
     TooManyEvents,
     HiddenEvent { rank: usize },
+    OtherViewer { rank: usize },
 }
 
 impl fmt::Display for ScriptError {
@@ -18,6 +19,12 @@ impl fmt::Display for ScriptError {
                 write!(
                     f,
                     "event {rank} tells what the viewer of the board must not see"
+                )
+            }
+            Self::OtherViewer { rank } => {
+                write!(
+                    f,
+                    "event {rank} hides from the viewer of the board what is its own"
                 )
             }
         }
@@ -40,9 +47,7 @@ impl Script {
             if rank == MAX_LOG_EVENTS {
                 return Err(ScriptError::TooManyEvents);
             }
-            if tells_too_much(event, viewer) {
-                return Err(ScriptError::HiddenEvent { rank });
-            }
+            check_viewer(event, viewer, rank)?;
             held.push(event);
         }
         Ok(Self {
@@ -60,9 +65,22 @@ impl Script {
     }
 }
 
-fn tells_too_much(event: ShownEvent, viewer: u8) -> bool {
+fn check_viewer(event: ShownEvent, viewer: u8, rank: usize) -> Result<(), ScriptError> {
     match event {
-        ShownEvent::Told(told) => ShownEvent::of(told, viewer) != Some(event),
-        ShownEvent::Outlined(_) => false,
+        ShownEvent::Told(told) if ShownEvent::of(told, viewer) != Some(event) => {
+            Err(ScriptError::HiddenEvent { rank })
+        }
+        ShownEvent::Outlined(outline) if owner(outline) / SIDE_SLOTS == usize::from(viewer) => {
+            Err(ScriptError::OtherViewer { rank })
+        }
+        ShownEvent::Told(_) | ShownEvent::Outlined(_) => Ok(()),
+    }
+}
+
+fn owner(outline: Outline) -> usize {
+    match outline {
+        Outline::Healed { target: slot, .. }
+        | Outline::MpRestored { target: slot, .. }
+        | Outline::ItemUsed { actor: slot, .. } => slot.into(),
     }
 }

@@ -15,12 +15,12 @@ The unit is the step: two refreshes of the console, `REFRESHES_PER_STEP`. `Pace`
 | Type | Content | Bound | Refusal |
 | :--- | :--- | :--- | :--- |
 | `Opening` | board of the viewer, masters, scenery, music, message speed, camera seed | one monster or more on each side; a scenery name of 1 to 7 visible ASCII signs | `OpeningError` |
-| `Script` | events of a turn, board after it | 640 events; none that the viewer of the board must not see | `ScriptError` |
+| `Script` | events of a turn, board after it | 640 events; none that the viewer of the board must not see, none that hides what is its own | `ScriptError` |
 | `Lengths` | frames of each posture and effect file | 1 to 512 frames, slot below 8, file below 512 | `LengthError` |
 | `MessageSpeed` | setting of the game | 0 to 7 | `None` |
 | `StageTables` | effects, looks, species and messages read by the core | the readers of the core | `FormatError` of the core |
 
-`Script::new` judges each event with `ShownEvent::of`, so a hidden amount cannot enter. The camera of a blow is drawn from `Opening::camera_seed`, never from the generator of the rules. `crates/stage/tests/bounds.rs` holds each bound.
+`Script::new` judges each event with `ShownEvent::of`, so a hidden amount cannot enter. Events logged for another viewer are refused at the first recovery or item that they hide from its owner. Events without one are the same for every viewer, except the MP changes that only their owner is told, which are then missing. The camera of a blow is drawn from `Opening::camera_seed`, never from the generator of the rules. `crates/stage/tests/bounds.rs` holds each bound.
 
 ## Output
 
