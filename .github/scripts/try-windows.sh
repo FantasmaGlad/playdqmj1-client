@@ -106,6 +106,17 @@ check_absent_entry() {
   check_installed
 }
 
+check_held_uninstaller() {
+  printf '@ping -n 5 127.0.0.1 < "%s" > nul\r\n' "$(native "$folder/uninstall.exe")" > "$work/hold.bat"
+  windows cmd /c "$(native "$work/hold.bat")" &
+  sleep 1
+  check_exit "a removal while another program reads the uninstaller" 0 "$folder/uninstall.exe" /S
+  check_removed
+  wait
+  check_exit "an installation after a removal that waited" 0 "$setup" /S
+  check_installed
+}
+
 [ ! -e "$folder" ] || fail "$folder exists before the test"
 mkdir -p "$(dirname "$settings")"
 printf kept > "$settings"
@@ -117,6 +128,7 @@ check_exit "an installation over the same version" 0 "$setup" /S
 check_running
 check_foreign_file
 check_absent_entry
+check_held_uninstaller
 check_exit "a silent removal" 0 "$folder/uninstall.exe" /S
 check_removed
 rm -r "$(dirname "$settings")"

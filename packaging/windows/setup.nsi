@@ -14,6 +14,8 @@ SetOverwrite try
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PlayDQMJ1"
 !define REFUSED 2
+!define DELETE_ATTEMPTS 40
+!define DELETE_PAUSE_MS 250
 !if "${ARCH}" == "aarch64"
   !define MACHINE 43620
 !else
@@ -60,6 +62,20 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
   ${EndIf}
 !macroend
 
+!macro DeleteWhenReleased FILE
+  StrCpy $1 0
+  ${Do}
+    ClearErrors
+    Delete "${FILE}"
+    IntOp $1 $1 + 1
+    ${IfNot} ${FileExists} "${FILE}"
+    ${OrIf} $1 >= ${DELETE_ATTEMPTS}
+      ${Break}
+    ${EndIf}
+    Sleep ${DELETE_PAUSE_MS}
+  ${Loop}
+!macroend
+
 !ifdef UNINSTALLER
   SilentInstall silent
   UninstPage uninstConfirm
@@ -80,11 +96,11 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
 
   Section "Uninstall"
     ClearErrors
-    Delete "$INSTDIR\playdqmj1.exe"
+    !insertmacro DeleteWhenReleased "$INSTDIR\playdqmj1.exe"
     !insertmacro FailOnErrors "The removal"
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\rust-standard-library.html"
-    Delete "$INSTDIR\uninstall.exe"
+    !insertmacro DeleteWhenReleased "$INSTDIR\uninstall.exe"
     Delete "$SMPROGRAMS\PlayDQMJ1.lnk"
     !insertmacro FailOnErrors "The removal"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
