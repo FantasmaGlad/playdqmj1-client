@@ -157,7 +157,7 @@ impl PictureFormat {
 
     pub fn fit(self, area: (u32, u32)) -> (u32, u32) {
         match self {
-            Self::Auto | Self::Window => area,
+            Self::Auto | Self::Window => bounded(area),
             Self::Fixed(ratio) => ratio.fit(area),
         }
     }
@@ -169,6 +169,12 @@ impl PictureFormat {
             Self::Fixed(ratio) => widened(ratio.terms()),
         }
     }
+}
+
+fn bounded((width, height): (u32, u32)) -> (u32, u32) {
+    let widest = height.saturating_mul(WIDEST);
+    let tallest = width.saturating_mul(TALLEST);
+    (width.min(widest), height.min(tallest))
 }
 
 fn widened((wide, tall): (u32, u32)) -> (u32, u32) {

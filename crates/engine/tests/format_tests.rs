@@ -171,6 +171,26 @@ fn every_format_stays_inside_every_surface_and_fills_one_of_its_sides() {
 }
 
 #[test]
+fn a_window_past_the_widest_format_keeps_bands_at_every_quality() -> Result<(), String> {
+    for (area, shown) in [
+        ((3_840, 600), (2_400, 600)),
+        ((2_400, 600), (2_400, 600)),
+        ((400, 1_600), (400, 1_200)),
+        ((3_440, 1_440), (3_440, 1_440)),
+        ((9, 1), (4, 1)),
+        ((1, 9), (1, 3)),
+    ] {
+        for id in ["auto", "window"] {
+            assert_eq!(format(id)?.fit(area), shown, "{id} {area:?}");
+        }
+        let (width, height) = PictureFormat::Window.ds_canvas(area);
+        let error = f64::from(width * shown.1) / f64::from(height * shown.0) - 1.0;
+        assert!(error.abs() < 0.01, "{area:?} {width}x{height}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_wide_top_screen_keeps_the_pixels_of_the_bottom_one() -> Result<(), String> {
     let format = format("16:9")?;
     let layout = screen_layout((DisplayMode::ClassicDs, format), Window::Main, (1_280, 960));
