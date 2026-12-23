@@ -147,6 +147,17 @@ impl Refusals {
         self.0[scale.index()] = Some(cause);
     }
 
+    pub const fn allow(&mut self, scale: Scale) {
+        self.0[scale.index()] = None;
+    }
+
+    pub const fn refuses(&self, resolution: Resolution) -> bool {
+        match resolution {
+            Resolution::Auto => false,
+            Resolution::Fixed(scale) => self.0[scale.index()].is_some(),
+        }
+    }
+
     pub fn gap(
         &self,
         scale: Scale,

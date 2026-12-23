@@ -3,11 +3,12 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 
-use playdqmj1_gfx::{GpuContext, Scaling, SceneTarget, wgpu};
+use playdqmj1_gfx::{GpuContext, Scaling, SceneTarget, TargetSpec, wgpu};
 
 use super::{Renderer, WindowFrame};
 use crate::diagnostics::cause;
-use crate::output::ScenePass;
+use crate::layout::Window;
+use crate::output::{OutputMode, ScenePass, scene_passes};
 
 #[derive(Debug)]
 pub(super) struct Target {
@@ -41,6 +42,11 @@ impl Targets {
         self.0.push(target);
     }
 
+    fn remove(&mut self, slot: usize, spec: TargetSpec) {
+        self.0
+            .retain(|target| target.slot != slot || target.scene.spec != spec);
+    }
+
     fn retain_for(&mut self, passes: &[Option<ScenePass>; 2]) {
         self.0.retain(|target| {
             let pass = passes.get(target.slot).and_then(Option::as_ref);
@@ -59,21 +65,36 @@ impl Targets {
 
 type Answer = Pin<Box<dyn Future<Output = Option<wgpu::Error>>>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    pub window: Window,
+    pub size: (u32, u32),
+    pub mode: OutputMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refusal {
+    pub asked: Asked,
+    pub cause: &'static str,
+}
+
 pub(super) struct Creation {
-    window: usize,
+    asked: Asked,
+    slot: usize,
+    spec: TargetSpec,
     answer: Answer,
 }
 
 impl fmt::Debug for Creation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Creation")
-            .field("window", &self.window)
+            .field("asked", &self.asked)
             .finish_non_exhaustive()
     }
 }
 
 impl Creation {
-    fn watch<T>(ctx: &GpuContext, window: usize, create: impl FnOnce() -> T) -> (T, Self) {
+    fn watch<T>(ctx: &GpuContext, create: impl FnOnce() -> T) -> (T, Answer) {
         let memory = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let created = create();
@@ -84,7 +105,7 @@ impl Creation {
                 None => memory.await,
             }
         });
-        (created, Self { window, answer })
+        (created, answer)
     }
 }
 
@@ -108,6 +129,11 @@ impl Renderer {
         }
     }
 
+    pub fn prepare_targets(&mut self, frame: &WindowFrame<'_>) {
+        let passes = scene_passes(frame.mode, frame.size, frame.layout, frame.scene.cameras);
+        self.keep_targets(frame, &passes);
+    }
+
     pub(super) fn keep_targets(
         &mut self,
         frame: &WindowFrame<'_>,
@@ -119,10 +145,18 @@ impl Renderer {
             let Some(pass) = pass else { continue };
             if self.targets[window].find(slot, pass).is_none() {
                 self.pipeline.prepare(&self.ctx.device, pass.target.samples);
-                let (target, creation) =
-                    Creation::watch(&self.ctx, window, || self.new_target(slot, pass));
+                let (target, answer) = Creation::watch(&self.ctx, || self.new_target(slot, pass));
                 self.targets[window].push(target);
-                self.creations.push(creation);
+                self.creations.push(Creation {
+                    asked: Asked {
+                        window: frame.window,
+                        size: frame.size,
+                        mode: frame.mode,
+                    },
+                    slot,
+                    spec: pass.target,
+                    answer,
+                });
             }
         }
         self.settle_creations();
@@ -136,11 +170,13 @@ impl Renderer {
                 return true;
             };
             if let Some(error) = error {
-                targets[creation.window] = Targets::default();
-                *refused = Some(match error {
+                let asked = creation.asked;
+                targets[asked.window.index()].remove(creation.slot, creation.spec);
+                let cause = match error {
                     wgpu::Error::OutOfMemory { .. } => cause::OUT_OF_MEMORY,
                     _ => cause::REFUSED,
-                });
+                };
+                refused.push(Refusal { asked, cause });
                 errors.push(format!("gpu error: {error}"));
             }
             false
@@ -151,7 +187,7 @@ impl Renderer {
         !self.creations.is_empty()
     }
 
-    pub const fn take_refusal(&mut self) -> Option<&'static str> {
-        self.refused.take()
+    pub fn take_refusals(&mut self) -> Vec<Refusal> {
+        core::mem::take(&mut self.refused)
     }
 }

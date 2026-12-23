@@ -308,6 +308,73 @@ fn the_gpu_is_timed_only_once_the_rate_is_missed() {
     assert_eq!(machine.auto.scale(), Scale::Whole);
 }
 
+fn fed(auto: &mut AutoResolution, frames: u32, period_ms: f32, gpu_ms: f32) {
+    for _ in 0..frames {
+        let load = FrameLoad {
+            period_ms,
+            cpu_ms: Some(0.2),
+            gpu_ms: Some(gpu_ms),
+            ..FrameLoad::default()
+        };
+        auto.observe(SCREEN_MS, load);
+    }
+}
+
+fn frames_until(auto: &mut AutoResolution, scale: Scale, ms: f32) -> u32 {
+    let mut frames = 0;
+    while auto.scale() != scale && frames < 10_000 {
+        fed(auto, 1, ms.max(SCREEN_MS), ms);
+        frames += 1;
+    }
+    frames
+}
+
+#[test]
+fn the_first_images_after_a_change_are_not_measured() {
+    let mut auto = AutoResolution::default();
+    let first = frames_until(&mut auto, Scale::ThreeQuarters, 40.0);
+    assert_eq!(first, 8 + 2 * 16);
+    let mut auto = AutoResolution::default();
+    fed(&mut auto, 8, 400.0, 400.0);
+    fed(&mut auto, 60, SCREEN_MS, 5.0);
+    assert!(!auto.needs_gpu());
+}
+
+#[test]
+fn a_change_of_setting_forgets_the_step_it_judged_and_the_vain_ones() {
+    let mut judged = AutoResolution::default();
+    frames_until(&mut judged, Scale::ThreeQuarters, 40.0);
+    judged.rearm();
+    fed(&mut judged, 8 + 16, 39.0, 39.0);
+    assert_eq!(judged.scale(), Scale::ThreeQuarters);
+
+    let vain = || {
+        let mut auto = AutoResolution::default();
+        frames_until(&mut auto, Scale::ThreeQuarters, 40.0);
+        let returned = frames_until(&mut auto, Scale::Whole, 39.0);
+        assert_eq!(returned, 8 + 16);
+        auto
+    };
+    let kept = frames_until(&mut vain(), Scale::ThreeQuarters, 40.0);
+    let mut rearmed = vain();
+    rearmed.rearm();
+    let forgotten = frames_until(&mut rearmed, Scale::ThreeQuarters, 40.0);
+    assert_eq!(forgotten, 8 + 2 * 16);
+    assert!(kept > forgotten + 16, "{kept} {forgotten}");
+}
+
+#[test]
+fn the_resolution_returns_only_with_a_quarter_of_the_image_to_spare() {
+    for (spare, returns) in [(0.74, true), (0.78, false), (0.86, false)] {
+        let mut auto = AutoResolution::default();
+        frames_until(&mut auto, Scale::ThreeQuarters, 40.0);
+        let whole_gpu_ms = SCREEN_MS * spare;
+        let gpu_ms = whole_gpu_ms * Scale::ThreeQuarters.pixels();
+        fed(&mut auto, 1_000, SCREEN_MS, gpu_ms);
+        assert_eq!(auto.scale() == Scale::Whole, returns, "{spare}");
+    }
+}
+
 fn aimed(vsync: VsyncMode, limit: &str, follows_screen: bool, hz: Reading) -> Reading {
     let limit = FrameLimit::from_id(limit).unwrap_or_default();
     let settings = Settings::default()

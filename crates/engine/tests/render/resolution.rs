@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use playdqmj1_engine::diagnostics::cause;
 use playdqmj1_engine::{
-    Display, DisplayMode, FrameLimit, Instance, OutputMode, Overlays, Pace, PictureFormat,
-    QualityPreset, Renderer, Resolution, Scale, Scene, SettingChange, Settings, VsyncMode, Window,
-    WindowFrame, screen_layout,
+    Asked, Display, DisplayMode, FrameLimit, Instance, OutputMode, Overlays, Pace, PictureFormat,
+    QualityPreset, Refusal, Renderer, Resolution, Scale, Scene, SettingChange, Settings, VsyncMode,
+    Window, WindowFrame, screen_layout,
 };
 use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface, wgpu};
 
@@ -134,13 +134,21 @@ fn a_target_the_gpu_refuses_is_reported_and_the_next_size_is_drawn() -> Result<(
     let limits = bench.renderer.ctx.device.limits();
     let wide = (limits.max_texture_dimension_2d / 2 + 8, 4);
     bench.draw(1, Scale::Double, wide)?;
-    assert_eq!(bench.renderer.take_refusal(), Some(cause::REFUSED));
-    assert_eq!(bench.renderer.take_refusal(), None);
+    let refusal = Refusal {
+        asked: Asked {
+            window: Window::Main,
+            size: wide,
+            mode: window(Scale::Double),
+        },
+        cause: cause::REFUSED,
+    };
+    assert_eq!(bench.renderer.take_refusals(), [refusal]);
+    assert_eq!(bench.renderer.take_refusals(), []);
     let mut events = Vec::new();
     bench.renderer.ctx.errors.drain(&mut events);
     assert_eq!(events.len(), 1, "{events:?}");
     bench.draw(1, Scale::Whole, wide)?;
-    assert_eq!(bench.renderer.take_refusal(), None);
+    assert_eq!(bench.renderer.take_refusals(), []);
     bench.renderer.ctx.errors.drain(&mut events);
     assert_eq!(events.len(), 1, "{events:?}");
     Ok(())

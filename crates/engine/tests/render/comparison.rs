@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use playdqmj1_engine::diagnostics::{LineCosts, OptionCost};
 use playdqmj1_engine::{
-    Display, DisplayMode, Instance, Overlays, QualityPreset, Scene, SettingChange, SettingKind,
-    Settings, Stopwatch, Window,
+    Display, DisplayMode, Instance, Overlays, QualityPreset, Resolution, Scale, Scene,
+    SettingChange, SettingKind, Settings, Stopwatch, Window,
 };
 use playdqmj1_gfx::{Mat4, ModelId, TimingState};
 
@@ -171,6 +171,31 @@ fn a_line_is_measured_again_only_when_its_picture_changes() -> Result<(), String
         assert_eq!(display.costs().quality, None, "{settings:?} {size:?}");
         compared(&mut display, scene, settings, line)?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_line_is_measured_again_at_another_resolution() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), (320, 240))?;
+    let scene = filled(&mut display, ID)?;
+    let line = SettingKind::Quality;
+    let at = |scale| {
+        let change = SettingChange::Resolution(Resolution::Fixed(scale));
+        with(QualityPreset::High).with(change)
+    };
+    let drawn = |line: &LineCosts| cost(line, 1).map(|cost| cost.picture.drawn);
+    let (costs, _) = compared(&mut display, &scene, at(Scale::Whole), line)?;
+    assert_eq!(drawn(&costs), Ok((320, 240)));
+    for _ in 0..MOST_FRAMES {
+        frame(&mut display, &scene, at(Scale::Half), Some(line));
+        if display.costs().quality != Some(costs) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let (costs, _) = compared(&mut display, &scene, at(Scale::Half), line)?;
+    assert_eq!(drawn(&costs), Ok((160, 120)));
     Ok(())
 }
 

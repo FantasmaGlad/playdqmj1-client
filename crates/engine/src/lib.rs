@@ -42,7 +42,7 @@ pub use output::{
     DrawnPicture, OutputLimits, OutputMode, effective_quality, output_mode, samples_of,
 };
 pub use recovery::Recovery;
-pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
+pub use renderer::{Asked, FrameStats, Refusal, Renderer, WindowFrame, timing_id};
 pub use resolution::{Refusals, Resolution, ResolutionReport, Scale};
 pub use rom_store::{RomSource, RomStore};
 pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};

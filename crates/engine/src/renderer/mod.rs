@@ -10,6 +10,7 @@ use playdqmj1_gfx::{
 
 use self::passes::Picture;
 use self::rehearsal::Rehearsal;
+pub use self::targets::{Asked, Refusal};
 use self::targets::{Creation, Targets};
 use crate::layout::{ScreenLayout, Window};
 use crate::model_catalog::LoadedModel;
@@ -85,7 +86,7 @@ pub struct Renderer {
     present: PresentPipeline,
     targets: [Targets; 2],
     creations: Vec<Creation>,
-    refused: Option<&'static str>,
+    refused: Vec<Refusal>,
     models: ModelCache,
     palettes: PaletteBuffer,
     palette: Palette,
@@ -102,7 +103,7 @@ impl Renderer {
             present: PresentPipeline::new(&ctx.device, format),
             targets: Default::default(),
             creations: Vec::new(),
-            refused: None,
+            refused: Vec::new(),
             overlay,
             models: ModelCache::new(&ctx),
             palettes: PaletteBuffer::default(),

@@ -12,6 +12,7 @@ use crate::settings::{QualityPreset, Settings};
 pub enum OutputMode {
     Classic,
     Window { samples: u32, scale: Scale },
+    Bare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +142,7 @@ pub fn scene_passes(
         (layout.bottom, cameras.bottom, PictureFormat::Auto),
     ];
     match mode {
+        OutputMode::Bare => [None; 2],
         OutputMode::Classic => {
             let mut passes = [None; 2];
             for (index, (rect, camera, format)) in screens.into_iter().enumerate() {

@@ -1,5 +1,6 @@
 mod comparison;
 mod lifecycle;
+mod mode;
 mod presentation;
 mod resolution;
 mod state;
@@ -21,10 +22,10 @@ use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
 use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
-use crate::output::{OutputLimits, OutputMode, effective_quality, filter_of, output_mode};
+use crate::output::{OutputLimits, OutputMode, effective_quality, filter_of};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
-use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
+use crate::settings::{DisplayMode, Settings, VsyncMode};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 
 #[derive(Debug)]
@@ -63,13 +64,22 @@ impl Display {
         main.attach(source, size, surface);
         Ok(Self {
             renderer: Some(renderer),
+            main,
+            events,
+            ..Self::closed(config, atlas)
+        })
+    }
+
+    fn closed(config: DisplayConfig, atlas: &MaskImage) -> Self {
+        Self {
+            renderer: None,
             device: DeviceRecovery::default(),
             atlas: atlas.clone(),
             config,
-            main,
+            main: WindowSlot::default(),
             secondary: WindowSlot::default(),
             missing: Vec::new(),
-            events,
+            events: Vec::new(),
             acquire_wait_ms: None,
             drawn: Vec::new(),
             present_wait_ms: None,
@@ -79,7 +89,7 @@ impl Display {
             multisampling_reported: false,
             drawn_triangles: [None; 2],
             comparisons: Comparisons::default(),
-        })
+        }
     }
 
     pub const fn state(&self) -> DisplayState {
@@ -227,7 +237,7 @@ impl Display {
             self.wait_to_compare();
             return FrameStats::default();
         }
-        let Some(mode) = self.choose_output(settings) else {
+        let Some(mode) = self.ready_mode(scene, settings) else {
             return FrameStats::default();
         };
         let quality = effective_quality(settings);
@@ -252,7 +262,6 @@ impl Display {
             self.drawn = renderer.submit(encoded);
         }
         let stats = self.count_drawn(drawn);
-        self.follow_creations(settings);
         self.continue_comparison(scene, settings);
         stats
     }
@@ -275,24 +284,6 @@ impl Display {
 
     fn limits(&self) -> Option<OutputLimits> {
         self.renderer.as_ref().map(Renderer::limits)
-    }
-
-    fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
-        let renderer = self.renderer.as_ref()?;
-        let limits = renderer.limits();
-        let quality = effective_quality(settings);
-        if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
-        {
-            self.multisampling_reported = true;
-            let format = renderer.format();
-            self.events.push(format!(
-                "ultra: no 4x multisampling on {format:?}, one sample per pixel"
-            ));
-        }
-        let scale = self.choose_scale(settings, limits);
-        let mode = output_mode(quality, limits, scale);
-        self.output = Some(mode);
-        Some(mode)
     }
 
     fn report_missing(&mut self, missing: Vec<ModelId>) {

@@ -5,7 +5,9 @@ use crate::auto_resolution::{AutoResolution, FrameLoad, target_ms};
 use crate::cadence::{FrameLimit, FrameRate};
 use crate::diagnostics::{Measure, Reading, Words, cause, in_mean};
 use crate::format::PictureFormat;
-use crate::output::{OutputLimits, effective_quality};
+use crate::output::{OutputLimits, OutputMode, effective_quality};
+use crate::recovery::Recovery;
+use crate::renderer::Refusal;
 use crate::resolution::{Refusals, Resolution, ResolutionReport, Scale};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
 use crate::stable_rate::StableRate;
@@ -72,20 +74,28 @@ impl ScaleCosts {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Drawn {
+    pub(super) sizes: [Option<(u32, u32)>; 2],
+    pub(super) samples: u32,
+}
+
 #[derive(Debug)]
 pub(super) struct ResolutionControl {
     auto: AutoResolution,
-    refusals: Refusals,
+    pub(super) refusals: Refusals,
     conditions: Option<Conditions>,
     costs: ScaleCosts,
     pace: Option<Pace>,
     refresh_hz: Reading,
     readings: u64,
     target_ms: Reading,
-    scale: Result<Scale, &'static str>,
+    pub(super) scale: Result<Scale, &'static str>,
     kept: Resolution,
     reverted: Option<Resolution>,
     lowered: Option<(Scale, Scale)>,
+    retry: Recovery,
+    pub(super) may_create: bool,
     stable: StableRate,
     stable_gap: Option<&'static str>,
     floor_ms: f32,
@@ -106,6 +116,8 @@ impl Default for ResolutionControl {
             kept: Resolution::default(),
             reverted: None,
             lowered: None,
+            retry: Recovery::default(),
+            may_create: true,
             stable: StableRate::default(),
             stable_gap: Some(cause::NO_FRAME),
             floor_ms: USUAL_SCREEN_MS,
@@ -134,7 +146,12 @@ impl ResolutionControl {
         self.costs = ScaleCosts::default();
         if known.sizes != conditions.sizes || known.quality != conditions.quality {
             self.refusals = Refusals::default();
+            self.retry.reset();
         }
+    }
+
+    pub(super) fn wait(&mut self, elapsed_ms: f32) {
+        self.may_create = self.retry.due(elapsed_ms);
     }
 
     fn reading(
@@ -195,21 +212,47 @@ impl ResolutionControl {
         }
     }
 
-    fn settle(&mut self, chosen: Resolution, refusal: Option<&'static str>) -> Option<String> {
-        let Some(cause) = refusal else {
-            self.kept = chosen;
+    pub(super) fn refused(
+        &mut self,
+        chosen: Resolution,
+        refusal: Refusal,
+        drawn: &Drawn,
+    ) -> Option<String> {
+        let OutputMode::Window { samples, scale } = refusal.asked.mode else {
             return None;
         };
-        let scale = self.scale.ok()?;
-        self.refusals.refuse(scale, cause);
+        let size = drawn.sizes[refusal.asked.window.index()];
+        if size != Some(refusal.asked.size) || samples != drawn.samples {
+            return None;
+        }
+        self.refusals.refuse(scale, refusal.cause);
         if chosen == Resolution::Fixed(scale) && self.kept != chosen {
             self.reverted = Some(self.kept);
         }
-        let cause = Words(cause);
+        if scale == Scale::Half {
+            self.retry.fail();
+            self.may_create = false;
+        }
+        let cause = Words(refusal.cause);
         Some(format!(
             "resolution {} refused by the gpu: {cause}",
             scale.label()
         ))
+    }
+
+    pub(super) fn created(&mut self, chosen: Resolution, mode: OutputMode) {
+        if let OutputMode::Window { scale, .. } = mode {
+            self.refusals.allow(scale);
+            self.retry.reset();
+        }
+        if !self.refusals.refuses(chosen) {
+            self.kept = chosen;
+        }
+    }
+
+    fn needs_gpu(&self) -> bool {
+        let lowers = self.target_ms.is_ok() && self.auto.needs_gpu();
+        lowers || self.stable_gap.is_none()
     }
 
     fn wanted(&self, settings: Settings) -> Scale {
@@ -255,9 +298,7 @@ impl Display {
     }
 
     pub(super) fn needs_gpu_for_pace(&self) -> bool {
-        let control = &self.resolution;
-        let lowers = control.target_ms.is_ok() && control.auto.needs_gpu();
-        lowers || control.stable_gap.is_none()
+        self.resolution.needs_gpu()
     }
 
     pub(super) fn scale_for(&self, settings: Settings, limits: OutputLimits) -> Scale {
@@ -266,7 +307,7 @@ impl Display {
         control.refusals.granted(wanted, limits, self.sizes())
     }
 
-    pub(super) fn choose_scale(&mut self, settings: Settings, limits: OutputLimits) -> Scale {
+    pub(super) fn choose_mode(&mut self, settings: Settings, limits: OutputLimits) -> OutputMode {
         let timer = self.renderer.as_ref().map(|renderer| {
             let timer = renderer.timer();
             (timer.state(), timer.readings(), timer.last_ms())
@@ -295,14 +336,11 @@ impl Display {
         let load = control.load(gpu_ms, is_gpu_due);
         control.steer(load);
         control.hold(settings, follows_screen, load);
-        if quality == QualityPreset::Classic {
-            control.scale = Err(cause::CONSOLE_PICTURE);
-            return Scale::Whole;
+        let mode = self.granted_mode(settings, limits);
+        if let Ok(scale) = self.resolution.scale {
+            self.tell_lowered(settings, limits, scale);
         }
-        let scale = self.scale_for(settings, limits);
-        self.resolution.scale = Ok(scale);
-        self.tell_lowered(settings, limits, scale);
-        scale
+        mode
     }
 
     fn tell_lowered(&mut self, settings: Settings, limits: OutputLimits, scale: Scale) {
@@ -322,53 +360,212 @@ impl Display {
             ));
         }
     }
-
-    pub(super) fn follow_creations(&mut self, settings: Settings) {
-        let Some(renderer) = self.renderer.as_mut() else {
-            return;
-        };
-        let refusal = renderer.take_refusal();
-        if refusal.is_some() || !renderer.is_creating() {
-            let event = self.resolution.settle(settings.resolution, refusal);
-            self.events.extend(event);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use playdqmj1_gfx::{AdapterChoice, MaskImage};
+
     use super::*;
+    use crate::display::DisplayConfig;
+    use crate::layout::Window;
+    use crate::renderer::Asked;
+
+    const LIMITS: OutputLimits = OutputLimits {
+        multisampling: true,
+        max_texture_size: 8_192,
+    };
+    const SIZES: [Option<(u32, u32)>; 2] = [Some((640, 480)), None];
+    const DRAWN: Drawn = Drawn {
+        sizes: SIZES,
+        samples: 1,
+    };
+    const WHOLE: Resolution = Resolution::Fixed(Scale::Whole);
+    const DOUBLE: Resolution = Resolution::Fixed(Scale::Double);
+
+    const fn window(scale: Scale) -> OutputMode {
+        OutputMode::Window { samples: 1, scale }
+    }
+
+    const fn refusal(scale: Scale) -> Refusal {
+        Refusal {
+            asked: Asked {
+                window: Window::Main,
+                size: (640, 480),
+                mode: window(scale),
+            },
+            cause: cause::OUT_OF_MEMORY,
+        }
+    }
 
     #[test]
     fn a_value_refused_at_its_creation_returns_to_the_one_before() {
-        let (whole, double) = (
-            Resolution::Fixed(Scale::Whole),
-            Resolution::Fixed(Scale::Double),
-        );
-        let mut control = ResolutionControl {
-            scale: Ok(Scale::Whole),
-            ..ResolutionControl::default()
-        };
-        assert_eq!(control.settle(whole, None), None);
-        control.scale = Ok(Scale::Double);
-        let refused = control.settle(double, Some(cause::OUT_OF_MEMORY));
+        let mut control = ResolutionControl::default();
+        control.created(WHOLE, window(Scale::Whole));
+        let refused = control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
         assert_eq!(
             refused.as_deref(),
             Some("resolution 200% refused by the gpu: out of memory")
         );
-        assert_eq!(control.reverted.take(), Some(whole));
-        let limits = OutputLimits {
-            multisampling: true,
-            max_texture_size: 8_192,
+        control.created(DOUBLE, window(Scale::OneAndHalf));
+        assert_eq!(control.kept, WHOLE);
+        let config = DisplayConfig {
+            adapter: AdapterChoice::Software,
+            unlocked: false,
         };
-        let sizes = [Some((640, 480)), None];
-        assert_eq!(
-            control.refusals.gap(Scale::Double, limits, sizes),
-            Some(cause::OUT_OF_MEMORY)
-        );
-        control.scale = Ok(Scale::Whole);
-        control.settle(whole, Some(cause::OUT_OF_MEMORY));
+        let atlas = MaskImage {
+            width: 0,
+            height: 0,
+            coverage: Vec::new(),
+        };
+        let mut display = Display {
+            resolution: control,
+            ..Display::closed(config, &atlas)
+        };
+        assert_eq!(display.take_reverted(), Some(WHOLE));
+        assert_eq!(display.take_reverted(), None);
+        let mut control = display.resolution;
+        let gap = |control: &ResolutionControl, scale| control.refusals.gap(scale, LIMITS, SIZES);
+        assert_eq!(gap(&control, Scale::Double), Some(cause::OUT_OF_MEMORY));
+        control.refused(WHOLE, refusal(Scale::Whole), &DRAWN);
         assert_eq!(control.reverted, None);
+    }
+
+    #[test]
+    fn a_late_answer_is_charged_to_the_scale_it_was_asked_for() {
+        let half = Resolution::Fixed(Scale::Half);
+        let mut control = ResolutionControl::default();
+        control.created(WHOLE, window(Scale::Whole));
+        assert!(
+            control
+                .refused(half, refusal(Scale::Double), &DRAWN)
+                .is_some()
+        );
+        assert_eq!(control.reverted, None);
+        assert!(control.refusals.refuses(DOUBLE) && !control.refusals.refuses(half));
+        for drawn in [
+            Drawn {
+                sizes: [Some((320, 240)), None],
+                ..DRAWN
+            },
+            Drawn {
+                samples: 4,
+                ..DRAWN
+            },
+        ] {
+            let late = control.refused(WHOLE, refusal(Scale::Whole), &drawn);
+            assert_eq!((late, control.reverted), (None, None));
+            assert!(!control.refusals.refuses(WHOLE));
+        }
+    }
+
+    #[test]
+    fn a_card_that_refuses_every_scale_is_asked_again_less_and_less() {
+        let mut control = ResolutionControl::default();
+        let mut asked = 0;
+        for _ in 0..60_000 {
+            control.wait(16.0);
+            if control.may_create {
+                asked += 1;
+                for scale in Scale::ALL {
+                    control.refused(Resolution::Auto, refusal(scale), &DRAWN);
+                }
+            }
+        }
+        assert_eq!(asked, 13);
+        control.created(Resolution::Auto, window(Scale::Half));
+        control.wait(16.0);
+        assert!(control.may_create);
+        assert!(!control.refusals.refuses(Resolution::Fixed(Scale::Half)));
+    }
+
+    const fn conditions(size: (u32, u32), display: DisplayMode) -> Conditions {
+        Conditions {
+            sizes: [Some(size), None],
+            display,
+            format: PictureFormat::Auto,
+            quality: QualityPreset::High,
+            vsync: VsyncMode::Unlocked,
+            limit: FrameLimit::Unlimited,
+        }
+    }
+
+    #[test]
+    fn a_refusal_lasts_until_the_window_changes_its_size() {
+        let mut control = ResolutionControl::default();
+        control.follow(conditions((640, 480), DisplayMode::Adaptive));
+        control.refused(WHOLE, refusal(Scale::Double), &DRAWN);
+        control.follow(conditions((640, 480), DisplayMode::SplitScreen));
+        assert!(control.refusals.refuses(DOUBLE));
+        control.follow(conditions((640, 479), DisplayMode::SplitScreen));
+        assert!(!control.refusals.refuses(DOUBLE));
+    }
+
+    #[test]
+    fn a_lost_device_forgets_its_refusals_and_keeps_the_value_of_the_player() {
+        let mut control = ResolutionControl::default();
+        control.created(WHOLE, window(Scale::Whole));
+        control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
+        control.forget_device();
+        assert!(!control.refusals.refuses(DOUBLE));
+        control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
+        assert_eq!(control.reverted, Some(WHOLE));
+    }
+
+    #[test]
+    fn the_gpu_is_timed_for_the_stable_rate_even_when_the_resolution_rests() {
+        let mut control = ResolutionControl::default();
+        assert!(!control.needs_gpu());
+        let settings = Settings {
+            limit: FrameLimit::Stable,
+            vsync: VsyncMode::Unlocked,
+            ..Settings::default()
+        };
+        control.hold(settings, false, None);
+        assert!(control.needs_gpu());
+        control.hold(Settings::default(), false, None);
+        assert!(!control.needs_gpu());
+    }
+
+    #[test]
+    fn a_changed_setting_lets_the_resolution_settle_again() {
+        let load = FrameLoad {
+            period_ms: 30.0,
+            cpu_ms: Some(0.5),
+            gpu_ms: Some(28.0),
+            ..FrameLoad::default()
+        };
+        let lowered = |change: Option<DisplayMode>| {
+            let mut control = ResolutionControl {
+                target_ms: Ok(20.0),
+                ..ResolutionControl::default()
+            };
+            control.follow(conditions((640, 480), DisplayMode::Adaptive));
+            let mut frames = 0;
+            while control.auto.scale() == Scale::Whole && frames < 1_000 {
+                if frames == 25 {
+                    let display = change.unwrap_or_default();
+                    control.follow(conditions((640, 480), display));
+                }
+                control.steer(Some(load));
+                frames += 1;
+            }
+            frames
+        };
+        assert_eq!(lowered(Some(DisplayMode::SplitScreen)), lowered(None) + 25);
+    }
+
+    #[test]
+    fn the_time_of_a_scale_is_forgotten_with_its_scene() {
+        let mut costs = ScaleCosts::default();
+        for _ in 0..20 {
+            costs.record(Scale::Whole, [Some(900), None], 4.0);
+        }
+        assert_eq!(costs.ms()[Scale::Whole.index()], Some(4.0));
+        for _ in 0..20 {
+            costs.record(Scale::Whole, [Some(12), None], 1.0);
+        }
+        assert_eq!(costs.ms()[Scale::Whole.index()], Some(1.0));
     }
 
     #[test]
