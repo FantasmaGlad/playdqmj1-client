@@ -344,18 +344,30 @@ impl Settings {
     pub fn cycled(&self, kind: SettingKind, forward: bool) -> SettingChange {
         let changes = kind.changes();
         let last = changes.len() - 1;
-        let current = self.value_id(kind);
-        let index = changes
-            .iter()
-            .position(|change| change.value_id() == current)
-            .unwrap_or(0);
+        let (before, after) = self.place(kind);
         let next = match (forward, kind.wraps()) {
-            (true, true) if index == last => 0,
-            (true, _) => (index + 1).min(last),
-            (false, true) if index == 0 => last,
-            (false, _) => index.saturating_sub(1),
+            (true, true) if after > last => 0,
+            (true, _) => after.min(last),
+            (false, true) if before == 0 => last,
+            (false, _) => before.saturating_sub(1),
         };
         changes[next]
+    }
+
+    fn place(&self, kind: SettingKind) -> (usize, usize) {
+        let current = self.value_id(kind);
+        let mut changes = kind.changes().iter();
+        let listed = changes.position(|change| change.value_id() == current);
+        let between = match kind {
+            _ if listed.is_some() => None,
+            SettingKind::Format => self.format.listed_around(),
+            SettingKind::Limit => Some(self.limit.listed_around()),
+            _ => None,
+        };
+        between.unwrap_or_else(|| {
+            let index = listed.unwrap_or(0);
+            (index, index + 1)
+        })
     }
 
     #[must_use]

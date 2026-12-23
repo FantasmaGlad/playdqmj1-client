@@ -1,6 +1,6 @@
 use playdqmj1_engine::{
-    DisplayMode, PictureFormat, Ratio, ScreenLayout, SettingChange, Settings, ViewportRect, Window,
-    screen_layout,
+    DisplayMode, FrameLimit, PictureFormat, Ratio, ScreenLayout, SettingChange, SettingKind,
+    Settings, ViewportRect, Window, screen_layout,
 };
 
 const DS: (u32, u32) = (256, 192);
@@ -53,6 +53,41 @@ fn a_step_changes_one_term_and_stops_at_the_bounds() {
     assert_eq!(step(0, -1), None);
     assert_eq!(step(1, 0), None);
     assert_eq!(settings.format.id().to_string(), "4:1");
+}
+
+#[test]
+fn a_plain_arrow_goes_to_the_listed_neighbor_of_any_value() -> Result<(), String> {
+    for (id, before, after) in [
+        ("4:3", "window", "3:2"),
+        ("8:6", "window", "3:2"),
+        ("7:5", "4:3", "3:2"),
+        ("17:9", "16:9", "21:9"),
+        ("32:18", "16:10", "21:9"),
+        ("4:1", "32:9", "1:1"),
+        ("7:6", "4:3", "1:1"),
+        ("2:3", "3:4", "9:16"),
+        ("1:3", "9:16", "auto"),
+    ] {
+        let settings = Settings::default().with(SettingChange::Format(format(id)?));
+        let near = |forward| settings.cycled(SettingKind::Format, forward);
+        let near = [false, true].map(|forward| near(forward).value_id().to_string());
+        assert_eq!(near, [before, after], "{id}");
+    }
+    for (id, before, after) in [
+        ("30", "ds", "60"),
+        ("100", "90", "120"),
+        ("130", "120", "144"),
+        ("9999", "2000", "stable"),
+        ("ds", "unlimited", "60"),
+        ("unlimited", "stable", "ds"),
+    ] {
+        let limit = FrameLimit::from_id(id).ok_or(id)?;
+        let settings = Settings::default().with(SettingChange::Limit(limit));
+        let near = |forward| settings.cycled(SettingKind::Limit, forward);
+        let near = [false, true].map(|forward| near(forward).value_id().to_string());
+        assert_eq!(near, [before, after], "{id}");
+    }
+    Ok(())
 }
 
 #[test]

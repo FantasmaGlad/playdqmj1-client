@@ -95,6 +95,18 @@ impl FrameLimit {
         }
     }
 
+    pub(crate) fn listed_around(self) -> (usize, usize) {
+        let order = |limit: Self| match limit {
+            Self::DsNative => 0,
+            Self::Rate(rate) => rate.0,
+            Self::Stable | Self::Unlimited => u16::MAX,
+        };
+        let below = |listed: &Self| order(*listed) < order(self);
+        let after = Self::LISTED.iter().take_while(|listed| below(listed));
+        let after = after.count();
+        (after, after)
+    }
+
     pub fn stepped(self, change: i16) -> Option<Self> {
         let from = match self {
             Self::DsNative => MIN_RATE,

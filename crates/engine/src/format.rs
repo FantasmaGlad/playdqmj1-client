@@ -1,3 +1,4 @@
+use core::cmp::Ordering;
 use core::fmt;
 
 use crate::layout::{DS_SCREEN_HEIGHT, DS_SCREEN_WIDTH};
@@ -49,6 +50,11 @@ impl Ratio {
             (Some(width), Some(height)) => Self::new(width, height),
             _ => None,
         }
+    }
+
+    fn compared(self, other: Self) -> Ordering {
+        let ((wide, tall), (other_wide, other_tall)) = (self.terms(), other.terms());
+        (wide * other_tall).cmp(&(other_wide * tall))
     }
 
     const fn terms(self) -> (u32, u32) {
@@ -105,6 +111,32 @@ impl PictureFormat {
             "window" => Some(Self::Window),
             _ => Ratio::parse(id).map(Self::Fixed),
         }
+    }
+
+    pub(crate) fn listed_around(self) -> Option<(usize, usize)> {
+        let Self::Fixed(ratio) = self else {
+            return None;
+        };
+        let mut listed = Self::LISTED.iter().enumerate();
+        let mut last = 0;
+        let outward = ratio.compared(Ratio::DS);
+        let found = listed.find_map(|(index, listed)| {
+            let Self::Fixed(listed) = listed else {
+                return None;
+            };
+            let side = listed.compared(Ratio::DS);
+            if listed.compared(ratio) == Ordering::Equal {
+                return Some((index, index + 1));
+            }
+            if listed.compared(ratio) == outward && side == outward {
+                return Some((last + 1, index));
+            }
+            if side == outward || side == Ordering::Equal {
+                last = index;
+            }
+            None
+        });
+        Some(found.unwrap_or((last + 1, last + 1)))
     }
 
     pub const fn id(self) -> ValueId {
