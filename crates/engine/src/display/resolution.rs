@@ -642,6 +642,27 @@ mod tests {
     }
 
     #[test]
+    fn the_times_are_forgotten_when_the_display_or_the_quality_changes() {
+        for change in [
+            SettingChange::Display(DisplayMode::SplitScreen),
+            SettingChange::Quality(QualityPreset::High),
+        ] {
+            let mut display = Display::closed(software::CONFIG, &software::atlas());
+            let settings = Settings::default();
+            display.choose_mode(settings, LIMITS);
+            for _ in 0..20 {
+                let costs = &mut display.resolution.costs;
+                costs.record(Some(Scale::Whole), [Some(900), None], 4.0);
+            }
+            let whole = |display: &Display| display.resolution.costs.ms()[Scale::Whole.index()];
+            display.choose_mode(settings, LIMITS);
+            assert_eq!(whole(&display), Some(4.0));
+            display.choose_mode(settings.with(change), LIMITS);
+            assert_eq!(whole(&display), None, "{change:?}");
+        }
+    }
+
+    #[test]
     fn a_lost_device_forgets_its_refusals_and_keeps_the_value_of_the_player() {
         let mut control = ResolutionControl::default();
         control.created(WHOLE, window(Scale::Whole), false);

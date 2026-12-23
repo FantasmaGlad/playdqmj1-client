@@ -348,6 +348,17 @@ fn a_console_picture_refuses_every_resolution_and_shows_its_own_time() {
 }
 
 #[test]
+fn a_console_picture_names_each_setting_that_keeps_it() {
+    let settings = Settings::default()
+        .with(SettingChange::Quality(QualityPreset::Classic))
+        .with(SettingChange::Display(DisplayMode::ClassicDs));
+    let quads = resolutions(settings, &ResolutionReport::default());
+    let shown = text(&quads);
+    assert!(shown.contains("Change Display and Quality"), "{shown}");
+    assert!(!shown.contains("frees it"), "{shown}");
+}
+
+#[test]
 fn a_console_picture_keeps_the_resolution_chosen_for_the_others() {
     let mut ui = Frontend::new(Session::new(0));
     let chosen = Resolution::Fixed(Scale::OneAndHalf);

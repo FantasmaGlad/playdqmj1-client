@@ -92,8 +92,7 @@ impl ConfigDir {
     pub fn lock(&self, name: &str, patience: Duration) -> io::Result<Lock> {
         create_private_dir(&self.0)?;
         let file = File::create(self.file(&format!(".{name}.lock")))?;
-        let missing = acquired(patience, || file.try_lock())?;
-        Ok(Lock { file, missing })
+        Lock::take(file, patience, File::try_lock)
     }
 
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
@@ -114,6 +113,17 @@ impl ConfigDir {
 pub struct Lock {
     file: File,
     pub missing: Option<io::Error>,
+}
+
+impl Lock {
+    fn take(
+        file: File,
+        patience: Duration,
+        attempt: impl Fn(&File) -> Result<(), TryLockError>,
+    ) -> io::Result<Self> {
+        let missing = acquired(patience, || attempt(&file))?;
+        Ok(Self { file, missing })
+    }
 }
 
 impl Drop for Lock {
@@ -276,6 +286,22 @@ mod tests {
             missing.map(|err| err.to_string()).as_deref(),
             Some("no lock service")
         );
+    }
+
+    #[test]
+    fn a_lock_that_the_folder_cannot_give_says_why() -> io::Result<()> {
+        let scratch = Scratch::new("config-no-lock")?;
+        let file = || File::create(scratch.path().join("lock"));
+        let absent = |_: &File| Err(TryLockError::Error(io::Error::other("no lock service")));
+        let lock = Lock::take(file()?, Duration::ZERO, absent)?;
+        let told = lock.missing.as_ref().map(io::Error::to_string);
+        assert_eq!(told.as_deref(), Some("no lock service"));
+        assert!(
+            Lock::take(file()?, Duration::ZERO, |_| Ok(()))?
+                .missing
+                .is_none()
+        );
+        Ok(())
     }
 
     #[test]

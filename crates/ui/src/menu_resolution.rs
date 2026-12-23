@@ -1,5 +1,5 @@
 use playdqmj1_engine::diagnostics::{Words, cause};
-use playdqmj1_engine::{DisplayMode, Resolution, SettingChange, SettingKind};
+use playdqmj1_engine::{DisplayMode, QualityPreset, Resolution, SettingChange, SettingKind};
 
 use crate::figures::Hundredths;
 use crate::menu::MenuView;
@@ -12,12 +12,14 @@ const CONSOLE_NOTE: &str = "Classic keeps console pixels";
 const CONSOLE_LABEL: &str = "Classic";
 const DISPLAY_NOTE: &str = "Another Display frees it";
 const QUALITY_NOTE: &str = "Another Quality frees it";
+const BOTH_NOTE: &str = "Change Display and Quality";
 const SCALE_COLUMNS: usize = "200% ".len();
 const REFUSED_COLUMNS: usize = MARKER_COLUMNS + SCALE_COLUMNS + "n/a (out of memory)".len();
 const _: () = assert!(MENU_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(CONSOLE_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(DISPLAY_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(QUALITY_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(BOTH_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(REFUSED_COLUMNS <= MIN_COLUMNS);
 
 impl Page<'_> {
@@ -39,10 +41,11 @@ impl Page<'_> {
         }
         let note = self.layout.note_line();
         self.print(note, 0, MUTED, format_args!("{CONSOLE_NOTE}"));
-        let way_out = if view.settings.display == DisplayMode::ClassicDs {
-            DISPLAY_NOTE
-        } else {
-            QUALITY_NOTE
+        let is_console = view.settings.display == DisplayMode::ClassicDs;
+        let way_out = match (is_console, view.settings.quality) {
+            (true, QualityPreset::Classic) => BOTH_NOTE,
+            (true, _) => DISPLAY_NOTE,
+            (false, _) => QUALITY_NOTE,
         };
         self.print(note + 1, 0, MUTED, format_args!("{way_out}"));
         self.picture(view);

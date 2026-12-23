@@ -76,4 +76,41 @@ mod tests {
         }
         assert_eq!(costs.ms()[Scale::Whole.index()], Some(1.0));
     }
+
+    #[test]
+    fn the_time_of_a_console_picture_is_forgotten_with_its_scene() {
+        let mut costs = ScaleCosts::default();
+        for _ in 0..20 {
+            costs.record(None, [Some(900), None], 4.0);
+        }
+        assert_eq!(costs.console_ms(), Some(4.0));
+        costs.record(None, [Some(12), None], 1.0);
+        assert_eq!(costs.console_ms(), None);
+    }
+
+    #[test]
+    fn the_first_eight_times_after_a_change_belong_to_the_picture_before() {
+        let mut costs = ScaleCosts::default();
+        let half = Some(Scale::Half);
+        for (scale, triangles, ms) in [
+            (half, 900, 2.0),
+            (Some(Scale::Whole), 900, 4.0),
+            (None, 900, 0.5),
+            (half, 900, 2.0),
+            (half, 12, 1.0),
+        ] {
+            let known = |costs: &ScaleCosts| match scale {
+                Some(scale) => costs.ms()[scale.index()],
+                None => costs.console_ms(),
+            };
+            for _ in 0..8 {
+                costs.record(scale, [Some(triangles), None], 90.0);
+                assert!(known(&costs).is_none_or(|known| known < 3.0), "{scale:?}");
+            }
+            for _ in 0..3 {
+                costs.record(scale, [Some(triangles), None], ms);
+                assert_eq!(known(&costs), Some(ms), "{scale:?}");
+            }
+        }
+    }
 }
