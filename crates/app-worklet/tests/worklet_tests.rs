@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use playdqmj1_audio::prepared::{SequenceParts, Summary};
+use playdqmj1_audio::prepared::{SequenceParts, StreamHead, Summary, WaveFormat};
 use playdqmj1_audio::{
     AudioCommand, AudioQuality, CommandMemory, MeasureGap, OutputState, PlayerReport,
-    PreparedSequence,
+    PreparedSequence, PreparedStream,
 };
 use playdqmj1_worklet::{MAX_FRAMES, WorkletPlayer};
 
@@ -120,6 +120,31 @@ fn a_rebuilt_worklet_plays_the_music_again_without_the_effect_that_ended() -> Re
     let report = send(&effect, &mut memory)?;
     memory.forget_ended(&report);
     assert_eq!(memory.replay().collect::<Vec<_>>(), [theme]);
+    Ok(())
+}
+
+#[test]
+fn the_worklet_frees_the_streams_that_are_over() -> Result<(), String> {
+    let head = StreamHead {
+        stream_id: 0,
+        period: 736,
+        volume: 127,
+        priority: 64,
+        player: 0,
+        format: WaveFormat::Pcm8,
+        voices: [Some(12), None],
+        len: 8,
+        loop_start: Some(0),
+    };
+    let stream = PreparedStream::encode(&head, &[vec![0; 8]]).ok_or("refused stream")?;
+    let (tag, payload) = AudioCommand::PlayStream(Arc::new(stream)).into_parts();
+    let mut player = WorkletPlayer::new(48_000)?;
+    for _ in 0..64 {
+        assert!(player.apply(tag, payload.clone()));
+        player.render(MAX_FRAMES);
+    }
+    let report = PlayerReport::from_words(&player.report());
+    assert_eq!(report.map(|r| r.rejected_commands), Some(0));
     Ok(())
 }
 

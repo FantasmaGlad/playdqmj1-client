@@ -59,6 +59,19 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
 }
 
 #[test]
+fn an_output_rate_is_held_between_the_slowest_and_the_fastest() {
+    for (asked, followed) in [
+        (0, 8_000),
+        (7_999, 8_000),
+        (8_000, 8_000),
+        (192_000, 192_000),
+        (192_001, 192_000),
+    ] {
+        assert_eq!(AudioPlayer::new(asked).sample_rate(), followed, "{asked}");
+    }
+}
+
+#[test]
 fn a_player_without_a_sequence_is_silent_and_accepts_quality() {
     let mut player = AudioPlayer::new(48_000);
     player.apply(AudioCommand::SetQuality(AudioQuality::Classic));

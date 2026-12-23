@@ -2,6 +2,7 @@ mod archive;
 mod driver;
 mod extract;
 mod game;
+mod lifetime;
 mod mixing;
 mod report;
 mod requests;
