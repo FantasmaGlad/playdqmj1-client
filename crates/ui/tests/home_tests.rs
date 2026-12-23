@@ -48,7 +48,12 @@ fn the_home_panel_keeps_its_size_and_holds_its_text_on_every_surface() {
         for stage in stages(&reason) {
             for loaded in [false, true] {
                 let mut painter = Painter::new(FontAtlas::embedded());
-                HomeView { stage, loaded }.draw(&mut painter, &grid);
+                let view = HomeView {
+                    stage,
+                    loaded,
+                    takes_drops: loaded,
+                };
+                view.draw(&mut painter, &grid);
                 for quad in painter.quads() {
                     let [x, y, width, height] = quad.rect.map(i32::from);
                     assert!(x >= panel.x && y >= panel.y, "{size:?} {stage:?}");

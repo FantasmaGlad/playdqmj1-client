@@ -450,3 +450,31 @@ fn a_message_longer_than_the_log_keeps_its_first_lines() {
     assert!(shown.contains("\nnewer word word"), "{shown}");
     assert!(!shown.contains("older"), "{shown}");
 }
+
+#[test]
+fn a_refused_file_is_explained_with_the_panel_and_the_menu_open() {
+    let refusal = "not a regular file (/home/player/game.nds)";
+    for (size, ..) in WINDOWS {
+        let mut ui = Frontend::new(Session::new(0));
+        ui.takes_drops = false;
+        ui.refuse_rom(refusal);
+        ui.key_down(Key::F3);
+        ui.key_up(Key::F3);
+        let timing = FrameTiming {
+            dt_ms: 20.0,
+            cpu_ms: 1.0,
+            acquire_ms: None,
+        };
+        let shown = |ui: &mut Frontend| {
+            ui.begin_frame(timing, size, report);
+            text(ui.overlay()).replace('\n', " ")
+        };
+        let home = shown(&mut ui);
+        assert!(home.matches(refusal).count() >= 1, "{size:?} {home}");
+        assert!(!home.contains("drop the file"), "{size:?} {home}");
+        ui.key_down(Key::Escape);
+        assert!(ui.menu.open);
+        let menu = shown(&mut ui);
+        assert!(menu.contains("> Display"), "{size:?} {menu}");
+    }
+}

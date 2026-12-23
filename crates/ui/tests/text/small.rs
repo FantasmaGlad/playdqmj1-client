@@ -170,20 +170,24 @@ fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
 }
 
 #[test]
-fn the_home_panel_reads_whole_at_240_by_160() {
-    let guide = "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start \
-                 Press Enter or Ctrl+O, or click, or drop the file on this window";
-    for size in [SMALLEST, (320, 240), (1_280, 720)] {
+fn the_home_panel_reads_whole_and_names_the_drop_only_where_it_works() {
+    let start = "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start \
+                 Press Enter or Ctrl+O, or click";
+    let drops = ", or drop the file on this window";
+    let sizes = [SMALLEST, (320, 240), (1_280, 720)];
+    for (size, takes_drops) in sizes.into_iter().flat_map(|s| [(s, true), (s, false)]) {
         let grid = home::layout(size);
         let mut painter = Painter::new(FontAtlas::embedded());
         let view = HomeView {
             stage: RomStage::Refused("this is another game: ABCD"),
             loaded: false,
+            takes_drops,
         };
         view.draw(&mut painter, &grid);
         assert_readable(painter.quads(), grid.panel);
         let shown = text(painter.quads()).replace('\n', " ");
-        assert!(shown.contains(guide), "{size:?} {shown}");
+        assert!(shown.contains(start), "{size:?} {shown}");
+        assert_eq!(shown.contains(drops), takes_drops, "{size:?} {shown}");
         assert!(shown.contains("The file was not opened this is another game: ABCD"));
         assert!(shown.ends_with("Esc settings F3 diagnostics"), "{shown}");
     }

@@ -25,7 +25,7 @@ use crate::audio_out::AudioOutput;
 use crate::clipboard::Clipboard;
 use crate::pacer::Pacer;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
-use crate::window::{main_attributes, remember_geometry, secondary_attributes};
+use crate::window::{is_wayland, main_attributes, remember_geometry, secondary_attributes};
 use storage::Storage;
 
 const TARGET: &str = "native";
@@ -118,6 +118,7 @@ impl NativeApp {
                 .create_window(attributes)
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
+        self.frontend.takes_drops = !is_wayland(event_loop);
         let size = main.inner_size();
         let config = DisplayConfig {
             adapter: AdapterChoice::Fastest,

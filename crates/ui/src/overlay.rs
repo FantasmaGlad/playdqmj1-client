@@ -46,6 +46,7 @@ pub struct OverlayState<'a> {
     pub flags: DebugFlags,
     pub menu: &'a EscMenu,
     pub host: HomeHost,
+    pub takes_drops: bool,
     pub size: (u32, u32),
     pub elapsed_ms: f32,
 }
@@ -126,7 +127,7 @@ impl Overlay {
             self.since_refresh_ms = 0.0;
             self.painter.truncate(0);
             if home {
-                HomeView::of(session).draw(&mut self.painter, &layout.home);
+                HomeView::of(session, state.takes_drops).draw(&mut self.painter, &layout.home);
             }
             if banner {
                 self.draw_banner(session, &layout);

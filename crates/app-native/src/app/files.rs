@@ -9,7 +9,9 @@ use crate::preferences::Preferences;
 use crate::rom_file::{RomEvent, RomFile, RomReader, Ticket};
 
 const PATH_NOT_KEPT: &str = "this ROM will not reopen by itself: its path is not plain text";
-const NOTHING_CHOSEN: &str = "no file chosen; a .nds file can also be dropped on the window";
+const NOTHING_CHOSEN: &str = "no file chosen";
+const NOTHING_CHOSEN_OR_DROPPED: &str =
+    "no file chosen; a .nds file can also be dropped on the window";
 
 impl NativeApp {
     pub(super) fn choose_rom(&mut self) {
@@ -48,10 +50,12 @@ impl NativeApp {
 
     pub(super) fn receive_choice(&mut self, path: Option<PathBuf>) {
         self.choosing = false;
-        match path {
-            Some(path) => self.open_rom(path),
-            None => self.frontend.session.log.push(NOTHING_CHOSEN),
+        if let Some(path) = path {
+            self.open_rom(path);
+            return;
         }
+        let line = nothing_chosen(self.frontend.takes_drops);
+        self.frontend.session.log.push(line);
     }
 
     pub(super) fn open_rom(&mut self, path: PathBuf) {
@@ -73,6 +77,14 @@ impl NativeApp {
             mounted: &mut self.mounted_rom,
         };
         desk.receive(ticket, event);
+    }
+}
+
+const fn nothing_chosen(takes_drops: bool) -> &'static str {
+    if takes_drops {
+        NOTHING_CHOSEN_OR_DROPPED
+    } else {
+        NOTHING_CHOSEN
     }
 }
 

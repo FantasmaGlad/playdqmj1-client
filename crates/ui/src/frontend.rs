@@ -44,6 +44,7 @@ pub struct Frontend {
     pub session: Session,
     pub flags: DebugFlags,
     pub menu: EscMenu,
+    pub takes_drops: bool,
     host: HomeHost,
     chord: F3Chord,
     overlay: Overlay,
@@ -57,6 +58,7 @@ impl Frontend {
             session,
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
+            takes_drops: true,
             host: HomeHost::Client,
             chord: F3Chord::default(),
             overlay: Overlay::new(),
@@ -267,6 +269,7 @@ impl Frontend {
             flags: self.flags,
             menu: &self.menu,
             host: self.host,
+            takes_drops: self.takes_drops,
             size,
             elapsed_ms: self.session.elapsed_ms(),
         };
