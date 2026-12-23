@@ -175,6 +175,24 @@ mod tests {
     }
 
     #[test]
+    fn a_window_drawn_while_it_is_resized_goes_on_after_one_period() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(start);
+        let limited = limited(SHOWN, "50");
+        assert_eq!(pacer.next(start, limited), Next::AskRedraw);
+        let mut now = start;
+        for _ in 0..300 {
+            now += Duration::from_millis(7);
+            assert!(pacer.redraw_signaled(now, false));
+            pacer.started(now);
+            pacer.drawn(true, now);
+        }
+        let due = now + Duration::from_millis(20);
+        assert_eq!(pacer.next(now, limited), Next::Due(due));
+        assert_eq!(pacer.next(due, limited), Next::AskRedraw);
+    }
+
+    #[test]
     fn a_paced_window_asks_for_the_refresh_nearest_to_its_limit() {
         let now = Instant::now();
         let mut pacer = Pacer::new(now);

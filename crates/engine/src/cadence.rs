@@ -117,14 +117,17 @@ impl FrameLimit {
 pub struct Cadence {
     period: Option<Duration>,
     due: Option<Duration>,
+    lead: Duration,
 }
 
 impl Cadence {
     pub fn wait(&mut self, limit: FrameLimit, now: Duration, lead: Duration) -> Option<Duration> {
         let period = limit.period();
         if period != self.period {
-            *self = Self { period, due: None };
+            self.period = period;
+            self.due = None;
         }
+        self.lead = lead;
         let start = self.due?.saturating_sub(lead);
         (now < start).then_some(start)
     }
@@ -133,7 +136,8 @@ impl Cadence {
         let Some(period) = self.period else {
             return;
         };
-        let next = self.due.map(|due| due + period);
+        let latest = now + period + self.lead;
+        let next = self.due.map(|due| (due + period).min(latest));
         self.due = Some(next.filter(|next| *next > now).unwrap_or(now + period));
     }
 }

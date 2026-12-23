@@ -108,6 +108,22 @@ fn a_late_picture_is_not_followed_by_a_burst() -> Result<(), String> {
 }
 
 #[test]
+fn pictures_the_system_asks_for_never_push_the_next_one_past_a_period() -> Result<(), String> {
+    let limit = limit("50")?;
+    let ms = Duration::from_millis;
+    for lead in [ms(0), ms(8)] {
+        let mut cadence = Cadence::default();
+        assert_eq!(cadence.wait(limit, ms(0), lead), None);
+        for now in (0..2_000).step_by(7) {
+            cadence.drawn(ms(now));
+            let next = cadence.wait(limit, ms(now), lead);
+            assert!(next.is_some_and(|next| next <= ms(now + 20)), "{next:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn the_ds_limit_shows_the_state_of_the_console_and_the_others_interpolate() -> Result<(), String> {
     let mut session = Session::new(0);
     session.advance(0.0, 0.0);
