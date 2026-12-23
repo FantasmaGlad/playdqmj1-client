@@ -1,6 +1,6 @@
 use playdqmj1_engine::diagnostics::{
     AudioRates, AudioStats, DebugSnapshot, EventLog, FpsStats, GpuMemoryStats, GpuReport, History,
-    Metric, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
+    Metric, ModelStats, OutputReport, OutputState, RomStats, SurfaceStats, SynthesisLoad,
 };
 use playdqmj1_engine::{FrameRate, Key, PlatformReport, RenderedFrame, Scale, Session};
 use playdqmj1_gfx::SurfaceCounters;
@@ -327,4 +327,126 @@ fn a_graph_names_a_time_the_clock_did_not_see() {
         "{shown}"
     );
     assert!(shown.contains("GPU <0.01 max <0.01"), "{shown}");
+}
+
+fn full() -> DebugSnapshot {
+    let mut snapshot = Session::new(0).snapshot(report());
+    snapshot.fps = Ok(FpsStats {
+        mean: Ok(9_999.0),
+        instant: Ok(9_999.0),
+        min: 9_999.0,
+        one_percent_low: None,
+        point_one_percent_low: None,
+        median_ms: 16.6,
+        jitter_ms: Err("below_clock_resolution"),
+        samples: 1_000,
+    });
+    snapshot.platform.gpu = Some(GpuReport {
+        backend: String::from("vulkan"),
+        adapter: String::from("AMD Radeon 780M Graphics (RADV PHOENIX)"),
+        gpu_ms: None,
+        timing: "timestamp_query",
+        memory: GpuMemoryStats {
+            textures: 999,
+            allocated_bytes: 999 << 20,
+        },
+        counters: SurfaceCounters::default(),
+    });
+    snapshot.platform.surface = Some(SurfaceStats {
+        width: 3_840,
+        height: 2_160,
+        dpi_scale: 1.25,
+    });
+    snapshot.rom = Ok(RomStats {
+        sha256_prefix: Ok(String::from("9c6295eb")),
+        files: 3_845,
+        indexed_files: 1_069,
+        rejected_blobs: Ok(0),
+    });
+    snapshot.model = Ok(ModelStats {
+        path: String::from("data/Field/map/i002/i002a.nsbmd"),
+        triangles: 1_900,
+        textures: 24,
+        camera_target: [0.0; 3],
+        textures_missing: 0,
+        textures_failed: 0,
+        ignored_commands: 0,
+    });
+    snapshot.audio = Ok(AudioStats {
+        sseq_id: Ok(53),
+        sbnk_id: Ok(20),
+        active_channels: 14,
+        sample_rate: 48_000,
+        output_underruns: Ok(0),
+        interpolation: "windowed_sinc",
+        pan_law: "linear",
+        modulation: true,
+        rejected_waves: 0,
+        rejected_instruments: 0,
+        missed_notes: 0,
+        missing_waves: 0,
+        lost_notes: 0,
+        stolen_voices: 0,
+        sequence_players: 7,
+        stream_players: 2,
+    });
+    snapshot
+}
+
+const WINDOWS: [((u32, u32), i32, usize); 9] = [
+    ((320, 240), 1, 0),
+    ((640, 480), 1, 1),
+    ((800, 600), 1, 3),
+    ((1_280, 720), 1, 5),
+    ((1_366, 768), 1, 5),
+    ((1_920, 1_080), 2, 5),
+    ((2_560, 1_440), 2, 5),
+    ((3_440, 1_440), 2, 5),
+    ((3_840, 2_160), 4, 5),
+];
+
+fn shown_in((size, scale): ((u32, u32), i32), log: &EventLog) -> (ChartsLayout, String) {
+    let layout = ChartsLayout::for_surface(size, scale);
+    let mut painter = Painter::new(FontAtlas::embedded());
+    painter.scale = scale;
+    let space = (layout.width, layout.top);
+    draw_panel(&mut painter, &mut String::new(), &full(), log, space);
+    for quad in painter.quads() {
+        let [_, y, _, height] = quad.rect.map(i32::from);
+        assert!(y >= 0 && y + height <= layout.top, "{size:?} {quad:?}");
+    }
+    (layout, text(painter.quads()))
+}
+
+#[test]
+fn the_log_and_the_losses_are_read_above_the_graphs_in_every_window() {
+    let mut log = EventLog::default();
+    for index in 0..9 {
+        log.push(format!("event {index}"));
+    }
+    let failure = "settings.conf not saved: no room left on the disk of this machine, \
+                   and the folder is /home/player/.config/playdqmj1";
+    log.push(failure);
+    for (size, scale, graphs) in WINDOWS {
+        let (layout, shown) = shown_in((size, scale), &log);
+        assert_eq!(layout.charts().len(), graphs, "{size:?}");
+        let whole = shown.replace('\n', " ");
+        for expected in ["F3+P graphs", "Refused blobs 0", "stolen voices 0", failure] {
+            assert!(whole.contains(expected), "{size:?} {expected}: {shown}");
+        }
+        assert!(!whole.contains("event 4"), "{size:?} {shown}");
+        let is_cut = whole.contains("more lines in a larger window");
+        assert_eq!(is_cut, size.0 == 320, "{size:?} {shown}");
+        assert_eq!(whole.contains("Seq 53"), !is_cut, "{size:?} {shown}");
+    }
+}
+
+#[test]
+fn a_message_longer_than_the_log_keeps_its_first_lines() {
+    let mut log = EventLog::default();
+    log.push("older");
+    log.push(format!("newer {}", "word ".repeat(400)));
+    let (_, shown) = shown_in(((1_920, 1_080), 2), &log);
+    assert!(shown.contains("\nnewer word word"), "{shown}");
+    assert!(!shown.contains("older"), "{shown}");
 }

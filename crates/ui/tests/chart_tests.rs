@@ -96,7 +96,7 @@ fn charts_stay_inside_every_surface_and_have_a_bounded_cost() {
         let quads = drawn(&noise, &layout);
         assert!(quads.iter().all(|quad| inside(quad, surface)), "{size:?}");
         assert!(quads.len() < 5_000, "{size:?} {}", quads.len());
-        for chart in layout.charts {
+        for chart in layout.charts() {
             assert!(chart.plot.width > 50 && chart.plot.height >= 40);
         }
     }
@@ -107,8 +107,9 @@ fn surfaces_too_small_for_the_charts_are_drawn_without_a_panic() {
     let flat = history(30, |_| 1.0);
     for size in [(1, 1), (16, 9), (90, 2_000), (4_000, 40)] {
         for scale in [1, 3] {
-            let quads = drawn(&flat, &ChartsLayout::for_surface(size, scale));
-            assert_ne!(quads.len(), 0, "{size:?}");
+            let layout = ChartsLayout::for_surface(size, scale);
+            let quads = drawn(&flat, &layout);
+            assert_eq!(quads.is_empty(), layout.charts().is_empty(), "{size:?}");
         }
     }
 }
@@ -116,7 +117,7 @@ fn surfaces_too_small_for_the_charts_are_drawn_without_a_panic() {
 #[test]
 fn one_slow_frame_reaches_its_height_and_a_pause_leaves_a_hole() {
     let layout = ChartsLayout::for_surface((1280, 720), 1);
-    let plot = layout.charts[0].plot;
+    let plot = layout.charts()[0].plot;
     let spike = history(600, |frame| if frame == 300 { 40.0 } else { 1.0 });
     let highest = strokes(&drawn(&spike, &layout), plot, SERIES[1])
         .iter()
@@ -173,7 +174,7 @@ fn chart_inks_keep_their_contrast_over_any_scene() {
 #[test]
 fn a_value_over_its_limit_is_drawn_thicker() {
     let layout = ChartsLayout::for_surface((1280, 720), 1);
-    let plot = layout.charts[0].plot;
+    let plot = layout.charts()[0].plot;
     let height = |value: f32| {
         let lines = strokes(&drawn(&history(600, |_| value), &layout), plot, SERIES[1]);
         lines.iter().map(|[.., height]| *height).max()
@@ -188,7 +189,7 @@ fn a_series_without_a_source_draws_its_frame_and_no_curve() {
     let mut silent = history(600, |_| 1.0);
     silent.record(Metric::AudioLoad, Err("no audio report"));
     let quads = drawn(&silent, &layout);
-    let plot = layout.charts[1].plot;
+    let plot = layout.charts()[1].plot;
     assert_eq!(strokes(&quads, plot, SERIES[0]).len(), 0);
     let glyphs = quads
         .iter()

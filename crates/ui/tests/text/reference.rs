@@ -37,7 +37,7 @@ fn title(ui: &Frontend) -> String {
 }
 
 fn stroke_heights(ui: &Frontend) -> Vec<i32> {
-    let plot = ChartsLayout::for_surface(SURFACE, 1).charts[0].plot;
+    let plot = ChartsLayout::for_surface(SURFACE, 1).charts()[0].plot;
     let inside = |y: i32| (plot.y..plot.y + plot.height).contains(&y);
     let quads = ui.overlay().iter().filter(|quad| quad.color == SERIES[0]);
     quads

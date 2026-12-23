@@ -43,6 +43,10 @@ impl<'a> TextFlow<'a> {
         }
     }
 
+    pub const fn needed(&self) -> usize {
+        self.lines
+    }
+
     pub const fn line(&mut self) -> &mut Self {
         self.lines += 1;
         self.column = 0;
