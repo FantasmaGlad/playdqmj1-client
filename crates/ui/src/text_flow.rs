@@ -90,6 +90,7 @@ pub fn first_line(text: &str, columns: usize) -> &str {
 
 pub fn wrapped(text: &str, columns: usize) -> impl Iterator<Item = &str> {
     let mut rest = text.trim();
+    let columns = columns.max(1);
     core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;

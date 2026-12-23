@@ -183,8 +183,11 @@ fn an_outdated_surface_is_configured_again_in_the_same_frame() -> Result<(), Str
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_window_without_area_is_not_drawn() -> Result<(), String> {
     let (mut display, session, _screens) = dual_window()?;
+    display.acquire(FRAME_MS);
+    assert!(display.has_frame());
     display.resize(Window::Main, 0, 0);
     display.resize(Window::Secondary, 0, 24);
+    assert!(!display.has_frame());
     display.acquire(FRAME_MS);
     let stats = draw(&mut display, &session);
     assert_eq!(stats.overlay_triangles, None);

@@ -113,7 +113,8 @@ impl Overlay {
         if !open {
             forget_platform(session);
         }
-        if !open && !banner && !home {
+        let is_empty = state.size.0 == 0 || state.size.1 == 0;
+        if is_empty || !(open || banner || home) {
             self.painter.truncate(0);
             self.stale = true;
             return;

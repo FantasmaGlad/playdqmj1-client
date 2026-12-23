@@ -183,8 +183,8 @@ impl PlayDqmj1Session {
     }
 
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        self.width = width;
+        self.height = height;
         let dpi_scale = dpi_scale.max(0.5);
         if dpi_scale.to_bits() != self.dpi_scale.to_bits() {
             self.redraws.forget_screen();
@@ -197,7 +197,7 @@ impl PlayDqmj1Session {
 
     pub fn resize_secondary(&mut self, width: u32, height: u32) {
         if let Some(display) = self.display.as_mut() {
-            display.resize(Window::Secondary, width.max(1), height.max(1));
+            display.resize(Window::Secondary, width, height);
         }
     }
 

@@ -442,6 +442,39 @@ fn the_log_and_the_losses_are_read_above_the_graphs_in_every_window() {
 }
 
 #[test]
+fn the_panel_ends_in_the_narrowest_windows_and_an_empty_one_has_none() {
+    let mut log = EventLog::default();
+    log.push("audio thread stopped");
+    for width in [0, 1, 19, 20, 27] {
+        let mut painter = Painter::new(FontAtlas::embedded());
+        let space = (width, 240);
+        draw_panel(&mut painter, &mut String::new(), &full(), &log, space);
+        assert_ne!(painter.quads().len(), 0, "{width}");
+    }
+    let mut ui = Frontend::new(Session::new(0));
+    ui.session.log.push("audio thread stopped");
+    ui.flags.visible = true;
+    ui.key_down(Key::Escape);
+    let timing = FrameTiming {
+        dt_ms: 20.0,
+        cpu_ms: 1.0,
+        acquire_ms: None,
+    };
+    for (size, is_drawn) in [
+        ((1, 1), true),
+        ((0, 240), false),
+        ((19, 1), true),
+        ((320, 0), false),
+        ((1, 19), true),
+        ((0, 0), false),
+        ((19, 240), true),
+    ] {
+        ui.begin_frame(timing, size, report);
+        assert_eq!(ui.overlay().is_empty(), !is_drawn, "{size:?}");
+    }
+}
+
+#[test]
 fn a_message_longer_than_the_log_keeps_its_first_lines() {
     let mut log = EventLog::default();
     log.push("older");

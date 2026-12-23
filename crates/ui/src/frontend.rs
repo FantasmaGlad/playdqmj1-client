@@ -215,7 +215,7 @@ impl Frontend {
         };
         let presented = display.present_wait_ms().ok_or(cause::NO_FRAME);
         self.session.present_wait_ms = presented.and_then(measured_ms);
-        let size = display.size(Window::Main).unwrap_or((1, 1));
+        let size = display.size(Window::Main).unwrap_or_default();
         self.begin_frame(timing, size, || platform(display));
         display.measure_gpu(self.flags.visible || self.menu.open);
         display.pace(Pace {

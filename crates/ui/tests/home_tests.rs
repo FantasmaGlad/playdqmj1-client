@@ -116,6 +116,8 @@ fn long_reasons_wrap_between_words_and_split_only_what_cannot_fit() {
     assert_eq!(lines("one two three", 7), ["one two", "three"]);
     assert_eq!(lines("one two three", 6), ["one", "two", "three"]);
     assert_eq!(lines("abcdefgh ij", 5), ["abcde", "fgh", "ij"]);
+    let narrowest: Vec<&str> = wrapped("one", 0).take(4).collect();
+    assert_eq!(narrowest, ["o", "n", "e"]);
     assert_eq!(
         lines("\u{e9}\u{e9}\u{e9} \u{e9}", 3),
         ["\u{e9}\u{e9}\u{e9}", "\u{e9}"]
