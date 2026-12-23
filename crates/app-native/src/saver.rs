@@ -12,12 +12,14 @@ use crate::message::report;
 pub const PACE: Pace = Pace {
     quiet: Duration::from_secs(1),
     retry: Duration::from_secs(5),
+    lock: Duration::from_secs(1),
 };
 
 #[derive(Debug, Clone, Copy)]
 pub struct Pace {
     quiet: Duration,
     retry: Duration,
+    pub lock: Duration,
 }
 
 #[derive(Debug)]
@@ -43,6 +45,7 @@ impl Saver {
             pace,
             texts,
             report,
+            unlocked: false,
         };
         let thread = thread::Builder::new()
             .name(String::from("settings writer"))
@@ -85,6 +88,7 @@ struct Writer {
     pace: Pace,
     texts: Receiver<String>,
     report: Sender<String>,
+    unlocked: bool,
 }
 
 impl Writer {
@@ -120,8 +124,9 @@ impl Writer {
         Some(format!("{} not saved: {err}", path.display()))
     }
 
-    fn merge(&self, text: &str) -> io::Result<()> {
-        let _lock = self.dir.lock(self.name)?;
+    fn merge(&mut self, text: &str) -> io::Result<()> {
+        let lock = self.dir.lock(self.name, self.pace.lock)?;
+        self.tell_missing(lock.missing.as_ref());
         let found = self.dir.read(self.name, MAX_PREFERENCES_BYTES)?;
         let text = match found {
             Some(found) => merged(&found, &self.known, text),
@@ -130,6 +135,17 @@ impl Writer {
         self.dir.write(self.name, &text)?;
         Ok(())
     }
+
+    fn tell_missing(&mut self, lock: Option<&io::Error>) {
+        let was_unlocked = core::mem::replace(&mut self.unlocked, lock.is_some());
+        if let Some(err) = lock.filter(|_| !was_unlocked) {
+            drop(self.report.send(unlocked(self.name, err)));
+        }
+    }
+}
+
+pub fn unlocked(name: &str, err: &io::Error) -> String {
+    format!("{name} is written without a lock: {err}")
 }
 
 fn next(texts: &Receiver<String>, pace: Pace, unsaved: Option<String>) -> (Option<String>, bool) {
@@ -153,6 +169,7 @@ fn next(texts: &Receiver<String>, pace: Pace, unsaved: Option<String>) -> (Optio
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::time::Instant;
 
     use super::*;
@@ -162,8 +179,84 @@ mod tests {
     const ONLY_ON_EXIT: Pace = Pace {
         quiet: HOUR,
         retry: HOUR,
+        lock: PATIENCE,
     };
     const PATIENCE: Duration = Duration::from_secs(30);
+
+    fn writer(dir: ConfigDir, known: &str, lock: Duration) -> (Writer, Receiver<String>) {
+        let (report, failures) = mpsc::channel();
+        let writer = Writer {
+            dir,
+            name: "s.conf",
+            known: String::from(known),
+            pace: Pace {
+                lock,
+                ..ONLY_ON_EXIT
+            },
+            texts: mpsc::channel().1,
+            report,
+            unlocked: false,
+        };
+        (writer, failures)
+    }
+
+    #[test]
+    fn settings_another_program_locks_are_left_alone_and_the_app_still_closes() -> io::Result<()> {
+        let scratch = Scratch::new("saver-locked")?;
+        let dir = ConfigDir::at(scratch.path());
+        dir.write("s.conf", "volume=5\n")?;
+        let held = dir.lock("s.conf", Duration::ZERO)?;
+        assert!(held.missing.is_none(), "{held:?}");
+        let pace = Pace {
+            lock: Duration::ZERO,
+            ..ONLY_ON_EXIT
+        };
+        let known = String::from("volume=5\n");
+        let mut saver = Saver::start(dir.clone(), "s.conf", known, pace)?;
+        saver.save(String::from("volume=0\n"));
+        let failure = saver.close().unwrap_or_default();
+        assert!(
+            failure.ends_with("not saved: another PlayDQMJ1 holds them"),
+            "{failure}"
+        );
+        assert_eq!(dir.read("s.conf", 64)?.as_deref(), Some("volume=5\n"));
+        drop(held);
+        let (mut writer, failures) = writer(dir.clone(), "volume=5\n", Duration::ZERO);
+        assert_eq!(writer.write("volume=0\n"), None);
+        assert_eq!(dir.read("s.conf", 64)?.as_deref(), Some("volume=0\n"));
+        assert_eq!(failures.try_iter().count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_already_written_never_replaces_a_later_one_of_another_app() -> io::Result<()> {
+        let scratch = Scratch::new("saver-known")?;
+        let dir = ConfigDir::at(scratch.path());
+        let known = "volume=5\nvsync=on\n";
+        dir.write("s.conf", known)?;
+        let (mut writer, _failures) = writer(dir.clone(), known, PATIENCE);
+        assert_eq!(writer.write("volume=0\nvsync=on\n"), None);
+        dir.write("s.conf", "volume=9\nvsync=on\n")?;
+        assert_eq!(writer.write("volume=0\nvsync=off\n"), None);
+        let text = dir.read("s.conf", 64)?;
+        assert_eq!(text.as_deref(), Some("volume=9\nvsync=off\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_lock_is_told_once_while_it_lasts() {
+        let (mut writer, told) = writer(ConfigDir::at(Path::new("/")), "", PATIENCE);
+        let missing = io::Error::other("no lock service");
+        for (lock, lines) in [
+            (Some(&missing), 1),
+            (Some(&missing), 0),
+            (None, 0),
+            (Some(&missing), 1),
+        ] {
+            writer.tell_missing(lock);
+            assert_eq!(told.try_iter().count(), lines);
+        }
+    }
 
     #[test]
     fn close_changes_are_grouped_and_the_last_one_is_written_on_exit() -> io::Result<()> {
@@ -201,6 +294,7 @@ mod tests {
         let pace = Pace {
             quiet: Duration::ZERO,
             retry: Duration::from_millis(1),
+            lock: PATIENCE,
         };
         let mut saver = Saver::start(dir.clone(), "s.conf", String::new(), pace)?;
         saver.save(String::from("volume=1\n"));
@@ -226,6 +320,7 @@ mod tests {
         let pace = Pace {
             quiet: Duration::ZERO,
             retry: HOUR,
+            lock: PATIENCE,
         };
         for repaired in [true, false] {
             fs::write(&blocked, "")?;
@@ -248,15 +343,7 @@ mod tests {
     fn a_failure_is_told_once_while_it_lasts_and_again_after_a_success() -> io::Result<()> {
         let scratch = Scratch::new("saver-once")?;
         let blocked = scratch.path().join("folder");
-        let (report, failures) = mpsc::channel();
-        let mut writer = Writer {
-            dir: ConfigDir::at(&blocked),
-            name: "s.conf",
-            known: String::new(),
-            pace: ONLY_ON_EXIT,
-            texts: mpsc::channel().1,
-            report,
-        };
+        let (mut writer, failures) = writer(ConfigDir::at(&blocked), "", PATIENCE);
         let mut failure = None;
         for (is_blocked, told) in [(true, 1), (true, 0), (false, 0), (true, 1)] {
             if is_blocked && !blocked.is_file() {

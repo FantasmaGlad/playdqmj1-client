@@ -1,9 +1,11 @@
+use std::io;
+
 use playdqmj1_engine::Session;
 use playdqmj1_engine::session::MAX_PREFERENCES_BYTES;
 
 use crate::config_dir::ConfigDir;
 use crate::preferences::Preferences;
-use crate::saver::{PACE, Saver};
+use crate::saver::{PACE, Saver, unlocked};
 
 const SETTINGS_FILE: &str = "settings.conf";
 
@@ -28,13 +30,8 @@ impl Storage {
 
     fn open_in(dir: ConfigDir, session: &mut Session) -> Self {
         let (text, writable) = match dir.read(SETTINGS_FILE, MAX_PREFERENCES_BYTES) {
-            Ok(text) => (text.unwrap_or_default(), true),
-            Err(err) => {
-                let path = dir.file(SETTINGS_FILE);
-                let line = format!("saved settings ignored: {err} ({})", path.display());
-                session.log.push(line);
-                (String::new(), set_aside(&dir, session))
-            }
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => recovered(&dir, session),
+            read => (text_of(&dir, read, session), true),
         };
         let preferences = Preferences::restore(&text, session);
         let mut storage = Self::unsaved(preferences, Some(dir.clone()), session);
@@ -56,8 +53,10 @@ impl Storage {
         }
     }
 
-    pub(super) fn finish(mut self) -> Option<String> {
-        self.saver.as_mut()?.close()
+    pub(super) fn finish(mut self, before: Option<String>) -> Option<String> {
+        let unsaved = self.saver.as_mut().and_then(Saver::close);
+        let failures = before.into_iter().chain(unsaved);
+        failures.reduce(|one, other| format!("{one}\n{other}"))
     }
 
     pub(super) fn save_changes(&mut self, session: &mut Session) -> bool {
@@ -75,6 +74,34 @@ impl Storage {
         }
         is_changed
     }
+}
+
+fn text_of(dir: &ConfigDir, read: io::Result<Option<String>>, session: &mut Session) -> String {
+    let text = read.unwrap_or_else(|err| {
+        let path = dir.file(SETTINGS_FILE);
+        let line = format!("saved settings ignored: {err} ({})", path.display());
+        session.log.push(line);
+        None
+    });
+    text.unwrap_or_default()
+}
+
+fn recovered(dir: &ConfigDir, session: &mut Session) -> (String, bool) {
+    let lock = match dir.lock(SETTINGS_FILE, PACE.lock) {
+        Ok(lock) => lock,
+        Err(err) => {
+            session.log.push(format!("settings not kept: {err}"));
+            return (String::new(), false);
+        }
+    };
+    if let Some(err) = lock.missing.as_ref() {
+        session.log.push(unlocked(SETTINGS_FILE, err));
+    }
+    let read = dir.read(SETTINGS_FILE, MAX_PREFERENCES_BYTES);
+    let is_refused = |err: &io::Error| err.kind() == io::ErrorKind::InvalidData;
+    let refused = read.as_ref().is_err_and(is_refused);
+    let text = text_of(dir, read, session);
+    (text, !refused || set_aside(dir, session))
 }
 
 fn set_aside(dir: &ConfigDir, session: &mut Session) -> bool {
@@ -166,6 +193,44 @@ mod tests {
     }
 
     #[test]
+    fn the_second_of_two_apps_that_refuse_a_file_keeps_its_own_settings() -> io::Result<()> {
+        let scratch = Scratch::new("storage-both")?;
+        let dir = ConfigDir::at(scratch.path());
+        fs::write(dir.file(SETTINGS_FILE), REFUSED)?;
+        let first = mute_and_close(&dir);
+        let mut second = Session::new(1);
+        let (text, writable) = recovered(&dir, &mut second);
+        assert!(writable && second.log.is_empty(), "{:?}", second.log);
+        Preferences::restore(&text, &mut second);
+        assert_eq!(second.settings(), first.settings());
+        assert!(!dir.file("settings.conf.refused.2").exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_now_stays_in_place_and_keeps_its_settings() -> io::Result<()> {
+        let scratch = Scratch::new("storage-unread")?;
+        let dir = ConfigDir::at(scratch.path());
+        let file = dir.file(SETTINGS_FILE);
+        std::os::unix::fs::symlink(&file, &file)?;
+        let mut session = Session::new(0);
+        let mut storage = Storage::open_in(dir.clone(), &mut session);
+        let line = session.log.lines().next().unwrap_or_default();
+        assert!(line.starts_with("saved settings ignored: "), "{line}");
+        assert_eq!(session.log.len(), 1);
+        fs::remove_file(&file)?;
+        fs::write(&file, "quality_preset=high\n")?;
+        session.apply(SettingChange::Volume(MasterVolume::MUTE));
+        storage.save_changes(&mut session);
+        assert_eq!(storage.finish(None), None);
+        let kept = *reopened(&dir).settings();
+        assert_eq!(kept.quality, QualityPreset::High);
+        assert_eq!(kept.volume, MasterVolume::MUTE);
+        Ok(())
+    }
+
+    #[test]
     fn a_change_is_sent_once_and_nothing_is_sent_without_one() -> io::Result<()> {
         let scratch = Scratch::new("storage-once")?;
         let mut session = Session::new(0);
@@ -175,7 +240,7 @@ mod tests {
         session.apply(SettingChange::Volume(MasterVolume::MUTE));
         assert!(storage.save_changes(&mut session));
         assert!(!storage.save_changes(&mut session));
-        assert_eq!(storage.finish(), None);
+        assert_eq!(storage.finish(None), None);
         Ok(())
     }
 
@@ -188,7 +253,9 @@ mod tests {
         fs::write(&folder, "")?;
         session.apply(SettingChange::Volume(MasterVolume::MUTE));
         storage.save_changes(&mut session);
-        let failure = storage.finish().unwrap_or_default();
+        let failure = storage.finish(Some(String::from("no window")));
+        let failure = failure.unwrap_or_default();
+        assert!(failure.starts_with("no window\n"), "{failure}");
         assert!(failure.contains("settings.conf not saved: "), "{failure}");
         Ok(())
     }

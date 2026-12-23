@@ -108,11 +108,7 @@ impl NativeApp {
     }
 
     pub fn into_failure(self) -> Option<String> {
-        let failures = [self.failed, self.storage.finish()];
-        failures
-            .into_iter()
-            .flatten()
-            .reduce(|one, other| format!("{one}\n{other}"))
+        self.storage.finish(self.failed)
     }
 
     fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
