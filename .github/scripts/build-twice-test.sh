@@ -54,6 +54,50 @@ check_differences() {
   refuses "difference: an absent file" "second.exe: No such file" "${run[@]}"
 }
 
+create_disk_tools() {
+  mkdir "$work/disk" "$work/image"
+  echo client > "$work/image/client"
+  ln -s /Applications "$work/image/Applications"
+  cat > "$work/disk/hdiutil" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = attach ]; then
+  exec cp -R "${*: -1}/." "${*: -2:1}/"
+fi
+echo detach >> "$ATTEMPTS"
+[ "$(wc -l < "$ATTEMPTS")" -gt "${BUSY:-0}" ] || exit 16
+find "${*: -1}" -mindepth 1 -delete
+STUB
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ -z "${NO_MODE:-}" ] || exit 1\necho mode\n' > "$work/disk/stat"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ -z "${NO_SUM:-}" ] || exit 1\nsha256sum\n' > "$work/disk/shasum"
+  printf '#!/bin/sh\n' > "$work/disk/sleep"
+  chmod +x "$work/disk"/*
+}
+
+check_disk_images() {
+  local tools=(env "PATH=$work/disk:$PATH" "ATTEMPTS=$work/detached" "TMPDIR=$work/points")
+  local run=("$scripts/dmg-contents.sh" "$work/image") sum
+  create_disk_tools
+  mkdir "$work/points"
+  sum=$(sha256sum < "$work/image/client")
+  accepts_with "image: a file and its checksum" "mode ./client $sum" "${tools[@]}" "${run[@]}"
+  accepts_with "image: a link and its destination" "mode ./Applications -> /Applications" "${tools[@]}" "${run[@]}"
+  refuses "image: a checksum that fails" "image cannot be read" "${tools[@]}" NO_SUM=1 "${run[@]}"
+  refuses "image: a mode that fails" "image cannot be read" "${tools[@]}" NO_MODE=1 "${run[@]}"
+  refuses "image: an absent image" "absent cannot be mounted" "${tools[@]}" "${run[0]}" "$work/absent"
+  accepts "image: nothing stays mounted" rmdir "$work/points"
+  mkdir -p "$work/points"
+  rm "$work/detached"
+  accepts_with "image: a volume that is busy twice" "mode ./client $sum" "${tools[@]}" BUSY=2 "${run[@]}"
+  accepts_with "image: the attempts to detach it" 3 grep -c detach "$work/detached"
+  rm "$work/detached"
+  accepts_with "image: a volume that stays busy has its own code" "code 3" \
+    bash -c '"$@" || echo "code $?"' bash "${tools[@]}" BUSY=99 "${run[@]}"
+  accepts_with "image: the attempts end" 5 grep -c detach "$work/detached"
+  refuses "image: a volume that stays busy" "image stays mounted on $work/points" "${tools[@]}" BUSY=99 "${run[@]}"
+}
+
 create_repository() {
   local repository="$work/repository/.github/scripts"
   rm -rf "$work/repository"
@@ -109,5 +153,6 @@ check_builds() {
 }
 
 check_differences
+check_disk_images
 check_builds
 [ "$failures" -eq 0 ]
