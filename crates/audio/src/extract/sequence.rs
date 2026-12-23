@@ -78,8 +78,9 @@ impl SequenceExtraction {
             needed: Vec::new(),
             next: 0,
         };
-        if let Some(Some(bank)) = index.banks().get(usize::from(info.bank_id)) {
-            extraction.add_bank(&files, bank);
+        match index.banks().get(usize::from(info.bank_id)) {
+            Some(Some(bank)) => extraction.add_bank(&files, bank),
+            _ => extraction.parts.summary.rejected_instruments += 1,
         }
         Ok(extraction)
     }

@@ -9,7 +9,7 @@ use playdqmj1_core::formats::audio::SdatIndex;
 
 use crate::archive::{Patch, Place, Wave, pack, sbnk, sdat, sdat_with_bank, sseq, swar};
 use crate::{
-    ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
+    ADPCM, BASE_KEY, NOISE_KIND, PCM8, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
     held_note, patch, render,
 };
 
@@ -118,6 +118,47 @@ fn unusable_waves_and_unknown_sequences_are_reported() -> Result<(), ExtractErro
     }
     assert_eq!(index(4), None);
     assert_eq!(extract(&archive, 1), Err(ExtractError::UnknownSequence(1)));
+    Ok(())
+}
+
+#[test]
+fn a_sequence_without_its_bank_is_reported() -> Result<(), ExtractError> {
+    let reported = |has_bank| {
+        let place = Place {
+            has_bank,
+            ..Place::default()
+        };
+        extract(&placed(place), 0).map(|sequence| sequence.rejected_instruments())
+    };
+    assert_eq!((reported(true)?, reported(false)?), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn a_wave_that_loops_from_its_end_is_reported() -> Result<(), ExtractError> {
+    for encoding in [PCM8, PCM16, ADPCM] {
+        for (length, rejected) in [(0, 1), (4, 0)] {
+            let waves = [wave(encoding, 4, vec![0; 16 + length])];
+            let sequence = extract(&sdat(&held_note(BASE_KEY), &[playing(0)], &waves), 0)?;
+            assert_eq!(sequence.rejected_waves(), rejected, "{encoding} {length}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_payload_whose_wave_loops_from_its_end_is_refused() -> Result<(), ExtractError> {
+    const LENGTH_AT: usize = 32 + 4 + 12 + 8;
+    let waves = [pcm16(&[1, 2, 3, 4])];
+    let sequence = extract(&sdat(&held_note(BASE_KEY), &[playing(0)], &waves), 0)?;
+    let bytes = sequence.into_bytes();
+    for (length, loop_start, accepted) in [(1, 1, true), (2, 0, true), (0, 2, false)] {
+        let mut looped = bytes.clone();
+        looped[LENGTH_AT] = length;
+        looped[LENGTH_AT + 4] = loop_start;
+        let sequence = PreparedSequence::from_bytes(looped);
+        assert_eq!(sequence.is_some(), accepted, "{loop_start}");
+    }
     Ok(())
 }
 

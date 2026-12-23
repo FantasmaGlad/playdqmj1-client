@@ -112,6 +112,7 @@ pub struct Place {
     pub player_priority: u8,
     pub player: u8,
     pub voices: u16,
+    pub has_bank: bool,
 }
 
 impl Default for Place {
@@ -122,6 +123,7 @@ impl Default for Place {
             player_priority: 64,
             player: 0,
             voices: 0,
+            has_bank: true,
         }
     }
 }
@@ -161,7 +163,11 @@ fn sequence_lists(place: Place) -> InfoLists {
     [
         vec![sequence.concat()],
         Vec::new(),
-        vec![bank.concat()],
+        if place.has_bank {
+            vec![bank.concat()]
+        } else {
+            Vec::new()
+        },
         vec![vec![2, 0, 0, 0]],
         players,
         Vec::new(),
