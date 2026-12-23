@@ -9,7 +9,8 @@ const MASTER_VOLUME_AT: usize = 15;
 const OUTPUT_AT: usize = 18;
 const VOICES_AT: usize = OUTPUT_AT + OUTPUT_WORDS;
 const VOICE_WORDS: usize = 4;
-pub const REPORT_WORDS: usize = VOICES_AT + VOICE_WORDS;
+const APPLIED_COMMANDS_AT: usize = VOICES_AT + VOICE_WORDS;
+pub const REPORT_WORDS: usize = APPLIED_COMMANDS_AT + 1;
 pub const OUTPUT_CHANNELS: u8 = 2;
 pub const OUTPUT_BITS: u8 = 32;
 const NO_ID: u32 = u32::MAX;
@@ -85,6 +86,7 @@ pub struct AudioRates {
 pub struct PlayerReport {
     pub metrics: Option<AudioMetrics>,
     pub master_volume: Option<MasterVolume>,
+    pub applied_commands: u32,
     pub rejected_commands: u32,
     pub output: OutputReport,
 }
@@ -110,9 +112,10 @@ impl PlayerReport {
         let mut words = [0; REPORT_WORDS];
         if let Some(metrics) = &self.metrics {
             words[..OUTPUT_AT].copy_from_slice(&metrics_words(metrics));
-            words[VOICES_AT..].copy_from_slice(&voice_words(metrics));
+            words[VOICES_AT..APPLIED_COMMANDS_AT].copy_from_slice(&voice_words(metrics));
         }
         words[REJECTED_COMMANDS_AT] = self.rejected_commands;
+        words[APPLIED_COMMANDS_AT] = self.applied_commands;
         words[MASTER_VOLUME_AT] = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
         words[OUTPUT_AT..VOICES_AT].copy_from_slice(&self.output.to_words());
         words
@@ -132,6 +135,7 @@ impl PlayerReport {
         Some(Self {
             metrics,
             master_volume,
+            applied_commands: words[APPLIED_COMMANDS_AT],
             rejected_commands: words[REJECTED_COMMANDS_AT],
             output: OutputReport::from_words(*words[OUTPUT_AT..].first_chunk()?)?,
         })

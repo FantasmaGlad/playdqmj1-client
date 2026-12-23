@@ -123,6 +123,7 @@ where
     fn command(&mut self, command: AudioCommand, now: Duration) {
         let asked = |missing: &mut MissingDevice| now.saturating_sub(missing.since) >= ASK_AGAIN;
         self.missing.take_if(asked);
+        self.forget_ended_sounds();
         self.desired.remember(&command);
         if self.stream.is_some() {
             self.pending.push_back(command);
@@ -139,7 +140,13 @@ where
         }
     }
 
+    fn forget_ended_sounds(&mut self) {
+        let report = *lock(&self.shared.live);
+        self.desired.forget_ended(&report);
+    }
+
     fn fail(&mut self, fault: OutputFault, now: Duration) {
+        self.forget_ended_sounds();
         self.stream = None;
         self.pending.clear();
         self.recovery.failed(fault, now);
@@ -529,6 +536,46 @@ mod tests {
             ..SequenceParts::default()
         };
         PreparedSequence::encode(&parts).map(Arc::new)
+    }
+
+    #[test]
+    fn a_reopened_device_plays_the_music_again_without_the_effect_that_ended() -> Result<(), String>
+    {
+        let sequence = |player, bytecode| {
+            let parts = SequenceParts {
+                summary: Summary {
+                    player,
+                    ..Summary::default()
+                },
+                bytecode,
+                ..SequenceParts::default()
+            };
+            let sequence = PreparedSequence::encode(&parts).ok_or("refused sequence")?;
+            Ok::<_, String>(AudioCommand::Play(Arc::new(sequence)))
+        };
+        let theme = sequence(0, &[0x80, 0xFF, 0x7F, 0xFF])?;
+        let effect = sequence(9, &[0x80, 4, 0xFF])?;
+        let (mut supervisor, _receiver, shelf) = bench();
+        let players = |shared: &Shared| shared.report().metrics.map(|m| m.sequence_players);
+        supervisor.step(|| ms(0));
+        supervisor.command(theme, ms(0));
+        supervisor.command(effect.clone(), ms(0));
+        supervisor.step(|| ms(0));
+        fill(&shelf, 48_000);
+        assert_eq!(players(&supervisor.shared), Some(1));
+        supervisor.fail(OutputFault::DeviceUnavailable, ms(1_000));
+        supervisor.step(|| ms(1_250));
+        supervisor.step(|| ms(1_250));
+        fill(&shelf, 16);
+        assert_eq!(players(&supervisor.shared), Some(1));
+        supervisor.command(effect, ms(1_300));
+        supervisor.step(|| ms(1_300));
+        supervisor.fail(OutputFault::DeviceUnavailable, ms(1_300));
+        supervisor.step(|| ms(1_800));
+        supervisor.step(|| ms(1_800));
+        fill(&shelf, 16);
+        assert_eq!(players(&supervisor.shared), Some(1 | 1 << 9));
+        Ok(())
     }
 
     fn stream_on(player: u8) -> Option<Arc<PreparedStream>> {

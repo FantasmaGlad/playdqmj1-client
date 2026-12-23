@@ -146,6 +146,7 @@ fn report_words_carry_wide_counters_and_the_volume() {
     render(&mut player, 1_024);
     let mut report = player.report();
     report.master_volume = MasterVolume::from_step(7);
+    report.applied_commands = 14;
     if let Some(metrics) = report.metrics.as_mut() {
         metrics.frames_rendered = (3 << 32) | 5;
         metrics.source_bits = u64::MAX;
@@ -157,7 +158,7 @@ fn report_words_carry_wide_counters_and_the_volume() {
         metrics.stream_players = 13;
     }
     let words = report.to_words();
-    assert_eq!(words[25..], [11, 12, 0x8000_0009, 13]);
+    assert_eq!(words[25..], [11, 12, 0x8000_0009, 13, 14]);
     assert_eq!(PlayerReport::from_words(&words), Some(report));
     let mut invalid = words;
     invalid[15] = 21;

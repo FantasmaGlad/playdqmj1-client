@@ -153,6 +153,7 @@ impl PlayDqmj1Session {
         };
         let latency = latency_seconds.map(Duration::try_from_secs_f64);
         report.output.set_latency(latency.and_then(Result::ok));
+        self.sounds.forget_ended(&report);
         self.session().report_audio(report, None);
         true
     }

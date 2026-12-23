@@ -179,7 +179,9 @@ fn a_command_out_of_range_is_refused_and_counted() {
     ];
     for (refused, command) in (1..).zip(out_of_range) {
         player.apply(command);
-        assert_eq!(player.report().rejected_commands, refused);
+        let report = player.report();
+        assert_eq!(report.rejected_commands, refused);
+        assert_eq!(report.applied_commands, refused);
     }
     player.apply(AudioCommand::Stop {
         player: 31,
@@ -196,6 +198,7 @@ fn player_reports_round_trip_through_words() {
     let player = AudioPlayer::new(48_000);
     let mut report = player.report();
     report.rejected_commands = 1;
+    report.applied_commands = 2;
     assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
     let mut words = report.to_words();
     words[0] = 2;

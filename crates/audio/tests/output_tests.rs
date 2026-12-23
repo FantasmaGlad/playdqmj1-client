@@ -1,11 +1,11 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use playdqmj1_audio::prepared::{StreamHead, WaveFormat};
+use playdqmj1_audio::prepared::{SequenceParts, StreamHead, Summary, WaveFormat};
 use playdqmj1_audio::{
-    AudioCommand, AudioQuality, CommandMemory, LoadMeter, MasterVolume, MeasureGap, OutputFault,
-    OutputNotice, OutputReport, OutputState, PlayerReport, PreparedSequence, PreparedStream,
-    Recovery, SynthesisLoad, spread_stereo,
+    AudioCommand, AudioPlayer, AudioQuality, CommandMemory, LoadMeter, MasterVolume, MeasureGap,
+    OutputFault, OutputNotice, OutputReport, OutputState, PlayerReport, PreparedSequence,
+    PreparedStream, Recovery, SynthesisLoad, spread_stereo,
 };
 
 const fn ms(value: u64) -> Duration {
@@ -221,6 +221,120 @@ fn a_replay_restores_the_streams_that_never_end() -> Result<(), String> {
     assert_eq!(replayed(&replaced), []);
     let all = [&requests[..], &[AudioCommand::StopAll]].concat();
     assert_eq!(replayed(&all), []);
+    Ok(())
+}
+
+fn sequence(player: u8, player_priority: u8, wait: u8) -> Result<AudioCommand, String> {
+    let parts = SequenceParts {
+        summary: Summary {
+            player,
+            player_priority,
+            ..Summary::default()
+        },
+        bytecode: &[0x80, 0x80 | wait, 0x7F, 0xFF],
+        ..SequenceParts::default()
+    };
+    let sequence = PreparedSequence::encode(&parts).ok_or("refused sequence")?;
+    Ok(AudioCommand::Play(Arc::new(sequence)))
+}
+
+#[derive(Debug)]
+struct Line {
+    memory: CommandMemory,
+    player: AudioPlayer,
+}
+
+impl Line {
+    fn new() -> Self {
+        Self {
+            memory: CommandMemory::default(),
+            player: AudioPlayer::new(48_000),
+        }
+    }
+
+    fn send(&mut self, command: &AudioCommand) {
+        self.memory.remember(command);
+        self.player.apply(command.clone());
+    }
+
+    fn play_for(&mut self, seconds: usize) {
+        self.player.render(&mut vec![0.0; seconds * 96_000]);
+        self.memory.forget_ended(&self.player.report());
+    }
+
+    fn reopen(&mut self) -> Vec<AudioCommand> {
+        let commands: Vec<_> = self.memory.replay().collect();
+        self.player = AudioPlayer::new(48_000);
+        for command in &commands {
+            self.player.apply(command.clone());
+        }
+        commands
+    }
+}
+
+#[test]
+fn a_replay_leaves_out_the_sounds_that_ended() -> Result<(), String> {
+    let [theme, jingle, effect] = [
+        sequence(0, 64, 10)?,
+        sequence(1, 64, 0)?,
+        sequence(9, 64, 0)?,
+    ];
+    let wind = AudioCommand::PlayStream(stream(0, 64, true)?);
+    let voice = AudioCommand::PlayStream(stream(1, 64, false)?);
+    let mut line = Line::new();
+    for command in [&theme, &jingle, &effect, &wind, &voice] {
+        line.send(command);
+    }
+    line.memory.forget_ended(&line.player.report());
+    line.play_for(2);
+    assert_eq!(line.reopen(), [theme.clone(), wind.clone()]);
+    line.play_for(1);
+    line.send(&effect);
+    line.play_for(0);
+    assert_eq!(line.reopen(), [theme, effect, wind.clone()]);
+    line.play_for(20);
+    assert_eq!(line.reopen(), [wind]);
+    Ok(())
+}
+
+#[test]
+fn a_sound_on_its_way_to_the_output_is_never_taken_for_an_ended_one() -> Result<(), String> {
+    let [first, next] = [sequence(0, 64, 0)?, sequence(0, 64, 1)?];
+    let mut line = Line::new();
+    line.send(&first);
+    line.play_for(2);
+    line.memory.remember(&next);
+    line.play_for(1);
+    line.memory.forget_ended(&PlayerReport::default());
+    assert_eq!(line.reopen(), std::slice::from_ref(&next));
+    line.memory.forget_ended(&AudioPlayer::new(48_000).report());
+    assert_eq!(line.reopen(), std::slice::from_ref(&next));
+    line.play_for(3);
+    assert_eq!(line.reopen(), []);
+    Ok(())
+}
+
+#[test]
+fn a_replay_leaves_out_the_sounds_that_a_stronger_one_refused() -> Result<(), String> {
+    let play = AudioCommand::PlayStream;
+    let [strong, weak, equal] = [
+        sequence(0, 64, 100)?,
+        sequence(0, 63, 100)?,
+        sequence(0, 64, 101)?,
+    ];
+    let refused = replayed(&[strong.clone(), weak]);
+    assert_eq!(refused, std::slice::from_ref(&strong));
+    assert_eq!(replayed(&[strong, equal.clone()]), [equal]);
+    let [loud, quiet] = [sequence(9, 64, 1)?, sequence(4, 0, 1)?];
+    assert_eq!(replayed(&[loud, quiet.clone()]), [quiet]);
+    let [voice, wind] = [play(stream(0, 64, false)?), play(stream(0, 63, true)?)];
+    let mut line = Line::new();
+    line.send(&voice);
+    line.send(&wind);
+    assert_eq!(line.player.report().rejected_commands, 1);
+    assert_eq!(line.reopen(), []);
+    line.send(&wind);
+    assert_eq!(line.reopen(), [wind]);
     Ok(())
 }
 
