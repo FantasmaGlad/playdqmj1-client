@@ -32,16 +32,16 @@ wait'
 screen=$("$engine" build --quiet --network host --target screen --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
 
 try() {
-  local distribution=$1 image display
+  local distribution=$1 image screens display
   image=$("$engine" build --quiet --network host --target "$distribution" --build-arg MACHINE="$machine" \
     --build-arg TARGETARCH="$architecture" --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
-  mkdir "$work/$distribution.screen"
+  screens=$("$engine" volume create)
   display=$("$engine" run --detach --rm --network none --env DISPLAY=:0 \
-    --volume "$work/$distribution.screen:/tmp/.X11-unix" "$screen" bash -c "$close_window")
+    --volume "$screens:/tmp/.X11-unix" "$screen" bash -c "$close_window")
   # shellcheck disable=SC2064
-  trap "'$engine' kill '$display' > /dev/null" EXIT
+  trap "'$engine' rm --force '$display' > /dev/null && '$engine' volume rm '$screens' > /dev/null" EXIT
   "$engine" run --rm --network none --volume "$scripts:/scripts:ro" \
-    --env DISPLAY=:0 --volume "$work/$distribution.screen:/tmp/.X11-unix" "$image" \
+    --env DISPLAY=:0 --volume "$screens:/tmp/.X11-unix" "$image" \
     /scripts/try-package.sh "$distribution" "$version" "$revision"
 }
 
