@@ -336,6 +336,10 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.windows = None;
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_secondary(event_loop);
         self.storage.save_changes(&mut self.frontend.session);

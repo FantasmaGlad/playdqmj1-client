@@ -228,6 +228,34 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_is_held_until_the_last_byte_is_written() -> io::Result<()> {
+        use std::io::Read;
+
+        const MORE_THAN_A_PIPE_HOLDS: usize = 4 << 20;
+        let scratch = Scratch::new("saver-held")?;
+        let dir = ConfigDir::at(scratch.path());
+        let pipe = dir.file(&format!(".s.conf.{}.tmp", std::process::id()));
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status()?;
+        assert!(made.success());
+        let (mut writer, _failures) = writer(dir.clone(), "", PATIENCE);
+        let text = "#".repeat(MORE_THAN_A_PIPE_HOLDS);
+        let writing = thread::spawn(move || writer.write(&text));
+        let mut reader = fs::File::open(&pipe)?;
+        let taken = dir.lock("s.conf", Duration::ZERO);
+        assert_eq!(
+            taken.map_err(|err| err.kind()).err(),
+            Some(io::ErrorKind::TimedOut)
+        );
+        let mut written = Vec::new();
+        reader.read_to_end(&mut written)?;
+        assert_eq!(written.len(), MORE_THAN_A_PIPE_HOLDS);
+        drop(writing.join());
+        assert!(dir.lock("s.conf", Duration::ZERO).is_ok());
+        Ok(())
+    }
+
     #[test]
     fn a_change_already_written_never_replaces_a_later_one_of_another_app() -> io::Result<()> {
         let scratch = Scratch::new("saver-known")?;
