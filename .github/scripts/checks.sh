@@ -27,3 +27,16 @@ accepts_with() {
 refuses() {
   check refused "$@"
 }
+
+little_endian() {
+  local value=$1 count=$2
+  while [ "$count" -gt 0 ]; do
+    printf '%b' "\\0$(printf '%o' $((value & 255)))"
+    value=$((value >> 8))
+    count=$((count - 1))
+  done
+}
+
+zeros() {
+  head -c "$1" /dev/zero
+}

@@ -32,6 +32,7 @@ case "$triple" in
     export MSYS2_ENV_CONV_EXCL=CARGO_ENCODED_RUSTFLAGS
     ;;
   *-apple-darwin)
+    flags+=("-Clink-arg=-Wl,-S")
     MACOSX_DEPLOYMENT_TARGET=$("$checkout/.github/scripts/macos-minimum.sh" "$checkout")
     export MACOSX_DEPLOYMENT_TARGET
     ;;

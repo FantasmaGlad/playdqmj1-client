@@ -25,6 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+          - target: linux-aarch64
+            runner: ubuntu-24.04-arm
           - target: windows-x86_64
             runner: windows-2025
           - target: windows-aarch64
@@ -42,7 +46,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the installer
-        run: .github/scripts/build-release.sh . "$RUNNER_TEMP/target" "$TARGET" "$RUNNER_TEMP/dist"
+      - name: Build in two directories and compare
+        run: .github/scripts/build-twice.sh "$TARGET" "$RUNNER_TEMP/dist"
+      - name: Keep the files that differ
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differs-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist-differs
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Install, try and remove it
         run: .github/scripts/try-build.sh "$RUNNER_TEMP/dist" "$TARGET"

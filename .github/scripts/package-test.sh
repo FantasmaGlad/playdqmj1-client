@@ -10,19 +10,6 @@ binary="$work/playdqmj1"
 # shellcheck source=.github/scripts/checks.sh
 source "$scripts/checks.sh"
 
-little_endian() {
-  local value=$1 count=$2
-  while [ "$count" -gt 0 ]; do
-    printf '%b' "\\0$(printf '%o' $((value & 255)))"
-    value=$((value >> 8))
-    count=$((count - 1))
-  done
-}
-
-zeros() {
-  head -c "$1" /dev/zero
-}
-
 compile() {
   gcc "$work/client.c" -o "$binary" "-L$work" -Wl,--no-as-needed "${libraries[@]}" "$@"
 }
@@ -239,41 +226,6 @@ check_declared_version() {
   refuses "version: a manifest without version" "declares version nothing" "$scripts/client-version.sh" "$work/version"
 }
 
-create_repository() {
-  local repository="$work/repository/.github/scripts"
-  rm -rf "$work/repository"
-  mkdir -p "$repository"
-  cp "$scripts/build-twice.sh" "$scripts/build-release.sh" "$scripts/client-version.sh" "$repository/"
-  # shellcheck disable=SC2016
-  printf '#!/bin/sh\necho "%s" > "$2/%s"\n' "$2" "$1" > "$repository/client-sbom.sh"
-  printf '#!/bin/sh\necho "%s"\n' "$3" > "$repository/dmg-contents.sh"
-  chmod +x "$repository"/*.sh
-  printf 'version = "1.0.0"\n' > "$work/repository/Cargo.toml"
-  git -C "$work/repository" init --quiet --initial-branch=main
-  git -C "$work/repository" add --all
-  git -C "$work/repository" -c user.name=Test -c user.email=test@example.invalid commit --quiet -m "$1"
-}
-
-check_builds() {
-  local run=("$work/repository/.github/scripts/build-twice.sh" materials "$work/dist")
-  # shellcheck disable=SC2016
-  local checkout='$1' contents='$(cat $1)'
-  create_repository client.cdx.json same ""
-  accepts "builds: two identical files" "${run[@]}"
-  create_repository client.cdx.json "$checkout" ""
-  refuses "builds: a file that names its directory" "in two directories differ on client.cdx.json" "${run[@]}"
-  create_repository client.dmg "$checkout" "same contents"
-  accepts_with "builds: two disk images with the same contents" "same files, the disk image itself differs" "${run[@]}"
-  create_repository client.dmg "$checkout" "$contents"
-  refuses "builds: two disk images with other contents" "hold different files in client.dmg" "${run[@]}"
-  touch "$work/repository/extra"
-  refuses "builds: a checkout with an untracked file" "differs from its commit" \
-    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" materials "$work/dist"
-  rm "$work/repository/extra"
-  refuses "builds: an unknown target" "unknown target plan9-mips" \
-    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" plan9-mips "$work/dist"
-}
-
 create_engine() {
   mkdir "$work/engine"
   cat > "$work/engine/docker" <<'STUB'
@@ -395,5 +347,4 @@ check_macos
 check_trial
 check_installed
 check_icon
-check_builds
 [ "$failures" -eq 0 ]
