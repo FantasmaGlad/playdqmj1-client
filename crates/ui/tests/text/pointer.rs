@@ -445,18 +445,20 @@ fn a_name_is_written_in_the_middle_of_its_line() {
 
 #[test]
 fn a_scale_the_system_gets_wrong_still_gives_zones_that_can_be_clicked() {
-    for (dpi_scale, target) in [
+    let scales = [
         (0.25, 24),
         (-2.0, 24),
         (f32::NAN, 24),
         (f32::INFINITY, 24),
         (1.25, 30),
         (1.0e9, 192),
-    ] {
-        let mut mouse = Mouse::new((3_840, 2_160));
+    ];
+    let sizes = [WINDOW, (3_840, 2_160)].into_iter();
+    for (size, (dpi_scale, target)) in sizes.flat_map(|size| scales.map(|scale| (size, scale))) {
+        let mut mouse = Mouse::new(size);
         mouse.ui.dpi_scale = dpi_scale;
         mouse.draw();
-        let row = MenuLayout::with_targets((3_840, 2_160), target).row(1);
+        let row = MenuLayout::with_targets(size, target).row(1);
         mouse
             .ui
             .pointer_moved(Some((row.x + 4, row.y + row.height - 1)));
