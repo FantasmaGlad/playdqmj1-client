@@ -9,6 +9,7 @@ pub mod menu;
 pub mod menu_layout;
 mod menu_page;
 mod menu_pointer;
+mod menu_resolution;
 mod menu_values;
 pub mod overlay;
 pub mod painter;

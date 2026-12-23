@@ -1,9 +1,8 @@
 use core::fmt;
 
-use playdqmj1_engine::diagnostics::{OptionCost, Reading, Words, cause};
+use playdqmj1_engine::diagnostics::{OptionCost, Reading, Words};
 use playdqmj1_engine::{
-    DisplayMode, DrawnPicture, FrameLimit, MasterVolume, Resolution, SettingChange, SettingKind,
-    VsyncMode,
+    DrawnPicture, FrameLimit, MasterVolume, SettingChange, SettingKind, VsyncMode,
 };
 
 use crate::figures::Hundredths;
@@ -28,14 +27,8 @@ const LIMIT_NOTE: &str = "Shift+arrows by 1 or 10";
 const SCREEN_NOTE: &str = "VSync follows the screen";
 const STABLE_NOTE: &str = "Stable needs VSync off";
 const CPU_ONLY_NOTE: &str = "GPU not timed: CPU time only";
-const MENU_NOTE: &str = "Menus keep the screen size";
-const CONSOLE_NOTE: &str = "Classic keeps console pixels";
-const CONSOLE_LABEL: &str = "Classic";
-const DISPLAY_NOTE: &str = "Another Display frees it";
-const QUALITY_NOTE: &str = "Another Quality frees it";
 const PERIOD_NOTE: &str = "VSync changes the period only";
-const SCALE_COLUMNS: usize = "200% ".len();
-const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
+pub const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
 const VOLUME_TEXT_COLUMNS: usize = "[] 100%".len();
 const VALUE_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS + ARROW_COLUMNS;
 const _: () = assert!(CPU_SCOPE.len() <= MIN_COLUMNS);
@@ -45,13 +38,7 @@ const _: () = assert!(LIMIT_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(SCREEN_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(STABLE_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(CPU_ONLY_NOTE.len() <= MIN_COLUMNS);
-const _: () = assert!(MENU_NOTE.len() <= MIN_COLUMNS);
-const _: () = assert!(CONSOLE_NOTE.len() <= MIN_COLUMNS);
-const _: () = assert!(DISPLAY_NOTE.len() <= MIN_COLUMNS);
-const _: () = assert!(QUALITY_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
-const REFUSED_COLUMNS: usize = MARKER_COLUMNS + SCALE_COLUMNS + "n/a (out of memory)".len();
-const _: () = assert!(REFUSED_COLUMNS <= MIN_COLUMNS);
 const _: () = assert!(NOT_MEASURED.len() < COST_COLUMNS);
 const _: () = assert!(SettingKind::Display.changes().len() <= COST_LINES);
 const _: () = assert!(SettingKind::Quality.changes().len() <= COST_LINES);
@@ -60,7 +47,7 @@ const _: () = assert!(SettingKind::Vsync.changes().len() <= COST_LINES);
 #[derive(Debug)]
 pub struct Page<'a> {
     painter: &'a mut Painter,
-    layout: &'a MenuLayout,
+    pub layout: &'a MenuLayout,
 }
 
 impl<'a> Page<'a> {
@@ -129,7 +116,7 @@ impl Page<'_> {
         );
     }
 
-    fn option(&mut self, index: usize, change: SettingChange, view: MenuView<'_>) -> usize {
+    pub fn option(&mut self, index: usize, change: SettingChange, view: MenuView<'_>) -> usize {
         let line = self.layout.cost_line() + 1 + index;
         let label = clipped(change.value_label(), self.layout.cost_label_columns);
         let selected = view.settings.with(change) == view.settings;
@@ -166,79 +153,6 @@ impl Page<'_> {
             color(to < ROW_COUNT),
             format_args!("{DOWN}"),
         );
-    }
-
-    fn resolution_title(&mut self) -> usize {
-        let label = SettingKind::Resolution.label();
-        let title = MARKER_COLUMNS + self.layout.cost_label_columns;
-        let text = format_args!("{label:<title$}{:>COST_COLUMNS$}", "GPU ms");
-        self.print(self.layout.cost_line(), 0, MUTED, text);
-        title
-    }
-
-    pub fn console_picture(&mut self, view: MenuView<'_>) {
-        let title = self.resolution_title();
-        let line = self.layout.cost_line() + 1;
-        self.print(line, 0, MUTED, format_args!("* {CONSOLE_LABEL}"));
-        match view.resolution.console_gpu_ms {
-            Some(ms) => self.time((line, title), COST_COLUMNS, Ok(ms)),
-            None => self.not_measured((line, title)),
-        }
-        let note = self.layout.note_line();
-        self.print(note, 0, MUTED, format_args!("{CONSOLE_NOTE}"));
-        let way_out = if view.settings.display == DisplayMode::ClassicDs {
-            DISPLAY_NOTE
-        } else {
-            QUALITY_NOTE
-        };
-        self.print(note + 1, 0, MUTED, format_args!("{way_out}"));
-        self.picture(view);
-    }
-
-    pub fn resolutions(&mut self, choices: &[SettingChange], view: MenuView<'_>) {
-        let title = self.resolution_title();
-        let report = view.resolution;
-        for (index, change) in choices.iter().copied().enumerate() {
-            let SettingChange::Resolution(resolution) = change else {
-                continue;
-            };
-            let line = self.option(index, change, view);
-            let scale = match resolution {
-                Resolution::Auto => report.scale.ok().filter(|_| report.target_ms.is_ok()),
-                Resolution::Fixed(scale) => Some(scale),
-            };
-            if let Some(cause) = view.gap(change) {
-                let column = MARKER_COLUMNS + SCALE_COLUMNS;
-                self.print(line, column, REFUSED, format_args!("n/a ({cause})"));
-            } else if let Some(ms) = scale.and_then(|scale| report.gpu_ms[scale.index()]) {
-                self.time((line, title), COST_COLUMNS, Ok(ms));
-            } else {
-                self.not_measured((line, title));
-            }
-        }
-        self.aim(view);
-        self.print(
-            self.layout.note_line() + 1,
-            0,
-            MUTED,
-            format_args!("{MENU_NOTE}"),
-        );
-        self.picture(view);
-    }
-
-    fn aim(&mut self, view: MenuView<'_>) {
-        let line = self.layout.note_line();
-        match view.resolution.target_ms {
-            Ok(ms) => {
-                let rate = Hundredths(1_000.0 / ms);
-                self.print(line, 0, MUTED, format_args!("Auto aims at {rate} FPS"));
-            }
-            Err(cause::FIXED_RESOLUTION | cause::CONSOLE_PICTURE) => {}
-            Err(cause) => {
-                let cause = Words(cause);
-                self.print(line, 0, MUTED, format_args!("Auto at 100%: {cause}"));
-            }
-        }
     }
 
     pub fn costs(&mut self, kind: SettingKind, view: MenuView<'_>) {
@@ -369,7 +283,7 @@ impl Page<'_> {
         self.picture(view);
     }
 
-    fn picture(&mut self, view: MenuView<'_>) {
+    pub fn picture(&mut self, view: MenuView<'_>) {
         if let Some(picture) = view.picture {
             self.print(
                 self.layout.note_line() + 2,
@@ -380,7 +294,7 @@ impl Page<'_> {
         }
     }
 
-    fn not_measured(&mut self, (line, column): (usize, usize)) {
+    pub fn not_measured(&mut self, (line, column): (usize, usize)) {
         let text = format_args!("{NOT_MEASURED:>COST_COLUMNS$}");
         self.print(line, column, MUTED, text);
     }
@@ -395,7 +309,7 @@ impl Page<'_> {
         }
     }
 
-    fn time(&mut self, (line, column): (usize, usize), width: usize, reading: Reading) {
+    pub fn time(&mut self, (line, column): (usize, usize), width: usize, reading: Reading) {
         match reading.map(Hundredths) {
             Ok(ms) => self.print(line, column, MUTED, format_args!("{ms:>width$}")),
             Err(_) => self.print(line, column, MUTED, format_args!("{:>width$}", "n/a")),
