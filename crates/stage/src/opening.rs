@@ -56,6 +56,8 @@ impl Opening {
         board: Board,
         masters: [Option<Master>; 2],
         scenery: &str,
+        music: Option<u16>,
+        camera_seed: u32,
     ) -> Result<Self, OpeningError> {
         for side in [0, 1] {
             if !species(&board).any(|(slot, _)| usize::from(slot) / SIDE_SLOTS == side.into()) {
@@ -70,9 +72,9 @@ impl Opening {
             board,
             masters,
             scenery: scenery.to_owned(),
-            music: None,
+            music,
             message_speed: MessageSpeed::default(),
-            camera_seed: 0,
+            camera_seed,
         })
     }
 

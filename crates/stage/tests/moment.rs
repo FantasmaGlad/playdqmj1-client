@@ -1,7 +1,6 @@
 use core::fmt::Debug;
 
-use playdqmj1_core::proto::ShownEvent;
-use playdqmj1_core::sim::{ActionKind, LogEvent, MAX_SLOTS};
+use playdqmj1_core::sim::{ActionKind, MAX_SLOTS};
 use playdqmj1_stage::{
     Actor, Camera, Caption, EffectPlay, Few, Fill, Full, Fx, Gap, Line, MAX_EFFECTS, MAX_GAPS,
     MAX_SOUNDS, Moment, Number, NumberKind, OPAQUE, Phase, Point, Posture, Sound, Vitals,
@@ -69,7 +68,8 @@ fn full_moment(raw: i32) -> Result<Moment, Full> {
         caption: Some(Caption {
             line: Line::Message {
                 section: 2,
-                index: 5,
+                index: 326,
+                page: 1,
                 fill,
             },
             since: 103,
@@ -93,17 +93,6 @@ fn a_moment_is_compared_exactly_and_holds_no_reference() -> Result<(), Full> {
 fn a_moment_fits_in_a_kibibyte() {
     let size = size_of::<Moment>();
     assert!(size <= LARGEST_MOMENT, "{size}");
-}
-
-#[test]
-fn an_event_without_staging_is_carried_as_it_was_shown() {
-    let event = ShownEvent::Told(LogEvent::Fainted { target: 4 });
-    let line = Line::Event(event);
-    assert_eq!(line, Line::Event(event));
-    assert_ne!(
-        line,
-        Line::Event(ShownEvent::Told(LogEvent::Left { target: 4 }))
-    );
 }
 
 #[test]

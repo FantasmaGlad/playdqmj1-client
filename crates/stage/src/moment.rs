@@ -109,7 +109,12 @@ pub struct Caption {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Line {
-    Message { section: u8, index: u16, fill: Fill },
+    Message {
+        section: u8,
+        index: u16,
+        page: u8,
+        fill: Fill,
+    },
     Event(ShownEvent),
 }
 

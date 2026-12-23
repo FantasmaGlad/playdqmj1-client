@@ -40,8 +40,10 @@ fn board(allies: &[u8], foes: &[u8]) -> Result<Board, ProtoError> {
 #[test]
 fn an_opening_names_the_figure_of_every_slot() -> Result<(), Box<dyn std::error::Error>> {
     let masters = [Some(Master::Hero), Some(Master::Model(2))];
-    let opening = Opening::new(board(&[0], &[4, 5, 6])?, masters, "bf001a")?;
+    let opening = Opening::new(board(&[0], &[4, 5, 6])?, masters, "bf001a", Some(56), 7)?;
     assert_eq!(opening.scenery(), "bf001a");
+    assert_eq!((opening.music, opening.camera_seed), (Some(56), 7));
+    assert_eq!(opening.message_speed, MessageSpeed::default());
     assert_eq!(
         opening.figures(),
         [
@@ -55,7 +57,8 @@ fn an_opening_names_the_figure_of_every_slot() -> Result<(), Box<dyn std::error:
             Some(Figure::Master(Master::Model(2))),
         ]
     );
-    let watched = Opening::new(board(&[], &[0, 4])?, [None; 2], "bf021a")?;
+    let watched = Opening::new(board(&[], &[0, 4])?, [None; 2], "bf021a", None, 0)?;
+    assert_eq!((watched.music, watched.camera_seed), (None, 0));
     let slots = watched.figures().map(|figure| figure.is_some());
     assert_eq!(
         slots,
@@ -67,7 +70,8 @@ fn an_opening_names_the_figure_of_every_slot() -> Result<(), Box<dyn std::error:
 #[test]
 fn an_opening_refuses_an_empty_side_and_an_unusable_scenery() -> Result<(), ProtoError> {
     let open = |allies: &[u8], foes: &[u8], scenery: &str| {
-        Ok::<_, ProtoError>(Opening::new(board(allies, foes)?, [None; 2], scenery).err())
+        let opening = Opening::new(board(allies, foes)?, [None; 2], scenery, None, 0);
+        Ok::<_, ProtoError>(opening.err())
     };
     let empty = |side| Some(OpeningError::EmptySide { side });
     assert_eq!(open(&[0, 1], &[], "bf001a")?, empty(1));

@@ -32,9 +32,11 @@ A `Moment` is plain data in the fixed point of the game, 4096 for one. It holds 
 | `actors` | place, point faced, posture, opacity from 0 to 31, number shown; HP and MP for the side of the viewer only |
 | `camera` | eye and target; the field of view is 30 degrees |
 | `effects`, `sounds`, `gaps` | at most 8, 4 and 4 |
-| `caption` | section and entry of a message with its values, or an event to write as plain text; whether a key is awaited |
+| `caption` | section, entry and page of a message with its values, or an event to write as plain text; whether a key is awaited |
 
-A `Gap` names what could not be staged, for the log of the caller. An event without staging is a line of text and never stops the scene.
+Command `0xFD` of a text opens its next page. The `since` of a caption is the step where its page began.
+
+A `Gap` names what could not be staged, such as a figure without a model, for the log of the caller. An event without staging is a line of text and never stops the scene.
 
 ## Durations of the original
 
