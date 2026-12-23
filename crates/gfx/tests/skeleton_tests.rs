@@ -1,4 +1,5 @@
-use playdqmj1_core::formats::g3d::model::InverseBind;
+use playdqmj1_core::formats::g3d::model::{InverseBind, Node};
+use playdqmj1_core::formats::g3d::name::ResourceName;
 use playdqmj1_core::formats::g3d::sbc::BlendTerm;
 use playdqmj1_gfx::{Joint, Mat4, MeshError, Palette, SkeletonBuilder};
 
@@ -170,4 +171,30 @@ fn a_bind_keeps_its_own_turn_for_the_normals() {
         [0.0, 0.0, 0.0, 1.0],
     ]);
     assert_eq!(bind.normal, turned);
+}
+
+#[test]
+fn a_node_scales_then_turns_then_moves_its_vertices() {
+    const ONE: i32 = 1 << 12;
+    const ROW: i16 = 1 << 12;
+    let joint = Joint::of_node(&Node {
+        name: ResourceName::from_padded(b"node"),
+        translation: [7, 8, 9].map(|v| v * ONE),
+        rotation: [0, ROW, 0, 0, 0, ROW, ROW, 0, 0],
+        scale: [2, 3, 5].map(|v| v * ONE),
+    });
+    for (vertex, expected) in [
+        ([1.0, 0.0, 0.0], [7.0, 8.0, 11.0]),
+        ([0.0, 1.0, 0.0], [10.0, 8.0, 9.0]),
+        ([0.0, 0.0, 1.0], [7.0, 13.0, 9.0]),
+    ] {
+        assert_eq!(joint.position.transform_point(vertex), expected);
+    }
+    let turned = Mat4([
+        [0.0, 0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [7.0, 8.0, 9.0, 1.0],
+    ]);
+    assert_eq!(joint.normal, turned);
 }
