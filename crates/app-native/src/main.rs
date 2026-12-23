@@ -2,6 +2,7 @@
 
 mod app;
 mod audio_out;
+mod changes;
 mod cli;
 mod clipboard;
 mod config_dir;

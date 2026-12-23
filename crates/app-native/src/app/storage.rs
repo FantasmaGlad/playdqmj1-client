@@ -39,7 +39,7 @@ impl Storage {
         let preferences = Preferences::restore(&text, session);
         let mut storage = Self::unsaved(preferences, Some(dir.clone()), session);
         if writable {
-            match Saver::start(dir, SETTINGS_FILE, PACE) {
+            match Saver::start(dir, SETTINGS_FILE, storage.saved.clone(), PACE) {
                 Ok(saver) => storage.saver = Some(saver),
                 Err(err) => session.log.push(format!("settings not kept: {err}")),
             }
@@ -56,18 +56,24 @@ impl Storage {
         }
     }
 
-    pub(super) fn save_changes(&mut self, session: &mut Session) {
+    pub(super) fn finish(mut self) -> Option<String> {
+        self.saver.as_mut()?.close()
+    }
+
+    pub(super) fn save_changes(&mut self, session: &mut Session) -> bool {
         let Some(saver) = self.saver.as_ref() else {
-            return;
+            return false;
         };
         if let Some(failure) = saver.failure() {
             session.log.push(failure);
         }
         let text = self.preferences.to_text(session);
-        if text != self.saved {
+        let is_changed = text != self.saved;
+        if is_changed {
             saver.save(text.clone());
             self.saved = text;
         }
+        is_changed
     }
 }
 
@@ -84,7 +90,7 @@ fn set_aside(dir: &ConfigDir, session: &mut Session) -> bool {
 mod tests {
     use std::{fs, io};
 
-    use playdqmj1_engine::{MasterVolume, SettingChange};
+    use playdqmj1_engine::{MasterVolume, QualityPreset, SettingChange};
 
     use super::*;
     use crate::scratch::Scratch;
@@ -156,6 +162,56 @@ mod tests {
                 .lines()
                 .any(|line| line.starts_with("settings not kept: the refused file stays"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_is_sent_once_and_nothing_is_sent_without_one() -> io::Result<()> {
+        let scratch = Scratch::new("storage-once")?;
+        let mut session = Session::new(0);
+        let dir = ConfigDir::at(scratch.path());
+        let mut storage = Storage::open_in(dir.clone(), &mut session);
+        assert!(!storage.save_changes(&mut session));
+        session.apply(SettingChange::Volume(MasterVolume::MUTE));
+        assert!(storage.save_changes(&mut session));
+        assert!(!storage.save_changes(&mut session));
+        assert_eq!(storage.finish(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_last_failure_is_handed_over_when_the_app_closes() -> io::Result<()> {
+        let scratch = Scratch::new("storage-last")?;
+        let folder = scratch.path().join("folder");
+        let mut session = Session::new(0);
+        let mut storage = Storage::open_in(ConfigDir::at(&folder), &mut session);
+        fs::write(&folder, "")?;
+        session.apply(SettingChange::Volume(MasterVolume::MUTE));
+        storage.save_changes(&mut session);
+        let failure = storage.finish().unwrap_or_default();
+        assert!(failure.contains("settings.conf not saved: "), "{failure}");
+        Ok(())
+    }
+
+    #[test]
+    fn two_apps_keep_the_settings_of_each_other() -> io::Result<()> {
+        let scratch = Scratch::new("storage-two")?;
+        let dir = ConfigDir::at(scratch.path());
+        let mut sessions = [Session::new(0), Session::new(1)];
+        let [one, two] = &mut sessions;
+        let mut storages = [
+            Storage::open_in(dir.clone(), one),
+            Storage::open_in(dir.clone(), two),
+        ];
+        one.apply(SettingChange::Volume(MasterVolume::MUTE));
+        two.apply(SettingChange::Quality(QualityPreset::Classic));
+        for (storage, session) in storages.iter_mut().zip(&mut sessions) {
+            storage.save_changes(session);
+        }
+        drop(storages);
+        let kept = *reopened(&dir).settings();
+        assert_eq!(kept.quality, QualityPreset::Classic);
+        assert_eq!(kept.volume, MasterVolume::MUTE);
         Ok(())
     }
 }

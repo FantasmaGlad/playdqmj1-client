@@ -87,6 +87,15 @@ impl ConfigDir {
         ))
     }
 
+    pub fn lock(&self, name: &str) -> io::Result<File> {
+        create_private_dir(&self.0)?;
+        let file = File::create(self.file(&format!(".{name}.lock")))?;
+        match file.lock() {
+            Err(err) if err.kind() != io::ErrorKind::Unsupported => Err(err),
+            _ => Ok(file),
+        }
+    }
+
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
         create_private_dir(&self.0)?;
         let path = self.file(name);
