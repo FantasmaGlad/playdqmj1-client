@@ -4,6 +4,7 @@ members = [
     "crates/gfx",
     "crates/engine",
     "crates/audio",
+    "crates/stage",
     "crates/ui",
     "crates/app-native",
     "crates/app-wasm",
@@ -17,7 +18,7 @@ license = "MIT"
 repository = "https://github.com/FantasmaGlad/playdqmj1-client"
 
 [workspace.dependencies]
-playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "f7e5b9e6d1989624b2f389aa7d5cbf5576d2f542" }
+playdqmj1-core = { version = "0.1.0", git = "https://github.com/FantasmaGlad/playdqmj1-core", rev = "0c5a0368159dba4e30114035d0b20785b3bfe55b" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
 wasm-bindgen = "=0.2.130"
