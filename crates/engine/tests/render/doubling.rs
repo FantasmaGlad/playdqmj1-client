@@ -5,19 +5,15 @@ use playdqmj1_engine::{
     DisplayMode, Instance, OutputMode, PictureFormat, Scale, Sizing, Window, WindowFrame,
     screen_layout,
 };
-use playdqmj1_gfx::{
-    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface,
-};
+use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface};
 
 use crate::models::{Quad, RED, camera, model, scene};
-use crate::support::{Picture, Screen, atlas, finish, picture_of, source};
+use crate::support::{Picture, Screen, atlas, picture_of, software, source};
 
 const SIZE: (u32, u32) = (64, 48);
 
 fn drawn(scale: Scale) -> Result<Picture, String> {
-    let request =
-        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
-    let ctx = finish(request).map_err(|err| err.to_string())?;
+    let ctx = software()?;
     let screen = Rc::new(Screen::default());
     let swapchain = source(&screen)
         .open(&ctx.instance)

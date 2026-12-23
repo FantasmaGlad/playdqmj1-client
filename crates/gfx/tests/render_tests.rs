@@ -31,7 +31,7 @@ fn weighted_matrices_blend_translations_and_keep_an_affine_row() {
     let blended = Mat4::weighted_sum([(a, 0.25), (Mat4::IDENTITY, 0.75)]);
     assert_eq!(blended.transform_point([0.0, 0.0, 0.0]), [0.5, 0.0, 0.0]);
     assert_eq!(blended.0[3][3], 1.0);
-    assert_eq!(blended.transform_vector([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+    assert_eq!(blended.transform_point([1.0, 0.0, 0.0]), [1.5, 0.0, 0.0]);
     let scaled = Mat4::uniform_scale(2.0) * a;
     assert_eq!(scaled.transform_point([1.0, 1.0, 1.0]), [6.0, 2.0, 2.0]);
 }

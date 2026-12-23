@@ -4,12 +4,11 @@ use playdqmj1_engine::{
     Display, Instance, LoadedModel, Overlays, QualityPreset, Scene, SettingChange, Settings,
 };
 use playdqmj1_gfx::{
-    AdapterChoice, AddressMode, DsPipeline, FilterMode, GpuContext, GpuModel, Mat4, ModelId,
-    TextureCache, UpscaleBudget, wgpu,
+    AddressMode, DsPipeline, FilterMode, GpuModel, Mat4, ModelId, TextureCache, UpscaleBudget, wgpu,
 };
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
-use crate::support::{FORMAT, Picture, Screen, display, finish, picture};
+use crate::support::{FORMAT, Picture, Screen, display, picture, software};
 
 const ID: ModelId = ModelId { rom: 1, index: 0 };
 const PIXEL_ALIGNED_DISTANCE: f32 = 3.621_32;
@@ -134,9 +133,7 @@ fn an_upscaled_diagonal_is_sharp_and_a_ramp_stays_smooth() -> Result<(), String>
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn textures_are_upscaled_only_once_the_detailed_filter_is_set() -> Result<(), String> {
     const COST: u64 = 1 << 20;
-    let request =
-        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
-    let ctx = finish(request).map_err(|err| err.to_string())?;
+    let ctx = software()?;
     let mut pipeline = DsPipeline::new(&ctx.device, FORMAT);
     let mut cache = TextureCache::new(&ctx);
     let mut quad = Quad::plain(WHITE, 31);

@@ -6,12 +6,10 @@ use playdqmj1_engine::{
     QualityPreset, Renderer, Resolution, Scale, Scene, SettingChange, Settings, Sizing, VsyncMode,
     Window, WindowFrame, screen_layout,
 };
-use playdqmj1_gfx::{
-    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface, wgpu,
-};
+use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface, wgpu};
 
 use crate::models::{Quad, RED, camera, model, scene};
-use crate::support::{Picture, Screen, atlas, display, finish, picture_of, source};
+use crate::support::{Picture, Screen, atlas, display, picture_of, software, source};
 
 const SIZE: (u32, u32) = (64, 48);
 const ID: ModelId = ModelId { rom: 1, index: 0 };
@@ -26,9 +24,7 @@ struct Bench {
 
 impl Bench {
     fn new() -> Result<Self, String> {
-        let request =
-            GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
-        let ctx = finish(request).map_err(|err| err.to_string())?;
+        let ctx = software()?;
         let screen = Rc::new(Screen::default());
         let swapchain = source(&screen)
             .open(&ctx.instance)

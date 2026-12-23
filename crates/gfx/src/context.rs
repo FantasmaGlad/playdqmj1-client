@@ -74,10 +74,6 @@ pub const fn backend_id(backend: wgpu::Backend) -> &'static str {
 }
 
 impl GpuContext {
-    pub fn new_instance() -> wgpu::Instance {
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
-    }
-
     pub async fn detect_instance(display: Option<SystemDisplay>) -> wgpu::Instance {
         let descriptor = match display {
             Some(display) => wgpu::InstanceDescriptor::new_with_display_handle(display),
