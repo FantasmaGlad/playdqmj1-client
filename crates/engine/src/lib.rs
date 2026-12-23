@@ -13,6 +13,7 @@ pub mod model_catalog;
 pub mod output;
 mod patience;
 pub mod recovery;
+pub mod redraws;
 pub mod renderer;
 pub mod resolution;
 pub mod rom_store;
@@ -42,6 +43,7 @@ pub use output::{
     DrawnPicture, OutputLimits, OutputMode, effective_quality, output_mode, samples_of,
 };
 pub use recovery::Recovery;
+pub use redraws::Redraws;
 pub use renderer::{Asked, FrameStats, Refusal, Renderer, WindowFrame, timing_id};
 pub use resolution::{Refusals, Resolution, ResolutionReport, Scale};
 pub use rom_store::{RomSource, RomStore};

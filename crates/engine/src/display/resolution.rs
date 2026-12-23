@@ -251,7 +251,8 @@ impl ResolutionControl {
     }
 
     fn needs_gpu(&self) -> bool {
-        let lowers = self.target_ms.is_ok() && self.auto.needs_gpu();
+        let is_aimed = self.target_ms.is_ok() || self.auto.is_blind();
+        let lowers = is_aimed && self.auto.needs_gpu();
         lowers || self.stable_gap.is_none()
     }
 
@@ -324,14 +325,18 @@ impl Display {
         };
         let follows_screen = self.unlocked_mode().is_err();
         let control = &mut self.resolution;
+        control.follow(conditions);
+        let gpu_ms = control.reading(readings, last_ms, self.drawn_triangles);
+        if gpu_ms.is_some() {
+            control.auto.see();
+        }
         control.target_ms = match settings.resolution {
             _ if quality == QualityPreset::Classic => Err(cause::CONSOLE_PICTURE),
             Resolution::Fixed(_) => Err(cause::FIXED_RESOLUTION),
             Resolution::Auto if state == TimingState::Unsupported => Err(cause::UNSUPPORTED),
+            Resolution::Auto if control.auto.is_blind() => Err(cause::PENDING),
             Resolution::Auto => target_ms(settings, follows_screen, control.refresh_hz),
         };
-        control.follow(conditions);
-        let gpu_ms = control.reading(readings, last_ms, self.drawn_triangles);
         let is_gpu_due = !matches!(state, TimingState::Unsupported | TimingState::Failed);
         let load = control.load(gpu_ms, is_gpu_due);
         control.steer(load);

@@ -94,7 +94,12 @@ impl StableRate {
     }
 
     pub fn rate(&self, floor_ms: f32) -> Option<FrameRate> {
-        FrameRate::nearest(1_000.0 / self.period_ms(floor_ms))
+        let period_ms = self.period_ms(floor_ms);
+        if period_ms < floor_ms {
+            FrameRate::nearest(1_000.0 / period_ms)
+        } else {
+            FrameRate::at_least(1_000.0 / floor_ms)
+        }
     }
 
     pub const fn is_gpu_timed(&self) -> bool {

@@ -1,6 +1,7 @@
 use core::time::Duration;
 
-use playdqmj1_engine::{Cadence, FrameLimit, FrameRate, Session, SettingChange};
+use playdqmj1_engine::diagnostics::cause;
+use playdqmj1_engine::{Cadence, FrameLimit, FrameRate, Redraws, Session, SettingChange};
 
 fn limit(id: &str) -> Result<FrameLimit, String> {
     FrameLimit::from_id(id).ok_or_else(|| format!("{id} is refused"))
@@ -120,6 +121,36 @@ fn pictures_the_system_asks_for_never_push_the_next_one_past_a_period() -> Resul
             assert!(next.is_some_and(|next| next <= ms(now + 20)), "{next:?}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_page_draws_the_refreshes_its_limit_asks_for_and_counts_the_time_of_the_others()
+-> Result<(), String> {
+    const REFRESH_MS: f32 = 10.0;
+    for (id, drawn, longest_ms) in [("unlimited", 100, 10.0), ("50", 50, 20.0), ("60", 60, 20.0)] {
+        let limit = limit(id)?;
+        let mut redraws = Redraws::default();
+        let steps = (0..100).filter_map(|_| redraws.due_after(REFRESH_MS, limit));
+        let steps: Vec<f32> = steps.collect();
+        assert!(steps.len().abs_diff(drawn) <= 1, "{id} {}", steps.len());
+        let elapsed: f32 = steps.iter().sum();
+        assert!((elapsed - 1_000.0).abs() <= longest_ms, "{id} {elapsed}");
+        assert!(steps.iter().all(|ms| *ms <= longest_ms), "{id} {steps:?}");
+        let hz = redraws.screen_hz();
+        assert!(hz.is_ok_and(|hz| (hz - 100.0).abs() < 0.1), "{hz:?}");
+        redraws.forget_screen();
+        assert_eq!(redraws.screen_hz(), Err(cause::PENDING));
+    }
+    let mut redraws = Redraws::default();
+    let unlimited = FrameLimit::Unlimited;
+    assert_eq!(redraws.due_after(-5.0, unlimited), Some(-5.0));
+    assert!(
+        redraws
+            .due_after(f32::NAN, unlimited)
+            .is_some_and(f32::is_nan)
+    );
+    assert_eq!(redraws.due_after(REFRESH_MS, unlimited), Some(REFRESH_MS));
     Ok(())
 }
 

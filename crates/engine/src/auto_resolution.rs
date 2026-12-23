@@ -13,6 +13,7 @@ const MISSED: f32 = 1.02;
 const GPU_BOUND: f32 = 0.9;
 const COMFORT: f32 = 0.75;
 const LEAST_GAIN: f32 = 0.95;
+const WINDOWS_WITHOUT_GPU: u32 = 8;
 
 pub fn target_ms(settings: Settings, follows_screen: bool, refresh_hz: Reading) -> Reading {
     let screen = refresh_hz.map(|hz| 1_000.0 / hz);
@@ -116,6 +117,7 @@ pub struct AutoResolution {
     patience: Patience,
     before_fall_ms: Option<f32>,
     vain: Option<Patience>,
+    unseen: u32,
 }
 
 impl Default for AutoResolution {
@@ -129,6 +131,7 @@ impl Default for AutoResolution {
             patience: Patience::default(),
             before_fall_ms: None,
             vain: None,
+            unseen: 0,
         }
     }
 }
@@ -139,7 +142,15 @@ impl AutoResolution {
     }
 
     pub fn needs_gpu(&self) -> bool {
-        self.missing || self.scale < Scale::Whole
+        self.missing || self.scale < Scale::Whole || self.is_blind()
+    }
+
+    pub const fn is_blind(&self) -> bool {
+        self.unseen >= WINDOWS_WITHOUT_GPU
+    }
+
+    pub const fn see(&mut self) {
+        self.unseen = 0;
     }
 
     pub fn rearm(&mut self) {
@@ -173,9 +184,22 @@ impl AutoResolution {
         }
         self.window.add(frame);
         if self.window.is_full() {
-            self.judge(target_ms);
+            if self.loses_sight() {
+                self.reset();
+            } else {
+                self.judge(target_ms);
+            }
             self.window.clear();
         }
+    }
+
+    fn loses_sight(&mut self) -> bool {
+        if self.window.gpu_seen > 0 {
+            self.see();
+        } else if self.scale < Scale::Whole {
+            self.unseen += 1;
+        }
+        self.is_blind()
     }
 
     fn judge(&mut self, target_ms: f32) {

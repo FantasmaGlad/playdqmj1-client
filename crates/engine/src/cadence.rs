@@ -5,6 +5,7 @@ use crate::settings::ValueId;
 
 pub const MIN_RATE: u16 = 30;
 pub const MAX_RATE: u16 = 9_999;
+const SAME_RATE: f32 = 0.01;
 const REFRESHES_PER_PICTURE: u128 = 2;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const DS_PICTURE: Duration = Duration::from_nanos(
@@ -24,6 +25,11 @@ impl FrameRate {
 
     pub fn nearest(rate: f32) -> Option<Self> {
         Self::new((rate.floor() as u16).clamp(MIN_RATE, MAX_RATE))
+    }
+
+    pub fn at_least(rate: f32) -> Option<Self> {
+        let rate = (rate - SAME_RATE).ceil() as u16;
+        Self::new(rate.clamp(MIN_RATE, MAX_RATE))
     }
 
     pub const fn per_second(self) -> u16 {

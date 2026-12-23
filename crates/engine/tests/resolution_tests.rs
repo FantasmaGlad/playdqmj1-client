@@ -341,6 +341,31 @@ fn the_first_images_after_a_change_are_not_measured() {
 }
 
 #[test]
+fn a_card_that_stops_answering_gives_the_whole_resolution_back() {
+    let load = |gpu_ms| FrameLoad {
+        period_ms: SCREEN_MS,
+        cpu_ms: Some(0.2),
+        gpu_ms,
+        ..FrameLoad::default()
+    };
+    let mut auto = AutoResolution::default();
+    frames_until(&mut auto, Scale::ThreeQuarters, 40.0);
+    for index in 0..20_000 {
+        auto.observe(SCREEN_MS, load((index % 90 == 0).then_some(15.0)));
+    }
+    assert_eq!(auto.scale(), Scale::ThreeQuarters);
+    let mut frames = 0;
+    while auto.scale() < Scale::Whole && frames < 1_000 {
+        auto.observe(SCREEN_MS, load(None));
+        frames += 1;
+    }
+    assert!((210..=300).contains(&frames), "{frames}");
+    assert!(auto.is_blind() && auto.needs_gpu());
+    auto.see();
+    assert!(!auto.is_blind() && !auto.needs_gpu());
+}
+
+#[test]
 fn a_change_of_setting_forgets_the_step_it_judged_and_the_vain_ones() {
     let mut judged = AutoResolution::default();
     frames_until(&mut judged, Scale::ThreeQuarters, 40.0);
@@ -478,4 +503,25 @@ fn the_screen_rate_is_the_shortest_steady_interval() {
     assert!(near(&rate), "{rate:?}");
     rate.forget();
     assert_eq!(rate.hertz(), Err(cause::PENDING));
+}
+
+#[test]
+fn a_slower_screen_is_learned_after_a_long_steady_time() {
+    let near = |rate: &ScreenRate, wanted: f32| {
+        rate.hertz()
+            .is_ok_and(|hz| (hz / wanted - 1.0).abs() < 0.01)
+    };
+    let mut rate = ScreenRate::default();
+    let mut follow = |ms: f32, seconds: f32| {
+        for _ in 0..(seconds * 1_000.0 / ms) as u32 {
+            rate.follow(ms);
+        }
+        rate.clone()
+    };
+    assert!(near(&follow(1_000.0 / 120.0, 1.0), 120.0));
+    assert!(near(&follow(1_000.0 / 60.0, 15.0), 120.0));
+    assert!(near(&follow(1_000.0 / 40.0, 1.0), 120.0));
+    assert!(near(&follow(1_000.0 / 60.0, 15.0), 120.0));
+    assert!(near(&follow(1_000.0 / 60.0, 10.0), 60.0));
+    assert!(near(&follow(1_000.0 / 120.0, 1.0), 120.0));
 }

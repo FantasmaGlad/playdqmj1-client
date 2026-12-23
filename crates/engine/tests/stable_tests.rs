@@ -1,4 +1,4 @@
-use playdqmj1_engine::{AutoResolution, FrameLoad, Scale, StableRate};
+use playdqmj1_engine::{AutoResolution, FrameLoad, FrameRate, Scale, StableRate};
 
 const FLOOR_MS: f32 = 1_000.0 / 60.0;
 
@@ -297,6 +297,27 @@ fn a_faster_screen_lifts_the_rate_at_once() {
     machine.run(10.0, |_| (0.1, 8.0));
     assert!(near(machine.rate(), 100.0), "{}", machine.rate());
     assert_eq!(machine.stable.period_ms(5.0), 5.0);
+}
+
+#[test]
+fn the_floor_is_never_slower_than_the_screen() {
+    for (hz, rate) in [
+        (47.95, 48),
+        (50.0, 50),
+        (59.94, 60),
+        (60.0, 60),
+        (60.001, 60),
+        (74.97, 75),
+        (119.88, 120),
+        (143.86, 144),
+        (164.96, 165),
+        (170.0, 170),
+        (239.76, 240),
+        (24.0, 30),
+    ] {
+        let floor = StableRate::default().rate(1_000.0 / hz);
+        assert_eq!(floor.map(FrameRate::per_second), Some(rate), "{hz}");
+    }
 }
 
 fn held() -> Machine {

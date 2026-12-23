@@ -1,7 +1,8 @@
 use core::time::Duration;
 
-use playdqmj1_engine::diagnostics::Reading;
-use playdqmj1_engine::{Cadence, FrameLimit, ScreenRate};
+use crate::cadence::{Cadence, FrameLimit};
+use crate::diagnostics::Reading;
+use crate::screen_rate::ScreenRate;
 
 #[derive(Debug, Default)]
 pub struct Redraws {

@@ -1,4 +1,3 @@
-mod redraws;
 mod report;
 mod rom_source;
 mod surfaces;
@@ -11,14 +10,13 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, SequenceJob, SequenceStep, Session,
-    SettingChange, Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, Redraws, SequenceJob, SequenceStep,
+    Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameWaits, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
-use crate::redraws::Redraws;
 use crate::report::{platform_report, platform_report_without_display};
 use crate::rom_source::JsRomSource;
 use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
