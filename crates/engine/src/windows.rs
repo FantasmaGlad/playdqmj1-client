@@ -8,6 +8,8 @@ use crate::display::DisplayError;
 use crate::layout::Window;
 use crate::recovery::Recovery;
 
+const REPLACEABLE_ATTEMPTS: u32 = 6;
+
 type OpenSwapchain = dyn Fn(&wgpu::Instance) -> Result<Box<dyn Swapchain>, String>;
 
 #[derive(Clone)]
@@ -15,6 +17,8 @@ pub struct SurfaceSource {
     open: Rc<OpenSwapchain>,
     display: Option<Rc<dyn Fn() -> SystemDisplay>>,
     restored: Option<Rc<Cell<bool>>>,
+    backends: wgpu::Backends,
+    is_replaceable: bool,
 }
 
 impl fmt::Debug for SurfaceSource {
@@ -31,6 +35,8 @@ impl SurfaceSource {
             open: Rc::new(open),
             display: None,
             restored: None,
+            backends: wgpu::Backends::all(),
+            is_replaceable: false,
         }
     }
 
@@ -47,6 +53,31 @@ impl SurfaceSource {
         Self {
             restored: Some(signal),
             ..self
+        }
+    }
+
+    #[must_use]
+    pub fn on_backends(self, backends: wgpu::Backends) -> Self {
+        Self { backends, ..self }
+    }
+
+    #[must_use]
+    pub fn replaceable(self) -> Self {
+        Self {
+            is_replaceable: true,
+            ..self
+        }
+    }
+
+    pub const fn backends(&self) -> wgpu::Backends {
+        self.backends
+    }
+
+    pub(crate) fn recovery(&self) -> Recovery {
+        if self.is_replaceable {
+            Recovery::limited(REPLACEABLE_ATTEMPTS)
+        } else {
+            Recovery::default()
         }
     }
 
@@ -81,11 +112,23 @@ pub struct WindowSlot(Option<Attached>);
 impl WindowSlot {
     pub fn attach(&mut self, source: SurfaceSource, size: (u32, u32), surface: WindowSurface) {
         self.0 = Some(Attached {
+            recovery: source.recovery(),
             source,
             size,
             surface: Some(surface),
-            recovery: Recovery::default(),
         });
+    }
+
+    pub fn replace(&mut self, source: SurfaceSource) {
+        if let Some(attached) = self.0.as_mut() {
+            attached.surface = None;
+            attached.recovery = source.recovery();
+            attached.source = source;
+        }
+    }
+
+    pub fn is_replaceable(&self) -> bool {
+        self.source().is_some_and(|source| source.is_replaceable)
     }
 
     pub fn detach(&mut self) {

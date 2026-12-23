@@ -1,3 +1,4 @@
+mod picture;
 mod report;
 mod rom_source;
 mod surfaces;
@@ -307,7 +308,7 @@ impl PlayDqmj1Session {
         };
         let canvas = WatchedCanvas::new(canvas)?;
         let mut display = Display::create(
-            canvas.source(),
+            canvas.source().replaceable(),
             (self.width, self.height),
             config,
             self.frontend.atlas(),

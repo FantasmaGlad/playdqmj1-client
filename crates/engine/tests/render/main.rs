@@ -5,6 +5,7 @@ mod models;
 mod quality;
 mod recovery;
 mod reference;
+mod replacement;
 mod resolution;
 mod scene;
 mod skipping;
