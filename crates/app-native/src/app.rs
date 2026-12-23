@@ -27,11 +27,14 @@ use crate::audio_out::AudioOutput;
 use crate::clipboard::Clipboard;
 use crate::pacer::Pacer;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
-use crate::window::{is_wayland, main_attributes, remember_geometry, secondary_attributes};
+use crate::screen_watch::ScreenWatch;
+use crate::window::{
+    is_wayland, main_attributes, remember_geometry, secondary_attributes, takes_drops,
+};
 use storage::Storage;
 
-const TARGET: &str = "native";
-const CPU_SCOPE: &str = "tick_frame";
+pub const TARGET: &str = "native";
+pub const CPU_SCOPE: &str = "tick_frame";
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -52,7 +55,6 @@ pub struct NativeApp {
     frontend: Frontend,
     audio: Option<AudioOutput>,
     windows: Option<Windows>,
-    mounted_rom: Option<Ticket>,
     fullscreen: bool,
     storage: Storage,
     clipboard: Clipboard,
@@ -66,7 +68,7 @@ pub struct NativeApp {
     last_work: Option<Instant>,
     last_acquire: Instant,
     acquire_ms: f32,
-    refresh_asked: Option<Instant>,
+    screen: ScreenWatch,
     failed: Option<String>,
 }
 
@@ -86,7 +88,6 @@ impl NativeApp {
             frontend,
             audio,
             windows: None,
-            mounted_rom: None,
             fullscreen: fullscreen || storage.preferences.fullscreen,
             storage,
             clipboard: Clipboard::default(),
@@ -100,7 +101,7 @@ impl NativeApp {
             last_work: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
-            refresh_asked: None,
+            screen: ScreenWatch::default(),
             failed: None,
         };
         if let Some(path) = rom.or(last_rom) {
@@ -120,7 +121,7 @@ impl NativeApp {
                 .create_window(attributes)
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
-        self.frontend.takes_drops = !is_wayland(event_loop);
+        self.frontend.takes_drops = takes_drops(is_wayland(event_loop));
         self.frontend.dpi_scale = main.scale_factor() as f32;
         let size = main.inner_size();
         let config = DisplayConfig {
@@ -220,9 +221,10 @@ impl NativeApp {
             return;
         };
         let window = Arc::clone(&windows.main);
+        let refresh_mhz = self.screen.refresh_mhz();
         self.frontend
             .frame(&mut windows.display, dt_ms, waits, |display| {
-                platform_report(display, &window)
+                platform_report(display, &window, refresh_mhz)
             });
         let start = Instant::now();
         windows
@@ -234,7 +236,10 @@ impl NativeApp {
     fn snapshot_json(&self) -> String {
         let report = self.windows.as_ref().map_or_else(
             || PlatformReport::new(TARGET, CPU_SCOPE),
-            |windows| platform_report(&windows.display, &windows.main),
+            |windows| {
+                let refresh_mhz = self.screen.refresh_mhz();
+                platform_report(&windows.display, &windows.main, refresh_mhz)
+            },
         );
         self.frontend.session.snapshot(report).to_json()
     }
@@ -295,7 +300,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 .apply(SettingChange::Display(DisplayMode::Adaptive)),
             WindowEvent::Resized(size) => self.resized(screen, size),
             WindowEvent::Moved(_) => {
-                self.refresh_asked = None;
+                self.screen.forget();
                 self.geometry_changed(screen);
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -377,11 +382,10 @@ fn surface_stats(window: &Window) -> SurfaceStats {
     }
 }
 
-fn platform_report(display: &Display, window: &Window) -> PlatformReport {
-    let monitor = window.current_monitor();
+fn platform_report(display: &Display, window: &Window, refresh_mhz: Option<u32>) -> PlatformReport {
     PlatformReport {
         surface: Some(surface_stats(window)),
-        refresh_mhz: monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
+        refresh_mhz,
         ..PlatformReport::new(TARGET, CPU_SCOPE).with_display(display)
     }
 }

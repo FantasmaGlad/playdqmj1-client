@@ -110,6 +110,7 @@ pub struct Ticket(u32);
 #[derive(Debug, Default)]
 pub struct RomReader {
     latest: Arc<AtomicU32>,
+    mounted: Arc<AtomicU32>,
 }
 
 impl RomReader {
@@ -119,7 +120,7 @@ impl RomReader {
         send: impl Fn(Ticket, RomEvent) + Send + 'static,
     ) -> io::Result<()> {
         let ticket = Ticket(self.latest.fetch_add(1, Ordering::Relaxed).wrapping_add(1));
-        let latest = Arc::clone(&self.latest);
+        let (latest, mounted) = (Arc::clone(&self.latest), Arc::clone(&self.mounted));
         let work = move || {
             let is_latest = || latest.load(Ordering::Relaxed) == ticket.0;
             let read = read_rom(&path, |done, total| {
@@ -130,7 +131,8 @@ impl RomReader {
                 Ok(rom) => {
                     let bytes = Arc::clone(&rom.bytes);
                     send(ticket, RomEvent::Read(rom));
-                    if let Some(digest) = digest(&bytes, is_latest) {
+                    let is_mounted = || mounted.load(Ordering::Relaxed) == ticket.0;
+                    if let Some(digest) = digest(&bytes, || is_latest() || is_mounted()) {
                         send(ticket, RomEvent::Digest(digest));
                     }
                 }
@@ -146,6 +148,14 @@ impl RomReader {
 
     pub fn is_latest(&self, ticket: Ticket) -> bool {
         self.latest.load(Ordering::Relaxed) == ticket.0
+    }
+
+    pub fn mount(&self, ticket: Ticket) {
+        self.mounted.store(ticket.0, Ordering::Relaxed);
+    }
+
+    pub fn is_mounted(&self, ticket: Ticket) -> bool {
+        self.mounted.load(Ordering::Relaxed) == ticket.0
     }
 }
 
@@ -256,6 +266,41 @@ mod tests {
         assert!(reader.is_latest(*ticket));
         assert_eq!(*rom.bytes, [2; 3]);
         assert_eq!(*digest, sha256(&[2; 3]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_digest_is_computed_only_for_the_last_file_or_the_mounted_one()
+    -> Result<(), Box<dyn core::error::Error>> {
+        let scratch = Scratch::new("rom-superseded")?;
+        let (first, last) = (scratch.path().join("first"), scratch.path().join("last"));
+        fs::write(&first, vec![1; SLICE_BYTES + 1])?;
+        fs::write(&last, [2; 3])?;
+        for is_mounted in [false, true] {
+            let reader = RomReader::default();
+            let (events, inbox) = mpsc::channel();
+            let (resume, paused) = mpsc::channel::<()>();
+            reader.read(first.clone(), move |ticket, event| {
+                let is_read = matches!(event, RomEvent::Read(_));
+                drop(events.send((ticket, event)));
+                if is_read {
+                    let _ = paused.recv();
+                }
+            })?;
+            let ticket = loop {
+                if let (ticket, RomEvent::Read(_)) = inbox.recv_timeout(Duration::from_secs(10))? {
+                    break ticket;
+                }
+            };
+            if is_mounted {
+                reader.mount(ticket);
+            }
+            reader.read(last.clone(), |_, _| {})?;
+            drop(resume);
+            let digests = inbox.iter();
+            let digests = digests.filter(|(_, event)| matches!(event, RomEvent::Digest(_)));
+            assert_eq!(digests.count(), usize::from(is_mounted));
+        }
         Ok(())
     }
 }

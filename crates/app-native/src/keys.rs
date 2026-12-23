@@ -1,5 +1,14 @@
-use playdqmj1_engine::Key;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use playdqmj1_engine::{Key, KeyPress};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+
+pub fn press_of(key: Key, repeat: bool, modifiers: ModifiersState) -> KeyPress {
+    KeyPress {
+        key,
+        repeat,
+        command: modifiers.control_key() || modifiers.super_key(),
+        shift: modifiers.shift_key(),
+    }
+}
 
 pub const fn map_key(key: PhysicalKey) -> Option<Key> {
     let PhysicalKey::Code(code) = key else {
@@ -46,6 +55,25 @@ pub const fn map_key(key: PhysicalKey) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_press_carries_the_modifiers_held() {
+        for (held, command, shift) in [
+            (ModifiersState::empty(), false, false),
+            (ModifiersState::SHIFT, false, true),
+            (ModifiersState::CONTROL, true, false),
+            (ModifiersState::SUPER | ModifiersState::SHIFT, true, true),
+            (ModifiersState::ALT, false, false),
+        ] {
+            let expected = KeyPress {
+                key: Key::Up,
+                repeat: shift,
+                command,
+                shift,
+            };
+            assert_eq!(press_of(Key::Up, shift, held), expected, "{held:?}");
+        }
+    }
 
     #[test]
     fn every_letter_and_arrow_keeps_its_own_name() {

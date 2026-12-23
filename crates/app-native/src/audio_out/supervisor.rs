@@ -578,6 +578,37 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn an_effect_that_ended_before_a_later_command_is_not_played_again() -> Result<(), String> {
+        let effect = |player| {
+            let parts = SequenceParts {
+                summary: Summary {
+                    player,
+                    ..Summary::default()
+                },
+                bytecode: &[0x80, 4, 0xFF],
+                ..SequenceParts::default()
+            };
+            PreparedSequence::encode(&parts).map(|s| AudioCommand::Play(Arc::new(s)))
+        };
+        let (mut supervisor, _receiver, shelf) = bench();
+        supervisor.step(|| ms(0));
+        supervisor.command(effect(9).ok_or("refused sequence")?, ms(0));
+        supervisor.step(|| ms(0));
+        fill(&shelf, 48_000);
+        let mute = AudioCommand::SetMasterVolume(MasterVolume::MUTE);
+        supervisor.command(mute, ms(1_000));
+        supervisor.fail(OutputFault::DeviceUnavailable, ms(1_000));
+        supervisor.step(|| ms(1_250));
+        assert_eq!(supervisor.recovery.state(), OutputState::Live);
+        assert_eq!(supervisor.shared.report().metrics, None);
+        supervisor.step(|| ms(1_250));
+        fill(&shelf, 16);
+        let players = supervisor.shared.report().metrics;
+        assert_eq!(players.map(|m| m.sequence_players), Some(0));
+        Ok(())
+    }
+
     fn stream_on(player: u8) -> Option<Arc<PreparedStream>> {
         let head = StreamHead {
             stream_id: 0,

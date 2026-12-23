@@ -15,6 +15,7 @@ mod rom_file;
 mod saver;
 #[cfg(test)]
 mod scratch;
+mod screen_watch;
 mod window;
 
 use std::env;

@@ -8,7 +8,8 @@ use super::{AppEvent, NativeApp};
 use crate::preferences::Preferences;
 use crate::rom_file::{RomEvent, RomFile, RomReader, Ticket};
 
-const PATH_NOT_KEPT: &str = "this ROM will not reopen by itself: its path is not plain text";
+const PATH_NOT_KEPT: &str =
+    "this ROM will not reopen by itself: its path is too long or not plain text";
 const NOTHING_CHOSEN: &str = "no file chosen";
 const NOTHING_CHOSEN_OR_DROPPED: &str =
     "no file chosen; a .nds file can also be dropped on the window";
@@ -74,7 +75,6 @@ impl NativeApp {
             reader: &self.reader,
             frontend: &mut self.frontend,
             preferences: &mut self.storage.preferences,
-            mounted: &mut self.mounted_rom,
         };
         desk.receive(ticket, event);
     }
@@ -93,22 +93,20 @@ struct RomDesk<'a> {
     reader: &'a RomReader,
     frontend: &'a mut Frontend,
     preferences: &'a mut Preferences,
-    mounted: &'a mut Option<Ticket>,
 }
 
 impl RomDesk<'_> {
     fn receive(&mut self, ticket: Ticket, event: RomEvent) {
-        if !self.reader.is_latest(ticket) {
-            return;
-        }
         match event {
+            RomEvent::Digest(digest) => {
+                if self.reader.is_mounted(ticket) {
+                    self.frontend.session.set_rom_digest(&digest);
+                }
+            }
+            _ if !self.reader.is_latest(ticket) => {}
             RomEvent::Progress { done, total } => self.frontend.rom_reading(done, total),
             RomEvent::Failed(reason) => self.frontend.refuse_rom(reason),
             RomEvent::Read(rom) => self.mount(ticket, rom),
-            RomEvent::Digest(digest) if *self.mounted == Some(ticket) => {
-                self.frontend.session.set_rom_digest(&digest);
-            }
-            RomEvent::Digest(_) => {}
         }
     }
 
@@ -117,7 +115,7 @@ impl RomDesk<'_> {
         if session.load_rom(Box::new(rom.bytes)).is_err() {
             return;
         }
-        *self.mounted = Some(ticket);
+        self.reader.mount(ticket);
         if !self.preferences.remember_rom(&rom.path) {
             session.log.push(PATH_NOT_KEPT);
         }
@@ -156,19 +154,20 @@ mod tests {
             reader: &reader,
             frontend: &mut Frontend::new(Session::new(0)),
             preferences: &mut Preferences::default(),
-            mounted: &mut None,
         };
         for (ticket, event) in late {
             desk.receive(ticket, event);
         }
         assert_eq!(desk.frontend.session.rom_stage(), RomStage::Empty);
+        let mut tickets = Vec::new();
         for (ticket, event) in last {
+            tickets.push(ticket);
             desk.receive(ticket, event);
         }
         let stage = desk.frontend.session.rom_stage();
         assert!(matches!(stage, RomStage::Refused(_)), "{stage:?}");
         assert_eq!(desk.preferences.rom(), None);
-        assert_eq!(*desk.mounted, None);
+        assert!(tickets.iter().all(|ticket| !reader.is_mounted(*ticket)));
         Ok(())
     }
 
@@ -196,7 +195,6 @@ mod tests {
         fs::write(&bad, "not a ROM")?;
         let reader = RomReader::default();
         let mut frontend = Frontend::new(Session::new(0));
-        let mut mounted = None;
         let mut digests = Vec::new();
         for path in [&good, &bad] {
             for (ticket, event) in read(&reader, path)? {
@@ -204,7 +202,6 @@ mod tests {
                     reader: &reader,
                     frontend: &mut frontend,
                     preferences: &mut Preferences::default(),
-                    mounted: &mut mounted,
                 };
                 desk.receive(ticket, event);
             }
@@ -214,6 +211,39 @@ mod tests {
         }
         let expected = sha256_prefix(&sha256(&cartridge()));
         assert_eq!(digests, [Ok(Ok(expected.clone())), Ok(Ok(expected))]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_file_leaves_the_digest_of_the_mounted_rom() -> io::Result<()> {
+        let scratch = Scratch::new("rom-digest-late")?;
+        let (good, bad) = (
+            scratch.path().join("good.nds"),
+            scratch.path().join("bad.nds"),
+        );
+        fs::write(&good, cartridge())?;
+        fs::write(&bad, "not a ROM")?;
+        let reader = RomReader::default();
+        let mut frontend = Frontend::new(Session::new(0));
+        let mut receive = |events: Vec<(Ticket, RomEvent)>| {
+            for (ticket, event) in events {
+                let mut desk = RomDesk {
+                    reader: &reader,
+                    frontend: &mut frontend,
+                    preferences: &mut Preferences::default(),
+                };
+                desk.receive(ticket, event);
+            }
+        };
+        let is_digest = |(_, event): &(Ticket, RomEvent)| matches!(event, RomEvent::Digest(_));
+        let (late, first) = read(&reader, &good)?.into_iter().partition(is_digest);
+        receive(first);
+        receive(read(&reader, &bad)?);
+        receive(late);
+        let report = PlatformReport::new("native", "test");
+        let rom = frontend.session.snapshot(report).rom;
+        let expected = sha256_prefix(&sha256(&cartridge()));
+        assert_eq!(rom.map(|rom| rom.sha256_prefix), Ok(Ok(expected)));
         Ok(())
     }
 }

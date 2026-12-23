@@ -2,6 +2,9 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::{env, fs, io, process};
 
+use playdqmj1_core::nds::digest::sha256;
+use playdqmj1_engine::diagnostics::sha256_prefix;
+
 fn run(arguments: &[&str]) -> io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_playdqmj1"))
         .args(arguments)
@@ -51,7 +54,6 @@ fn a_probe_prints_the_digest_of_the_rom() -> io::Result<()> {
     let digest = json.split("sha256_prefix").nth(1).unwrap_or_default();
     let digest = digest.trim_start_matches(['"', ':', ' ']);
     let digest: String = digest.chars().take(8).collect();
-    let is_hex = digest.chars().all(|c| c.is_ascii_hexdigit());
-    assert!(digest.len() == 8 && is_hex, "{json}");
+    assert_eq!(digest, sha256_prefix(&sha256(&cartridge())), "{json}");
     Ok(())
 }

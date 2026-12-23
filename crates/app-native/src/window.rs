@@ -82,6 +82,10 @@ pub const fn is_wayland(_: &ActiveEventLoop) -> bool {
     false
 }
 
+pub const fn takes_drops(is_wayland: bool) -> bool {
+    !is_wayland
+}
+
 pub fn is_fullscreen_key(key: PhysicalKey, modifiers: ModifiersState) -> bool {
     match key {
         PhysicalKey::Code(KeyCode::F11) => modifiers.is_empty(),
@@ -168,6 +172,11 @@ mod tests {
             assert!(file.contains(&expected), "{expected}");
         }
         assert_eq!(INFO_PLIST.matches("<string>@VERSION@</string>").count(), 2);
+    }
+
+    #[test]
+    fn a_dropped_file_reaches_every_window_but_a_wayland_one() {
+        assert_eq!([true, false].map(takes_drops), [false, true]);
     }
 
     #[test]
