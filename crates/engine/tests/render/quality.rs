@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use playdqmj1_engine::{
     Display, DisplayMode, DrawnPicture, Instance, OutputLimits, OutputMode, Overlays,
-    PictureFormat, QualityPreset, Scale, Scene, SettingChange, Settings, Sizing, effective_quality,
+    PictureFormat, QualityPreset, Scale, Scene, SettingChange, Settings, effective_quality,
     output_mode,
 };
 use playdqmj1_gfx::{Mat4, ModelId};
@@ -18,8 +18,8 @@ const LIMITS: OutputLimits = OutputLimits {
 
 #[test]
 fn each_quality_has_its_own_output() {
-    let sizing = Sizing::Fixed(Scale::Double);
-    let window = |samples| OutputMode::Window { samples, sizing };
+    let scale = Scale::Double;
+    let window = |samples| OutputMode::Window { samples, scale };
     let plain = OutputLimits {
         multisampling: false,
         ..LIMITS
@@ -30,7 +30,7 @@ fn each_quality_has_its_own_output() {
         (QualityPreset::Ultra, LIMITS, window(4)),
         (QualityPreset::Ultra, plain, window(1)),
     ] {
-        assert_eq!(output_mode(quality, limits, sizing), expected);
+        assert_eq!(output_mode(quality, limits, scale), expected);
     }
     let classic_screens = Settings::default().with(SettingChange::Display(DisplayMode::ClassicDs));
     assert_eq!(effective_quality(classic_screens), QualityPreset::Classic);
@@ -200,7 +200,7 @@ fn ultra_smooths_the_edges_that_high_leaves_sharp() -> Result<(), String> {
         display.output(),
         Some(OutputMode::Window {
             samples: 4,
-            sizing: Sizing::Auto(Scale::Whole)
+            scale: Scale::Whole
         })
     );
     Ok(())

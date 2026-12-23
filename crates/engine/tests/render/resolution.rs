@@ -3,8 +3,8 @@ use std::rc::Rc;
 use playdqmj1_engine::diagnostics::cause;
 use playdqmj1_engine::{
     Display, DisplayMode, FrameLimit, Instance, OutputMode, Overlays, Pace, PictureFormat,
-    QualityPreset, Renderer, Resolution, Scale, Scene, SettingChange, Settings, Sizing, VsyncMode,
-    Window, WindowFrame, screen_layout,
+    QualityPreset, Renderer, Resolution, Scale, Scene, SettingChange, Settings, VsyncMode, Window,
+    WindowFrame, screen_layout,
 };
 use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface, wgpu};
 
@@ -40,7 +40,7 @@ impl Bench {
         })
     }
 
-    fn draw(&mut self, samples: u32, sizing: Sizing, size: (u32, u32)) -> Result<(), String> {
+    fn draw(&mut self, samples: u32, scale: Scale, size: (u32, u32)) -> Result<(), String> {
         self.surface.resize(&self.renderer.ctx, size.0, size.1);
         self.surface
             .acquire(&self.renderer.ctx, 16.0)
@@ -56,7 +56,7 @@ impl Bench {
             size,
             scene: &self.scene,
             layout: screen_layout(screens, Window::Main, size),
-            mode: OutputMode::Window { samples, sizing },
+            mode: OutputMode::Window { samples, scale },
             filter: FilterMode::LinearSmooth,
             overlay: &overlay,
         };
@@ -90,29 +90,11 @@ fn slanted() -> Scene {
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
-fn a_step_that_fits_the_target_already_there_creates_nothing() -> Result<(), String> {
-    use Scale::{Half, ThreeQuarters, TwoThirds, Whole};
-    for samples in [1, 4] {
-        let mut bench = Bench::new()?;
-        bench.draw(samples, Sizing::Auto(Whole), SIZE)?;
-        let auto = bench.renderer.memory();
-        for scale in [ThreeQuarters, TwoThirds, Half, TwoThirds, Whole, Half] {
-            bench.draw(samples, Sizing::Auto(scale), SIZE)?;
-            assert_eq!(bench.renderer.memory(), auto, "auto {scale:?}");
-        }
-        bench.draw(samples, Sizing::Auto(Half), (SIZE.0, SIZE.1 - 2))?;
-        assert!(bench.renderer.memory() < auto);
-    }
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_chosen_size_takes_the_memory_of_its_own_pixels() -> Result<(), String> {
     for samples in [1, 4] {
         let mut bench = Bench::new()?;
         let bytes = |bench: &mut Bench, scale| {
-            bench.draw(samples, Sizing::Fixed(scale), SIZE)?;
+            bench.draw(samples, scale, SIZE)?;
             Ok::<u64, String>(bench.renderer.memory().1)
         };
         let double = bytes(&mut bench, Scale::Double)?;
@@ -130,38 +112,12 @@ fn a_chosen_size_takes_the_memory_of_its_own_pixels() -> Result<(), String> {
     Ok(())
 }
 
-fn farthest(one: &Picture, other: &Picture) -> u8 {
-    let pairs = one.pixels.iter().zip(&other.pixels);
-    let gaps = pairs.flat_map(|(a, b)| [0, 1, 2, 3].map(|part| a[part].abs_diff(b[part])));
-    gaps.max().unwrap_or(u8::MAX)
-}
-
-#[test]
-#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
-fn a_part_of_a_target_shows_what_a_target_of_its_size_shows() -> Result<(), String> {
-    for samples in [1, 4] {
-        for scale in [Scale::Half, Scale::TwoThirds, Scale::ThreeQuarters] {
-            let mut exact = Bench::new()?;
-            exact.draw(samples, Sizing::Fixed(scale), SIZE)?;
-            let exact = exact.picture()?;
-            let mut part = Bench::new()?;
-            part.scene.params.clear = [0.0, 0.0, 1.0];
-            part.draw(samples, Sizing::Auto(Scale::ThreeQuarters), SIZE)?;
-            part.scene.params.clear = [0.0; 3];
-            part.draw(samples, Sizing::Auto(scale), SIZE)?;
-            let part = part.picture()?;
-            assert!(farthest(&exact, &part) <= 1, "{samples} {scale:?}");
-        }
-    }
-    Ok(())
-}
-
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn menus_and_texts_keep_the_pixels_of_the_window() -> Result<(), String> {
     for scale in Scale::ALL {
         let mut bench = Bench::new()?;
-        bench.draw(1, Sizing::Fixed(scale), SIZE)?;
+        bench.draw(1, scale, SIZE)?;
         let picture = bench.picture()?;
         for (x, y) in (0..8).flat_map(|x| (0..6).map(move |y| (x, y))) {
             let expected = if x < 5 && y < 3 { [0, 255, 0] } else { [0; 3] };
@@ -177,13 +133,13 @@ fn a_target_the_gpu_refuses_is_reported_and_the_next_size_is_drawn() -> Result<(
     let mut bench = Bench::new()?;
     let limits = bench.renderer.ctx.device.limits();
     let wide = (limits.max_texture_dimension_2d / 2 + 8, 4);
-    bench.draw(1, Sizing::Fixed(Scale::Double), wide)?;
+    bench.draw(1, Scale::Double, wide)?;
     assert_eq!(bench.renderer.take_refusal(), Some(cause::REFUSED));
     assert_eq!(bench.renderer.take_refusal(), None);
     let mut events = Vec::new();
     bench.renderer.ctx.errors.drain(&mut events);
     assert_eq!(events.len(), 1, "{events:?}");
-    bench.draw(1, Sizing::Fixed(Scale::Whole), wide)?;
+    bench.draw(1, Scale::Whole, wide)?;
     assert_eq!(bench.renderer.take_refusal(), None);
     bench.renderer.ctx.errors.drain(&mut events);
     assert_eq!(events.len(), 1, "{events:?}");
@@ -212,8 +168,8 @@ fn ready(size: (u32, u32)) -> Result<(Display, Scene), String> {
     Ok((display, slanted()))
 }
 
-const fn window(sizing: Sizing) -> OutputMode {
-    OutputMode::Window { samples: 1, sizing }
+const fn window(scale: Scale) -> OutputMode {
+    OutputMode::Window { samples: 1, scale }
 }
 
 #[test]
@@ -222,14 +178,14 @@ fn a_value_too_large_for_the_card_draws_the_next_one_and_says_so_once() -> Resul
     let (mut display, scene) = ready(SIZE)?;
     let double = at(Resolution::Fixed(Scale::Double));
     frame(&mut display, &scene, double);
-    assert_eq!(display.output(), Some(window(Sizing::Fixed(Scale::Double))));
+    assert_eq!(display.output(), Some(window(Scale::Double)));
     assert_eq!(display.take_events(), Vec::<String>::new());
     let widest = display.context().ok_or("device")?.device.limits();
     display.resize(Window::Main, widest.max_texture_dimension_2d / 3 * 2 + 1, 4);
     for _ in 0..3 {
         frame(&mut display, &scene, double);
     }
-    assert_eq!(display.output(), Some(window(Sizing::Fixed(Scale::Whole))));
+    assert_eq!(display.output(), Some(window(Scale::Whole)));
     let report = display.resolution();
     assert_eq!(report.scale, Ok(Scale::Whole));
     let too_large = Some(cause::TOO_LARGE);
@@ -240,7 +196,7 @@ fn a_value_too_large_for_the_card_draws_the_next_one_and_says_so_once() -> Resul
     );
     display.resize(Window::Main, SIZE.0, SIZE.1);
     frame(&mut display, &scene, double);
-    assert_eq!(display.output(), Some(window(Sizing::Fixed(Scale::Double))));
+    assert_eq!(display.output(), Some(window(Scale::Double)));
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
 }
@@ -255,7 +211,7 @@ fn auto_falls_when_the_gpu_misses_its_target_and_a_fixed_value_stops_it() -> Res
     let memory = |display: &Display| display.report().map(|report| report.memory);
     let before = memory(&display);
     display.set_refresh_hz(Ok(1_000_000.0));
-    let lower = Some(window(Sizing::Auto(Scale::ThreeQuarters)));
+    let lower = Some(window(Scale::ThreeQuarters));
     let mut least_ms = 16.0f32;
     for _ in 0..MOST_FRAMES {
         display.acquire(16.0);
@@ -265,19 +221,23 @@ fn auto_falls_when_the_gpu_misses_its_target_and_a_fixed_value_stops_it() -> Res
             cpu_ms: Ok(0.000_1),
         });
         display.render(&scene, auto, Overlays::default());
-        assert_eq!(memory(&display), before);
         if display.output() == lower {
             break;
         }
+        assert_eq!(memory(&display), before);
         std::thread::yield_now();
     }
     assert_eq!(display.output(), lower);
+    let held = memory(&display);
+    let same = at(Resolution::Fixed(Scale::ThreeQuarters));
+    frame(&mut display, &scene, same);
+    assert_eq!((display.output(), memory(&display)), (lower, held));
     let whole = at(Resolution::Fixed(Scale::Whole));
     frame(&mut display, &scene, whole);
-    assert_eq!(display.output(), Some(window(Sizing::Fixed(Scale::Whole))));
+    assert_eq!(display.output(), Some(window(Scale::Whole)));
     assert_eq!(display.resolution().target_ms, Err(cause::FIXED_RESOLUTION));
     frame(&mut display, &scene, auto);
-    assert_eq!(display.output(), Some(window(Sizing::Auto(Scale::Whole))));
+    assert_eq!(display.output(), Some(window(Scale::Whole)));
     let classic = auto.with(SettingChange::Quality(QualityPreset::Classic));
     frame(&mut display, &scene, classic);
     assert_eq!(display.output(), Some(OutputMode::Classic));

@@ -1,10 +1,9 @@
-use core::cell::Cell;
 use core::fmt;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 
-use playdqmj1_gfx::{GpuContext, PortionedPicture, Scaling, SceneTarget, TargetSpec, wgpu};
+use playdqmj1_gfx::{GpuContext, Scaling, SceneTarget, wgpu};
 
 use super::{Renderer, WindowFrame};
 use crate::diagnostics::cause;
@@ -13,51 +12,20 @@ use crate::output::ScenePass;
 #[derive(Debug)]
 pub(super) struct Target {
     pub(super) scene: SceneTarget,
-    picture: Option<(Scaling, PortionedPicture)>,
+    picture: Option<(Scaling, wgpu::BindGroup)>,
     slot: usize,
-    drawn: Cell<(u32, u32)>,
 }
 
 impl Target {
-    const fn size(&self) -> (u32, u32) {
-        (self.scene.spec.width, self.scene.spec.height)
-    }
-
-    pub(super) fn is_direct(&self, pass: &ScenePass) -> bool {
-        pass.fills_window && self.size() == pass.drawn
-    }
-
     fn holds(&self, slot: usize, pass: &ScenePass) -> bool {
-        let wanted = TargetSpec {
-            offscreen: self.scene.spec.offscreen,
-            ..pass.target
-        };
         let scaling = self.picture.as_ref().map(|(scaling, _)| *scaling);
         self.slot == slot
-            && self.scene.spec == wanted
+            && self.scene.spec == pass.target
             && (!pass.target.offscreen || scaling == Some(pass.scaling))
     }
 
-    pub(super) fn output<'a>(
-        &'a self,
-        pass: &ScenePass,
-        surface: &'a wgpu::TextureView,
-    ) -> &'a wgpu::TextureView {
-        let picture = self.scene.picture().filter(|_| !self.is_direct(pass));
-        picture.unwrap_or(surface)
-    }
-
-    pub(super) fn shown(&self, pass: &ScenePass) -> Option<&wgpu::BindGroup> {
-        let picture = self.picture.as_ref().filter(|_| !self.is_direct(pass));
-        picture.map(|(_, picture)| picture.group())
-    }
-
-    fn show(&self, queue: &wgpu::Queue, pass: &ScenePass) {
-        if let Some((_, picture)) = &self.picture
-            && self.drawn.replace(pass.drawn) != pass.drawn
-        {
-            picture.show(queue, self.size(), pass.drawn);
-        }
+    pub(super) fn shown(&self) -> Option<&wgpu::BindGroup> {
+        self.picture.as_ref().map(|(_, group)| group)
     }
 }
 
@@ -130,14 +98,13 @@ impl Renderer {
         let device = &self.ctx.device;
         let scene = SceneTarget::new(device, self.pipeline.format, pass.target);
         let picture = scene.picture().map(|view| {
-            let picture = self.present.bind_portion(device, view, pass.scaling);
-            (pass.scaling, picture)
+            let group = self.present.bind(device, view, pass.scaling);
+            (pass.scaling, group)
         });
         Target {
-            picture,
             scene,
+            picture,
             slot,
-            drawn: Cell::default(),
         }
     }
 
@@ -159,16 +126,6 @@ impl Renderer {
             }
         }
         self.settle_creations();
-        for (slot, pass) in passes.iter().enumerate() {
-            let Some(pass) = pass else { continue };
-            if let Some(target) = self.targets[window].find(slot, pass) {
-                target.show(&self.ctx.queue, pass);
-            }
-        }
-    }
-
-    pub(super) fn show(&self, target: &Target, pass: &ScenePass) {
-        target.show(&self.ctx.queue, pass);
     }
 
     pub fn settle_creations(&mut self) {

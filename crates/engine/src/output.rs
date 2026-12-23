@@ -9,23 +9,9 @@ use crate::scene::Cameras;
 use crate::settings::{QualityPreset, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sizing {
-    Fixed(Scale),
-    Auto(Scale),
-}
-
-impl Sizing {
-    pub const fn scale(self) -> Scale {
-        match self {
-            Self::Fixed(scale) | Self::Auto(scale) => scale,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
     Classic,
-    Window { samples: u32, sizing: Sizing },
+    Window { samples: u32, scale: Scale },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,16 +43,12 @@ pub const fn samples_of(quality: QualityPreset, limits: OutputLimits) -> u32 {
     }
 }
 
-pub const fn output_mode(
-    quality: QualityPreset,
-    limits: OutputLimits,
-    sizing: Sizing,
-) -> OutputMode {
+pub const fn output_mode(quality: QualityPreset, limits: OutputLimits, scale: Scale) -> OutputMode {
     match quality {
         QualityPreset::Classic => OutputMode::Classic,
         QualityPreset::High | QualityPreset::Ultra => OutputMode::Window {
             samples: samples_of(quality, limits),
-            sizing,
+            scale,
         },
     }
 }
@@ -81,12 +63,10 @@ pub struct ScreenView {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScenePass {
-    pub drawn: (u32, u32),
     pub target: TargetSpec,
     pub views: [Option<ScreenView>; 2],
     pub place: ViewportRect,
     pub scaling: Scaling,
-    pub fills_window: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +83,10 @@ impl DrawnPicture {
             [Some(view), None] | [None, Some(view)] => {
                 ((view.rect.width, view.rect.height), view.shown)
             }
-            _ => (pass.drawn, (pass.place.width, pass.place.height)),
+            _ => (
+                (pass.target.width, pass.target.height),
+                (pass.place.width, pass.place.height),
+            ),
         };
         Some(Self {
             drawn,
@@ -167,8 +150,7 @@ pub fn scene_passes(
             }
             passes
         }
-        OutputMode::Window { samples, sizing } => {
-            let scale = sizing.scale();
+        OutputMode::Window { samples, scale } => {
             let mut views = [None; 2];
             for (index, (rect, camera, format)) in screens.into_iter().enumerate() {
                 views[index] = rect.zip(camera).map(|(rect, camera)| {
@@ -182,7 +164,7 @@ pub fn scene_passes(
                 });
             }
             [
-                Some(window_pass((width, height), samples, sizing, views)),
+                Some(window_pass((width, height), samples, scale, views)),
                 None,
             ]
         }
@@ -192,26 +174,20 @@ pub fn scene_passes(
 fn window_pass(
     window: (u32, u32),
     samples: u32,
-    sizing: Sizing,
+    scale: Scale,
     views: [Option<ScreenView>; 2],
 ) -> ScenePass {
-    let drawn = sizing.scale().size(window);
-    let (width, height) = match sizing {
-        Sizing::Auto(_) => (drawn.0.max(window.0), drawn.1.max(window.1)),
-        Sizing::Fixed(_) => drawn,
-    };
+    let (width, height) = scale.size(window);
     ScenePass {
-        drawn,
         target: TargetSpec {
             width,
             height,
             samples,
-            offscreen: drawn != window || matches!(sizing, Sizing::Auto(_)),
+            offscreen: (width, height) != window,
         },
         views,
         place: ViewportRect::full(window.0, window.1),
         scaling: Scaling::Linear,
-        fills_window: drawn == window,
     }
 }
 
@@ -220,7 +196,6 @@ fn classic(index: usize, rect: ViewportRect, camera: Camera, format: PictureForm
     let screen = ViewportRect::full(width, height);
     let place = canvas_rect(rect, (width, height));
     ScenePass {
-        drawn: (width, height),
         target: TargetSpec {
             width,
             height,
@@ -238,6 +213,5 @@ fn classic(index: usize, rect: ViewportRect, camera: Camera, format: PictureForm
         ],
         place,
         scaling: Scaling::Nearest,
-        fills_window: false,
     }
 }

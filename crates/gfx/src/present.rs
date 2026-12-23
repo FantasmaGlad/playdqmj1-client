@@ -6,42 +6,12 @@ pub enum Scaling {
     Linear,
 }
 
-const PORTION_BYTES: u64 = size_of::<[f32; 4]>() as u64;
-
-pub fn portion_of((width, height): (u32, u32), drawn: (u32, u32)) -> [f32; 4] {
-    let along = |drawn: u32, whole: u32| {
-        let (drawn, whole) = (drawn as f32, whole as f32);
-        let hidden = whole - drawn;
-        (hidden / whole, (hidden + 0.5) / whole)
-    };
-    let (across, down) = (along(drawn.0, width), along(drawn.1, height));
-    [across.0, down.0, across.1, down.1]
-}
-
-#[derive(Debug)]
-pub struct PortionedPicture {
-    group: wgpu::BindGroup,
-    portion: wgpu::Buffer,
-}
-
-impl PortionedPicture {
-    pub fn show(&self, queue: &wgpu::Queue, whole: (u32, u32), drawn: (u32, u32)) {
-        let portion = portion_of(whole, drawn);
-        queue.write_buffer(&self.portion, 0, bytemuck::bytes_of(&portion));
-    }
-
-    pub const fn group(&self) -> &wgpu::BindGroup {
-        &self.group
-    }
-}
-
 #[derive(Debug)]
 pub struct PresentPipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     nearest: wgpu::Sampler,
     linear: wgpu::Sampler,
-    whole: wgpu::Buffer,
 }
 
 impl PresentPipeline {
@@ -69,16 +39,6 @@ impl PresentPipeline {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: core::num::NonZeroU64::new(PORTION_BYTES),
-                    },
-                    count: None,
-                },
             ],
         });
         let sampler = |label, filter| {
@@ -94,7 +54,6 @@ impl PresentPipeline {
             layout,
             nearest: sampler("present_nearest", wgpu::FilterMode::Nearest),
             linear: sampler("present_linear", wgpu::FilterMode::Linear),
-            whole: portion_buffer(device),
         }
     }
 
@@ -104,27 +63,11 @@ impl PresentPipeline {
         picture: &wgpu::TextureView,
         scaling: Scaling,
     ) -> wgpu::BindGroup {
-        self.bind_sampled(device, picture, self.sampler(scaling))
-    }
-
-    pub fn bind_portion(
-        &self,
-        device: &wgpu::Device,
-        picture: &wgpu::TextureView,
-        scaling: Scaling,
-    ) -> PortionedPicture {
-        let portion = portion_buffer(device);
-        PortionedPicture {
-            group: self.group(device, picture, self.sampler(scaling), &portion),
-            portion,
-        }
-    }
-
-    const fn sampler(&self, scaling: Scaling) -> &wgpu::Sampler {
-        match scaling {
+        let sampler = match scaling {
             Scaling::Nearest => &self.nearest,
             Scaling::Linear => &self.linear,
-        }
+        };
+        self.bind_sampled(device, picture, sampler)
     }
 
     pub fn bind_sampled(
@@ -132,16 +75,6 @@ impl PresentPipeline {
         device: &wgpu::Device,
         picture: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
-    ) -> wgpu::BindGroup {
-        self.group(device, picture, sampler, &self.whole)
-    }
-
-    fn group(
-        &self,
-        device: &wgpu::Device,
-        picture: &wgpu::TextureView,
-        sampler: &wgpu::Sampler,
-        portion: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("present_bg"),
@@ -155,10 +88,6 @@ impl PresentPipeline {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(sampler),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: portion.as_entire_binding(),
-                },
             ],
         })
     }
@@ -168,15 +97,6 @@ impl PresentPipeline {
         pass.set_bind_group(0, picture, &[]);
         pass.draw(0..3, 0..1);
     }
-}
-
-fn portion_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("present_portion"),
-        size: PORTION_BYTES,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }
 
 fn render_pipeline(

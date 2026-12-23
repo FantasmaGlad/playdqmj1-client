@@ -8,7 +8,7 @@ use crate::diagnostics::{
 use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::output::{
-    DrawnPicture, OutputMode, Sizing, effective_quality, filter_of, output_mode, scene_passes,
+    DrawnPicture, OutputMode, effective_quality, filter_of, output_mode, scene_passes,
 };
 use crate::renderer::WindowFrame;
 use crate::resolution::Scale;
@@ -198,7 +198,7 @@ impl Display {
             let quality = effective_quality(settings);
             let candidate = Candidate {
                 screens: (settings.display, settings.format),
-                mode: output_mode(quality, limits, Sizing::Fixed(scale)),
+                mode: output_mode(quality, limits, scale),
                 filter: filter_of(quality),
             };
             let known = candidates.iter().position(|other| *other == candidate);

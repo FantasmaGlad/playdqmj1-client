@@ -101,9 +101,6 @@ impl Renderer {
                     rehearsal.targets.push(target);
                 }
             }
-            if let Some(target) = self.rehearsal_target(slot, pass) {
-                self.show(target, pass);
-            }
         }
         let Some(rehearsal) = self.rehearsal.as_mut() else {
             return;

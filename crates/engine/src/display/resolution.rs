@@ -5,7 +5,7 @@ use crate::auto_resolution::{AutoResolution, FrameLoad, target_ms};
 use crate::cadence::{FrameLimit, FrameRate};
 use crate::diagnostics::{Measure, Reading, Words, cause, in_mean};
 use crate::format::PictureFormat;
-use crate::output::{OutputLimits, Sizing, effective_quality};
+use crate::output::{OutputLimits, effective_quality};
 use crate::resolution::{Refusals, Resolution, ResolutionReport, Scale};
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
 use crate::stable_rate::StableRate;
@@ -261,7 +261,7 @@ impl Display {
         control.refusals.granted(wanted, limits, self.sizes())
     }
 
-    pub(super) fn choose_sizing(&mut self, settings: Settings, limits: OutputLimits) -> Sizing {
+    pub(super) fn choose_scale(&mut self, settings: Settings, limits: OutputLimits) -> Scale {
         let timer = self.renderer.as_ref().map(|renderer| {
             let timer = renderer.timer();
             (timer.state(), timer.readings(), timer.last_ms())
@@ -291,15 +291,12 @@ impl Display {
         control.hold(settings, follows_screen, load);
         if quality == QualityPreset::Classic {
             control.scale = Err(cause::CONSOLE_PICTURE);
-            return Sizing::Fixed(Scale::Whole);
+            return Scale::Whole;
         }
         let scale = self.scale_for(settings, limits);
         self.resolution.scale = Ok(scale);
         self.tell_lowered(settings, limits, scale);
-        match settings.resolution {
-            Resolution::Auto => Sizing::Auto(scale),
-            Resolution::Fixed(_) => Sizing::Fixed(scale),
-        }
+        scale
     }
 
     fn tell_lowered(&mut self, settings: Settings, limits: OutputLimits, scale: Scale) {

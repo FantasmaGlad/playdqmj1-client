@@ -2,8 +2,7 @@ use std::rc::Rc;
 
 use playdqmj1_engine::renderer::Renderer;
 use playdqmj1_engine::{
-    DisplayMode, Instance, OutputMode, PictureFormat, Scale, Sizing, Window, WindowFrame,
-    screen_layout,
+    DisplayMode, Instance, OutputMode, PictureFormat, Scale, Window, WindowFrame, screen_layout,
 };
 use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface};
 
@@ -48,10 +47,7 @@ fn drawn(scale: Scale) -> Result<Picture, String> {
             Window::Main,
             SIZE,
         ),
-        mode: OutputMode::Window {
-            samples: 1,
-            sizing: Sizing::Fixed(scale),
-        },
+        mode: OutputMode::Window { samples: 1, scale },
         filter: FilterMode::LinearSmooth,
         overlay: &overlay,
     };

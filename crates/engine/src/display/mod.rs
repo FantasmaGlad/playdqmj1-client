@@ -289,8 +289,8 @@ impl Display {
                 "ultra: no 4x multisampling on {format:?}, one sample per pixel"
             ));
         }
-        let sizing = self.choose_sizing(settings, limits);
-        let mode = output_mode(quality, limits, sizing);
+        let scale = self.choose_scale(settings, limits);
+        let mode = output_mode(quality, limits, scale);
         self.output = Some(mode);
         Some(mode)
     }

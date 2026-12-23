@@ -39,7 +39,7 @@ pub use model_catalog::{
     ModelEntry, SceneError,
 };
 pub use output::{
-    DrawnPicture, OutputLimits, OutputMode, Sizing, effective_quality, output_mode, samples_of,
+    DrawnPicture, OutputLimits, OutputMode, effective_quality, output_mode, samples_of,
 };
 pub use recovery::Recovery;
 pub use renderer::{FrameStats, Renderer, WindowFrame, timing_id};
