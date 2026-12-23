@@ -12,6 +12,7 @@ const SETTLE_FRAMES: u32 = 8;
 const MISSED: f32 = 1.02;
 const GPU_BOUND: f32 = 0.9;
 const COMFORT: f32 = 0.75;
+const LEAST_GAIN: f32 = 0.95;
 
 pub fn target_ms(settings: Settings, follows_screen: bool, refresh_hz: Reading) -> Reading {
     let screen = refresh_hz.map(|hz| 1_000.0 / hz);
@@ -112,6 +113,8 @@ pub struct AutoResolution {
     missing: bool,
     suspected: bool,
     patience: Patience,
+    before_fall_ms: Option<f32>,
+    vain: Option<Patience>,
 }
 
 impl Default for AutoResolution {
@@ -123,6 +126,8 @@ impl Default for AutoResolution {
             missing: false,
             suspected: false,
             patience: Patience::default(),
+            before_fall_ms: None,
+            vain: None,
         }
     }
 }
@@ -141,6 +146,8 @@ impl AutoResolution {
         self.missing = false;
         self.suspected = false;
         self.patience = Patience::default();
+        self.before_fall_ms = None;
+        self.vain = None;
     }
 
     pub fn reset(&mut self) {
@@ -173,6 +180,17 @@ impl AutoResolution {
     fn judge(&mut self, target_ms: f32) {
         let gpu_ms = self.window.gpu_ms();
         let period_ms = self.window.period_ms();
+        let elapsed_ms = self.window.elapsed_ms;
+        let vain = self.vain.as_mut();
+        let may_fall = vain.is_none_or(|delay| delay.rests(elapsed_ms));
+        if let Some((before, after)) = self.before_fall_ms.zip(gpu_ms) {
+            self.before_fall_ms = None;
+            if after > before * LEAST_GAIN {
+                self.cancel_fall();
+                return;
+            }
+            self.vain = None;
+        }
         if period_ms > target_ms * MISSED {
             self.patience.restart();
             let bound = gpu_ms.zip(self.window.cpu_ms());
@@ -183,7 +201,8 @@ impl AutoResolution {
             let suspected = is_gpu || gpu_ms.is_none();
             let confirmed = core::mem::replace(&mut self.suspected, suspected) && is_gpu;
             self.missing = true;
-            if let Some(lower) = self.scale.lower().filter(|_| confirmed) {
+            if let Some(lower) = self.scale.lower().filter(|_| confirmed && may_fall) {
+                self.before_fall_ms = gpu_ms;
                 self.fall_to(lower);
             }
             return;
@@ -198,9 +217,10 @@ impl AutoResolution {
             self.patience.restart();
             return;
         }
-        let rested = self.patience.rests(self.window.elapsed_ms);
+        let rested = self.patience.rests(elapsed_ms);
         if let Some(higher) = higher.filter(|_| rested) {
             self.scale = higher;
+            self.before_fall_ms = None;
             self.patience.rise();
             self.settle();
         }
@@ -209,6 +229,17 @@ impl AutoResolution {
     fn fall_to(&mut self, lower: Scale) {
         self.scale = lower;
         self.patience.fall();
+        self.settle();
+    }
+
+    fn cancel_fall(&mut self) {
+        self.vain = Some(self.vain.map_or_else(Patience::default, |mut delay| {
+            delay.rise();
+            delay.fall();
+            delay
+        }));
+        self.suspected = false;
+        self.scale = self.scale.higher().unwrap_or(self.scale);
         self.settle();
     }
 }

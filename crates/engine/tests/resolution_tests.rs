@@ -19,6 +19,7 @@ struct Machine {
     target_ms: f32,
     paced: bool,
     timed: Timed,
+    filled: f32,
     changes: Vec<(f32, &'static str)>,
     clock_ms: f32,
 }
@@ -30,6 +31,7 @@ impl Machine {
             target_ms,
             paced,
             timed: Timed::WhenAsked,
+            filled: 1.0,
             changes: Vec::new(),
             clock_ms: 0.0,
         }
@@ -37,7 +39,7 @@ impl Machine {
 
     fn frame(&mut self, cpu_ms: f32, whole_gpu_ms: f32) {
         let before = self.auto.scale();
-        let gpu_ms = whole_gpu_ms * before.pixels();
+        let gpu_ms = whole_gpu_ms * (1.0 - self.filled * (1.0 - before.pixels()));
         let least = if self.paced { self.target_ms } else { 0.0 };
         let period_ms = cpu_ms.max(gpu_ms).max(least);
         let is_timed = match self.timed {
@@ -98,6 +100,58 @@ fn a_steady_load_settles_once_and_a_held_rate_changes_nothing() {
             }
         }
     }
+}
+
+#[test]
+fn a_step_that_speeds_nothing_up_is_taken_back_and_tried_less_and_less() {
+    let mut machine = Machine::new(SCREEN_MS, false);
+    machine.filled = 0.05;
+    machine.run(3_600.0, |_| (0.2, 25.0));
+    assert_eq!(machine.auto.scale(), Scale::Whole);
+    assert_eq!(machine.changes[0].1, "75%");
+    let spent = machine.changes[1].0 - machine.changes[0].0;
+    assert!(spent < 1_000.0, "{:?}", machine.changes);
+    assert!(machine.changes.len() <= 32, "{:?}", machine.changes);
+    assert!(machine.after(1_800.0) <= 8, "{:?}", machine.changes);
+}
+
+#[test]
+fn a_step_after_a_useful_one_is_taken_back_alone() {
+    let mut auto = AutoResolution::default();
+    let mut lowest = Scale::Whole;
+    for _ in 0..30_000 {
+        let gpu_ms = match auto.scale() {
+            Scale::Whole => 30.0,
+            Scale::ThreeQuarters => 20.0,
+            _ => 19.8,
+        };
+        let load = FrameLoad {
+            period_ms: gpu_ms,
+            cpu_ms: Some(0.2),
+            gpu_ms: Some(gpu_ms),
+            ..FrameLoad::default()
+        };
+        auto.observe(SCREEN_MS, load);
+        lowest = lowest.min(auto.scale());
+    }
+    assert_eq!(lowest, Scale::TwoThirds);
+    assert_eq!(auto.scale(), Scale::ThreeQuarters);
+}
+
+#[test]
+fn a_useful_step_forgets_the_vain_ones() {
+    let mut machine = Machine::new(SCREEN_MS, false);
+    machine.filled = 0.0;
+    machine.run(1_200.0, |_| (0.2, 25.0));
+    assert_eq!(machine.auto.scale(), Scale::Whole);
+    machine.filled = 1.0;
+    machine.run(600.0, |_| (0.2, 25.0));
+    assert_eq!(machine.auto.scale(), Scale::ThreeQuarters);
+    machine.changes.clear();
+    machine.filled = 0.0;
+    machine.run(60.0, |_| (0.2, 20.0));
+    let tries = machine.changes.len() / 2;
+    assert!((4..=6).contains(&tries), "{:?}", machine.changes);
 }
 
 #[test]

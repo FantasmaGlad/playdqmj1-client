@@ -388,8 +388,9 @@ mod tests {
             ..FrameLoad::default()
         };
         for _ in 0..200 {
-            control.steer(Some(load(30.0, 28.0)));
-            control.hold(settings, false, Some(load(30.0, 28.0)));
+            let gpu_ms = 28.0 * control.auto.scale().pixels();
+            control.steer(Some(load(30.0, gpu_ms)));
+            control.hold(settings, false, Some(load(30.0, gpu_ms)));
         }
         assert!(control.auto.scale() < Scale::Whole);
         let rate = |control: &ResolutionControl| control.held().map(FrameRate::per_second);
