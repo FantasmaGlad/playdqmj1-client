@@ -73,9 +73,8 @@ impl Display {
             samples: samples_of(effective_quality(settings), limits),
         };
         if refusals.is_empty() {
-            if !is_creating {
-                self.resolution.created(settings.resolution, mode);
-            }
+            self.resolution
+                .created(settings.resolution, mode, is_creating);
             return None;
         }
         for refusal in refusals {
@@ -100,5 +99,129 @@ impl Display {
             return OutputMode::Bare;
         }
         mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::pin::pin;
+    use core::task::{Context, Poll, Waker};
+
+    use playdqmj1_gfx::{Acquired, AdapterChoice, MaskImage, Swapchain, wgpu};
+
+    use super::*;
+    use crate::display::DisplayConfig;
+    use crate::format::PictureFormat;
+    use crate::scene::{Cameras, Light, SceneParams};
+    use crate::settings::{DisplayMode, SettingChange};
+    use crate::windows::SurfaceSource;
+
+    #[derive(Debug)]
+    struct Blank;
+
+    impl Swapchain for Blank {
+        fn window_surface(&self) -> Option<&wgpu::Surface<'static>> {
+            None
+        }
+
+        fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
+            wgpu::SurfaceCapabilities {
+                formats: vec![wgpu::TextureFormat::Rgba8Unorm],
+                present_modes: vec![wgpu::PresentMode::Fifo],
+                alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+                ..wgpu::SurfaceCapabilities::default()
+            }
+        }
+
+        fn configure(&self, _: &wgpu::Device, _: &wgpu::SurfaceConfiguration) {}
+
+        fn acquire(&self) -> Acquired {
+            Acquired::Skipped
+        }
+    }
+
+    fn software() -> Result<Display, String> {
+        let source = SurfaceSource::new(|_| Ok(Box::new(Blank)));
+        let config = DisplayConfig {
+            adapter: AdapterChoice::Software,
+            unlocked: false,
+        };
+        let atlas = MaskImage {
+            width: 8,
+            height: 8,
+            coverage: vec![255; 64],
+        };
+        let mut opening = pin!(Display::create(source, (64, 48), config, &atlas));
+        let mut context = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(display) = opening.as_mut().poll(&mut context) {
+                return display.map_err(|err| err.to_string());
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+    fn a_target_the_card_refuses_gives_the_next_scale_and_the_former_value() -> Result<(), String> {
+        let at = |scale| {
+            Settings::default()
+                .with(SettingChange::Quality(QualityPreset::High))
+                .with(SettingChange::Resolution(Resolution::Fixed(scale)))
+        };
+        let window = |scale| OutputMode::Window { samples: 1, scale };
+        let mut display = software()?;
+        let limits = display.limits().ok_or("device")?;
+        let size = (limits.max_texture_size / 2 + 8, 4);
+        display.resize(Window::Main, size.0, size.1);
+        let scene = Scene {
+            instances: Vec::new(),
+            cameras: Cameras::default(),
+            params: SceneParams {
+                clear: [0.0; 3],
+                fog: None,
+                lights: [Light::OFF; 4],
+            },
+        };
+        let ask = |display: &mut Display, mode| {
+            let layout = screen_layout(
+                (DisplayMode::Adaptive, PictureFormat::Auto),
+                Window::Main,
+                size,
+            );
+            if let Some(renderer) = display.renderer.as_mut() {
+                renderer.prepare_targets(&WindowFrame {
+                    window: Window::Main,
+                    size,
+                    scene: &scene,
+                    layout,
+                    mode,
+                    filter: filter_of(QualityPreset::High),
+                    overlay: &[],
+                });
+            }
+        };
+        ask(&mut display, window(Scale::Whole));
+        let kept = display.next_mode(at(Scale::Whole), window(Scale::Whole));
+        assert_eq!(kept, None);
+        ask(&mut display, window(Scale::Double));
+        let next = display.next_mode(at(Scale::Double), window(Scale::Double));
+        assert_eq!(next, Some(window(Scale::OneAndHalf)));
+        ask(&mut display, window(Scale::OneAndHalf));
+        let settled = display.next_mode(at(Scale::Double), window(Scale::OneAndHalf));
+        assert_eq!(settled, None);
+        let former = Resolution::Fixed(Scale::Whole);
+        assert_eq!(display.take_reverted(), Some(former));
+        let report = display.resolution();
+        assert_eq!(report.scale, Ok(Scale::OneAndHalf));
+        assert_eq!(
+            report.gap(at(Scale::Double).resolution),
+            Some(cause::REFUSED)
+        );
+        let events = display.take_events();
+        assert_eq!(events[0], "resolution 200% refused by the gpu: refused");
+        assert!(events[1].starts_with("gpu error: "), "{events:?}");
+        assert_eq!(events.len(), 2, "{events:?}");
+        Ok(())
     }
 }

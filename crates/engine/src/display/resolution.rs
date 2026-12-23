@@ -240,7 +240,10 @@ impl ResolutionControl {
         ))
     }
 
-    pub(super) fn created(&mut self, chosen: Resolution, mode: OutputMode) {
+    pub(super) fn created(&mut self, chosen: Resolution, mode: OutputMode, is_creating: bool) {
+        if is_creating {
+            return;
+        }
         if let OutputMode::Window { scale, .. } = mode {
             self.refusals.allow(scale);
             self.retry.reset();
@@ -406,13 +409,13 @@ mod tests {
     #[test]
     fn a_value_refused_at_its_creation_returns_to_the_one_before() {
         let mut control = ResolutionControl::default();
-        control.created(WHOLE, window(Scale::Whole));
+        control.created(WHOLE, window(Scale::Whole), false);
         let refused = control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
         assert_eq!(
             refused.as_deref(),
             Some("resolution 200% refused by the gpu: out of memory")
         );
-        control.created(DOUBLE, window(Scale::OneAndHalf));
+        control.created(DOUBLE, window(Scale::OneAndHalf), false);
         assert_eq!(control.kept, WHOLE);
         let config = DisplayConfig {
             adapter: AdapterChoice::Software,
@@ -437,10 +440,20 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_kept_only_once_the_card_has_answered() {
+        let mut control = ResolutionControl::default();
+        control.created(WHOLE, window(Scale::Whole), false);
+        control.created(DOUBLE, window(Scale::Double), true);
+        assert_eq!(control.kept, WHOLE);
+        control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
+        assert_eq!(control.reverted, Some(WHOLE));
+    }
+
+    #[test]
     fn a_late_answer_is_charged_to_the_scale_it_was_asked_for() {
         let half = Resolution::Fixed(Scale::Half);
         let mut control = ResolutionControl::default();
-        control.created(WHOLE, window(Scale::Whole));
+        control.created(WHOLE, window(Scale::Whole), false);
         assert!(
             control
                 .refused(half, refusal(Scale::Double), &DRAWN)
@@ -478,7 +491,7 @@ mod tests {
             }
         }
         assert_eq!(asked, 13);
-        control.created(Resolution::Auto, window(Scale::Half));
+        control.created(Resolution::Auto, window(Scale::Half), false);
         control.wait(16.0);
         assert!(control.may_create);
         assert!(!control.refusals.refuses(Resolution::Fixed(Scale::Half)));
@@ -509,7 +522,7 @@ mod tests {
     #[test]
     fn a_lost_device_forgets_its_refusals_and_keeps_the_value_of_the_player() {
         let mut control = ResolutionControl::default();
-        control.created(WHOLE, window(Scale::Whole));
+        control.created(WHOLE, window(Scale::Whole), false);
         control.refused(DOUBLE, refusal(Scale::Double), &DRAWN);
         control.forget_device();
         assert!(!control.refusals.refuses(DOUBLE));
