@@ -28,24 +28,21 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
 </p>
 
-## Install
+The client shows the models, the music and the settings of the game. No battle can be played yet. No game data is included: bring a ROM of your own copy, it stays on your device.
 
-Play in the browser at [play.dqmj1.wiki](https://play.dqmj1.wiki), or build the desktop client with [Rust](https://rustup.rs):
+## Download
 
-```sh
-cargo install --locked --git \
-  https://github.com/FantasmaGlad/playdqmj1-client \
-  playdqmj1-native
-playdqmj1 game.nds
-```
+| System | x86_64 | ARM64 |
+| :--- | :--- | :--- |
+| <img src="docs/icons/debian.svg" width="20" height="20" valign="middle" alt="Debian">&nbsp;**Debian,&nbsp;Ubuntu** | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_amd64.deb) | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_arm64.deb) |
+| <img src="docs/icons/fedora.svg" width="20" height="20" valign="middle" alt="Fedora">&nbsp;**Fedora,&nbsp;openSUSE** | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.x86_64.rpm) | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.aarch64.rpm) |
+| <img src="docs/icons/arch.svg" width="20" height="20" valign="middle" alt="Arch Linux">&nbsp;**Arch** | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-x86_64.pkg.tar.zst) | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-aarch64.pkg.tar.zst) |
+| <img src="docs/icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;**Any&nbsp;Linux** | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz) | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz) |
+| <img src="docs/icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;**Windows** | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe) | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe) |
+| <img src="docs/icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
+| **Browser** | [Play](https://play.dqmj1.wiki) | [Play](https://play.dqmj1.wiki) |
 
-On Debian and Ubuntu, install `libasound2-dev` and `pkg-config` first.
-
-No game data is included. Bring a ROM of your own copy: it stays on your device.
-
-## Security
-
-Report a vulnerability privately: [security policy](docs/SECURITY.md).
+Linux needs glibc&nbsp;2.34 or later and a Vulkan or OpenGL driver, Windows needs Windows&nbsp;10 or later, macOS needs macOS&nbsp;14.2 or later. The notes of each [release](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest) give the commands that check a file with the [release key](https://security.dqmj1.wiki).
 
 ## Contributing
 
@@ -59,6 +56,7 @@ Read the [contributing guide](docs/CONTRIBUTING.md) and the [code of conduct](do
 | [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | PvP server and public API |
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, battles and protocol |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM tools and verification |
+| [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Vulnerability reports and release keys |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki) |
 

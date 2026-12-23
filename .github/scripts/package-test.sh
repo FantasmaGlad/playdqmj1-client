@@ -17,7 +17,7 @@ compile() {
 check_linux() {
   local run=("$scripts/check-binary.sh" "$binary" linux-x86_64 1.0.0 "$commit" /nonexistent/checkout)
   local hardened=(-fPIE -pie "-Wl,-z,relro,-z,now" "-Wl,-z,noexecstack") names=(-DPATH='"/build"' -DREVISION='"0123456"')
-  local libraries=(-lasound -lgcc_s -lm)
+  local libraries=(-lasound -lgcc_s -lm) page
   : > "$work/empty.c"
   gcc -shared -Wl,-soname,libasound.so.2 -o "$work/libasound.so" "$work/empty.c"
   cp "$work/libasound.so" "$work/libasound.so.2"
@@ -47,6 +47,10 @@ check_linux() {
   compile "${hardened[@]}" "${names[@]}"
   accepts "Linux: the notes name the glibc of the ceiling" \
     grep -qF "glibc $(sed -n 's/^GLIBC_CEILING=//p' "$scripts/check-binary.sh") or later" "$scripts/../release/notes.md"
+  for page in README.md docs/README.fr.md docs/README.ja.md; do
+    accepts "Linux: $page names it" \
+      grep -qF "glibc&nbsp;$(sed -n 's/^GLIBC_CEILING=//p' "$scripts/check-binary.sh") " "$scripts/../../$page"
+  done
   mkdir "$work/old"
   sed 's/^GLIBC_CEILING=.*/GLIBC_CEILING=2.1/' "$scripts/check-binary.sh" > "$work/old/check-binary.sh"
   chmod +x "$work/old/check-binary.sh"

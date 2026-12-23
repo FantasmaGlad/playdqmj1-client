@@ -123,6 +123,7 @@ check_draft() {
   accepts "a published release is left alone" test -z "$(grep -E 'DELETE|release create' "$work/calls" || true)"
   accepts "the notes name the version" grep -qxF "tag=v1.0.0" "$work/notes"
   accepts_with "the notes name every file to install" "12" notes_name_the_files
+  accepts_with "every language of the readme links every file to install" "36" readmes_link_the_files
   echo extra > "$work/dist/extra"
   refuses "a file added after verification" "the files to publish are not the verified ones" "${run[@]}"
   rm "$work/dist/extra"
@@ -140,6 +141,18 @@ notes_name_the_files() {
   for file in "$work/dist"/*{deb,rpm,pkg.tar.zst,tar.gz,exe,dmg}; do
     grep -qF "\`$(basename "$file")\`" "$work/notes" || { echo "absent: $file" && return 1; }
     count=$((count + 1))
+  done
+  echo "$count"
+}
+
+readmes_link_the_files() {
+  local root="$scripts/../.." page file count=0
+  for page in README.md docs/README.fr.md docs/README.ja.md; do
+    for file in "$work/dist"/*{deb,rpm,pkg.tar.zst,tar.gz,exe,dmg}; do
+      grep -qF "/playdqmj1-client/releases/latest/download/$(basename "$file"))" "$root/$page" \
+        || { echo "absent from $page: $file" && return 1; }
+      count=$((count + 1))
+    done
   done
   echo "$count"
 }
