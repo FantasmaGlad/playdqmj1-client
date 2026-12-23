@@ -96,6 +96,51 @@ fn a_moment_fits_in_a_kibibyte() {
 }
 
 #[test]
+fn a_moment_carries_the_items_that_its_reference_gives() -> Result<(), Full> {
+    let mut moment = full_moment(0)?;
+    assert_eq!(moment.effects.iter().count(), 8);
+    assert_eq!(moment.sounds.iter().count(), 4);
+    assert_eq!(moment.gaps.iter().count(), 4);
+    assert_eq!(moment.sounds.push(Sound::Music(56)), Err(Full { max: 4 }));
+    assert_eq!(OPAQUE, 31);
+    Ok(())
+}
+
+#[test]
+fn a_gap_says_its_cause() {
+    let said = [
+        Gap::UnknownFighter { slot: 5 },
+        Gap::MissingModel { slot: 7 },
+        Gap::UnstagedEvent { rank: 12 },
+        Gap::UnstagedEffect { effect: 95 },
+        Gap::MissingMessage {
+            section: 2,
+            index: 326,
+        },
+        Gap::MissingPosture {
+            slot: 4,
+            posture: 3,
+        },
+        Gap::MissingEffectFile { file: 60 },
+        Gap::VitalsDrift { slot: 1 },
+        Gap::Crowded,
+    ]
+    .map(|gap| gap.to_string());
+    let expected = [
+        "no fighter stands in slot 5",
+        "the figure of slot 7 has no model",
+        "event 12 has no staging, only a line",
+        "effect 95 has no staging",
+        "section 2 of the messages holds no entry 326",
+        "the fighter of slot 4 has no posture 3",
+        "effect file 60 has no length",
+        "the events of slot 1 do not add up to its board",
+        "a step holds more items than a moment carries",
+    ];
+    assert_eq!(said, expected);
+}
+
+#[test]
 fn a_list_keeps_the_order_and_refuses_one_item_too_many() -> Result<(), Full> {
     let mut sounds = Few::<Sound, 2>::EMPTY;
     sounds.push(Sound::Music(56))?;

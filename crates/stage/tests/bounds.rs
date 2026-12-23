@@ -87,7 +87,8 @@ fn an_opening_refuses_an_empty_side_and_an_unusable_scenery() -> Result<(), Prot
 #[test]
 fn a_script_holds_a_whole_log_and_nothing_more() -> Result<(), Box<dyn std::error::Error>> {
     let after = board(&[0], &[4])?;
-    let log = [LogEvent::Fainted { target: 4 }; MAX_LOG_EVENTS + 1];
+    assert_eq!(MAX_LOG_EVENTS, 640);
+    let log = [LogEvent::Fainted { target: 4 }; 641];
     let script = Script::new(&Events::new(&log[1..], 0)?, after)?;
     assert_eq!(script.events().len(), MAX_LOG_EVENTS);
     assert_eq!(script.after(), &after);
@@ -146,11 +147,13 @@ fn a_length_is_kept_within_the_files_of_the_game() -> Result<(), LengthError> {
     assert_eq!(lengths.posture(5, Posture::ATTACK), None);
     assert_eq!(lengths.effect(60), None);
     lengths.set_posture(5, Posture::ATTACK, 47)?;
-    lengths.set_effect(511, MAX_FRAMES)?;
+    lengths.set_effect(430, 500)?;
+    lengths.set_effect(511, 512)?;
     assert_eq!(lengths.posture(5, Posture::ATTACK), Some(47));
     assert_eq!(lengths.posture(5, Posture::HURT), None);
     assert_eq!(lengths.posture(4, Posture::ATTACK), None);
-    assert_eq!(lengths.effect(511), Some(MAX_FRAMES));
+    assert_eq!(lengths.effect(430), Some(500));
+    assert_eq!(lengths.effect(511), Some(512));
     assert_eq!(lengths.posture(8, Posture::IDLE), None);
     assert_eq!(lengths.effect(512), None);
 
@@ -158,14 +161,39 @@ fn a_length_is_kept_within_the_files_of_the_game() -> Result<(), LengthError> {
     assert_eq!(slot, Err(LengthError::UnknownSlot { slot: 8 }));
     let file = lengths.set_effect(512, 1);
     assert_eq!(file, Err(LengthError::UnknownFile { file: 512 }));
-    assert_eq!(EFFECT_FILES, 512);
-    for frames in [0, MAX_FRAMES + 1] {
+    assert_eq!((EFFECT_FILES, MAX_FRAMES), (512, 512));
+    for frames in [0, 513] {
         let refusal = Err(LengthError::OutOfRange { frames });
         assert_eq!(lengths.set_posture(5, Posture::ATTACK, frames), refusal);
         assert_eq!(lengths.set_effect(60, frames), refusal);
     }
     assert_eq!(lengths.posture(5, Posture::ATTACK), Some(47));
     Ok(())
+}
+
+#[test]
+fn a_refusal_says_what_it_refuses() {
+    let said = [
+        OpeningError::EmptySide { side: 1 }.to_string(),
+        OpeningError::InvalidScenery.to_string(),
+        ScriptError::TooManyEvents.to_string(),
+        ScriptError::HiddenEvent { rank: 3 }.to_string(),
+        ScriptError::OtherViewer { rank: 4 }.to_string(),
+        LengthError::UnknownSlot { slot: 8 }.to_string(),
+        LengthError::UnknownFile { file: 512 }.to_string(),
+        LengthError::OutOfRange { frames: 0 }.to_string(),
+    ];
+    let expected = [
+        "side 1 brings no monster",
+        "the name of a scenery is 1 to 7 visible ASCII signs",
+        "a turn holds more than 640 events",
+        "event 3 tells what the viewer of the board must not see",
+        "event 4 hides from the viewer of the board what is its own",
+        "a battle has no slot 8",
+        "effect file 512 is not below 512",
+        "0 frames are not between 1 and 512",
+    ];
+    assert_eq!(said, expected);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 Reference of `crates/stage`, the crate that stands between the rules of a battle and its picture. It takes the events that [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) logs and describes moments: who stands where, in which posture, under which camera, with which line of text and which sounds. The crate declares its inputs, its output and their bounds. It holds no code that plays a script.
 
-The crate decides nothing and changes no result. It is `no_std` and depends on `playdqmj1-core` alone. `crates/stage/tests/architecture.rs` refuses any other dependency, a clock, a file, a global, a float and the types of the core that hold a hidden state or a rule.
+The crate decides nothing and changes no result. It is `no_std` and depends on `playdqmj1-core` alone. `crates/stage/tests/architecture.rs` refuses any other dependency, a clock, a file, a global, a float and every name of the core that its list does not admit: the list holds no rule and no type with a hidden state.
 
 ## Time
 
@@ -49,7 +49,8 @@ Read or measured in the European version under an emulator, over three actions o
 | Posture of a wounded monster | frames of its `.nsbca`, less one | file |
 | Effect | frames of its `.efc`, plus three | file |
 | Pause in a message, command `0xE9` | 16, plus 8 for each notch of the setting; a key at 7 | `0x0206DFF0` |
-| Message window | its pauses, plus two | `message1` |
+| Message window | its pauses, plus two; 1 without a pause | `message1` |
+| Next part after the launch | 1; 2 when the launch plays an effect | `0x021B3C88` |
 | Damage message after the effect starts | 1 | `0x021B3C88` |
 | HP after the window closes | 1 | `0x021B6068` |
 | Next action after the HP | 29 or 30; the cause of the difference is unknown | measured |
@@ -58,8 +59,10 @@ The original draws from its main generator at every step, even when nobody acts.
 
 ## Comparison with the original
 
-`0x0221E418` counts the steps of a battle. A recording of the memory at every refresh is reduced with this counter to the last refresh of each step, because the writes of one step can span two refreshes. A step that lasts longer than two refreshes while a file loads is reported and not reproduced.
+No scene is compared with the original: that needs the code that plays a script. The rules of such a comparison follow.
 
-Phase, action, posture, place, message, HP, effect and camera are compared exactly, in fixed point. A comparison counts only if it also refuses a recording with a missing step, a pause shorter by one step and an unexpected `Gap`. A recording holds data of the game: it stays out of this repository, and its test is ignored by default.
+`0x0221E418` counts the steps of a battle. A recording of the memory at every refresh is reduced with this counter to the last refresh of each step, because the writes of one step can span two refreshes. A step that lasts longer than two refreshes while a file loads is to be reported, not reproduced.
+
+Phase, action, posture, place, message, HP, effect and camera have to be equal, in fixed point. The comparison has to refuse a recording with a missing step, a pause shorter by one step and an unexpected `Gap`. A recording holds data of the game and stays out of this repository.
 
 Not measured: critical and missed blows, spells, healing, ailments, items, several targets, sounds, numbers and the opacity of a fallen monster.
