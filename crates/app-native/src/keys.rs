@@ -42,3 +42,37 @@ pub const fn map_key(key: PhysicalKey) -> Option<Key> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_letter_and_arrow_keeps_its_own_name() {
+        use KeyCode::{
+            KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN,
+            KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+        };
+        let letters = [
+            KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN,
+            KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+        ];
+        for (code, letter) in letters.into_iter().zip(b'A'..=b'Z') {
+            let key = map_key(PhysicalKey::Code(code));
+            assert_eq!(key, Some(Key::Letter(letter)), "{code:?}");
+        }
+        for (code, key) in [
+            (KeyCode::Escape, Some(Key::Escape)),
+            (KeyCode::F3, Some(Key::F3)),
+            (KeyCode::ArrowUp, Some(Key::Up)),
+            (KeyCode::ArrowDown, Some(Key::Down)),
+            (KeyCode::ArrowLeft, Some(Key::Left)),
+            (KeyCode::ArrowRight, Some(Key::Right)),
+            (KeyCode::Enter, Some(Key::Enter)),
+            (KeyCode::NumpadEnter, Some(Key::Enter)),
+            (KeyCode::F1, None),
+        ] {
+            assert_eq!(map_key(PhysicalKey::Code(code)), key, "{code:?}");
+        }
+    }
+}

@@ -26,10 +26,14 @@ impl Clipboard {
     }
 
     pub fn deliver(&mut self, text: &str, dir: Option<&ConfigDir>) -> String {
-        match self.copy(text) {
-            Ok(()) => String::from(COPIED),
-            Err(err) => save_instead(text, &err.to_string(), dir),
-        }
+        announced(text, self.copy(text), dir)
+    }
+}
+
+fn announced(text: &str, copied: Result<(), arboard::Error>, dir: Option<&ConfigDir>) -> String {
+    match copied {
+        Ok(()) => String::from(COPIED),
+        Err(err) => save_instead(text, &err.to_string(), dir),
     }
 }
 
@@ -67,5 +71,12 @@ mod tests {
             assert!(message.ends_with("; no clipboard"), "{message}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_copy_is_announced_only_when_it_was_made() {
+        assert_eq!(announced("{}", Ok(()), None), COPIED);
+        let failed = announced("{}", Err(arboard::Error::ContentNotAvailable), None);
+        assert!(failed.starts_with("diagnostics lost: "), "{failed}");
     }
 }

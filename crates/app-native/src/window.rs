@@ -111,18 +111,40 @@ fn is_reachable((x, y): (i32, i32), mut screens: impl Iterator<Item = Area>) -> 
 }
 
 pub fn remember_geometry(window: &Window, saved: &mut Preferences) {
-    if window.fullscreen().is_some() || window.is_minimized() == Some(true) {
-        return;
+    let size = window.inner_size().to_logical(window.scale_factor());
+    let shown = Shown {
+        fullscreen: window.fullscreen().is_some(),
+        minimized: window.is_minimized() == Some(true),
+        maximized: window.is_maximized(),
+        size: (size.width, size.height),
+        position: window.outer_position().ok().map(|p| (p.x, p.y)),
+    };
+    shown.remember(saved);
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    fullscreen: bool,
+    minimized: bool,
+    maximized: bool,
+    size: (u32, u32),
+    position: Option<(i32, i32)>,
+}
+
+impl Shown {
+    const fn remember(self, saved: &mut Preferences) {
+        if self.fullscreen || self.minimized {
+            return;
+        }
+        saved.maximized = self.maximized;
+        if self.maximized {
+            return;
+        }
+        if self.size.0 >= MIN_WINDOW.0 && self.size.1 >= MIN_WINDOW.1 {
+            saved.size = Some(self.size);
+        }
+        saved.position = self.position;
     }
-    saved.maximized = window.is_maximized();
-    if saved.maximized {
-        return;
-    }
-    let size = window.inner_size().to_logical::<u32>(window.scale_factor());
-    if size.width >= MIN_WINDOW.0 && size.height >= MIN_WINDOW.1 {
-        saved.size = Some((size.width, size.height));
-    }
-    saved.position = window.outer_position().ok().map(|p| (p.x, p.y));
 }
 
 #[cfg(test)]
@@ -184,5 +206,45 @@ mod tests {
             assert!(!is_reachable(position, screens()), "{position:?}");
         }
         assert!(!is_reachable((0, 0), core::iter::empty()));
+    }
+
+    #[test]
+    fn only_a_plain_window_gives_its_size_and_its_place() {
+        let plain = Shown {
+            fullscreen: false,
+            minimized: false,
+            maximized: false,
+            size: (800, 600),
+            position: Some((-8, 40)),
+        };
+        let small = Shown {
+            size: (100, 600),
+            ..plain
+        };
+        let maximized = Shown {
+            maximized: true,
+            ..plain
+        };
+        let fullscreen = Shown {
+            fullscreen: true,
+            ..maximized
+        };
+        let minimized = Shown {
+            minimized: true,
+            ..maximized
+        };
+        let place = Some((-8, 40));
+        for (shown, size, position, is_maximized) in [
+            (plain, Some((800, 600)), place, false),
+            (small, None, place, false),
+            (maximized, None, None, true),
+            (fullscreen, None, None, false),
+            (minimized, None, None, false),
+        ] {
+            let mut saved = Preferences::default();
+            shown.remember(&mut saved);
+            let found = (saved.size, saved.position, saved.maximized);
+            assert_eq!(found, (size, position, is_maximized), "{shown:?}");
+        }
     }
 }
