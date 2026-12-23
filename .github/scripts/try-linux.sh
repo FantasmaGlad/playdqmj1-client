@@ -20,7 +20,7 @@ case "$machine" in
   aarch64) arch=arch-arm architecture=arm64 ;;
   *) echo "ERROR: no package for $machine" >&2 && exit 1 ;;
 esac
-distributions=(debian ubuntu fedora opensuse "$arch" archive)
+distributions=(debian ubuntu-24.04 ubuntu-26.04 fedora opensuse "$arch" archive)
 
 # shellcheck disable=SC2016
 close_window='Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac -noreset &

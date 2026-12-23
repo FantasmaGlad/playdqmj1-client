@@ -13,7 +13,7 @@ prefix=/usr
 client=playdqmj1
 
 case "$distribution" in
-  debian | ubuntu) remove=(apt-get remove --yes playdqmj1) ;;
+  debian | ubuntu-*) remove=(apt-get remove --yes playdqmj1) ;;
   fedora | opensuse) remove=(rpm --erase playdqmj1) ;;
   arch | arch-arm) remove=(pacman --remove --noconfirm playdqmj1) ;;
   archive)
@@ -24,6 +24,10 @@ case "$distribution" in
   *) echo "ERROR: unknown distribution $distribution" >&2 && exit 2 ;;
 esac
 
+if [[ "$distribution" = ubuntu-* ]]; then
+  installed=$(sed -n 's/^VERSION_ID="\(.*\)"$/ubuntu-\1/p' /etc/os-release)
+  [ "$installed" = "$distribution" ] || { echo "ERROR: $distribution is tried on $installed" >&2; exit 1; }
+fi
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
   [ -s "$prefix/$file" ] || { echo "ERROR: $prefix/$file is absent" >&2; exit 1; }
 done

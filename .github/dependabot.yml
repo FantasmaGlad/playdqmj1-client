@@ -45,7 +45,7 @@ updates:
       - dependency-name: debian
         update-types: ["version-update:semver-major"]
       - dependency-name: ubuntu
-        versions: ["> 24.04"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker:
         patterns: ["*"]

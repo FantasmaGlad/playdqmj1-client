@@ -14,6 +14,8 @@ SetOverwrite try
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PlayDQMJ1"
 !define REFUSED 2
+!define DELETE_ATTEMPTS 40
+!define DELETE_PAUSE_MS 250
 !if "${ARCH}" == "aarch64"
   !define MACHINE 43620
 !else
@@ -60,6 +62,24 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
   ${EndIf}
 !macroend
 
+!macro DeleteWhenReleased FILE
+  StrCpy $1 0
+  ${Do}
+    ClearErrors
+    Delete "${FILE}"
+    IntOp $1 $1 + 1
+    ${IfNot} ${FileExists} "${FILE}"
+    ${OrIf} $1 >= ${DELETE_ATTEMPTS}
+      ${Break}
+    ${EndIf}
+    Sleep ${DELETE_PAUSE_MS}
+  ${Loop}
+  ${If} ${FileExists} "${FILE}"
+    SetErrorLevel ${REFUSED}
+    Abort "The removal stopped: ${FILE} cannot be deleted. Close the program that uses it, then remove PlayDQMJ1 again."
+  ${EndIf}
+!macroend
+
 !ifdef UNINSTALLER
   SilentInstall silent
   UninstPage uninstConfirm
@@ -79,14 +99,11 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
   SectionEnd
 
   Section "Uninstall"
-    ClearErrors
-    Delete "$INSTDIR\playdqmj1.exe"
-    !insertmacro FailOnErrors "The removal"
-    Delete "$INSTDIR\LICENSE.txt"
-    Delete "$INSTDIR\rust-standard-library.html"
-    Delete "$INSTDIR\uninstall.exe"
-    Delete "$SMPROGRAMS\PlayDQMJ1.lnk"
-    !insertmacro FailOnErrors "The removal"
+    !insertmacro DeleteWhenReleased "$INSTDIR\playdqmj1.exe"
+    !insertmacro DeleteWhenReleased "$INSTDIR\LICENSE.txt"
+    !insertmacro DeleteWhenReleased "$INSTDIR\rust-standard-library.html"
+    !insertmacro DeleteWhenReleased "$SMPROGRAMS\PlayDQMJ1.lnk"
+    !insertmacro DeleteWhenReleased "$INSTDIR\uninstall.exe"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "UninstallString"
     ClearErrors
