@@ -1,12 +1,10 @@
-use core::fmt;
-
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Reading, Words};
 use playdqmj1_engine::{
     DrawnPicture, FrameLimit, Key, KeyPress, ResolutionReport, SettingChange, SettingKind,
     Settings, VsyncMode,
 };
 
-use crate::menu_layout::{MIN_COLUMNS, MenuLayout, ROW_COUNT, SETTINGS_LINE, TITLE_LINE};
+use crate::menu_layout::{MIN_COLUMNS, MenuLayout, ROW_COUNT, SETTINGS_LINE, TITLE, TITLE_LINE};
 use crate::menu_page::Page;
 use crate::menu_pointer::steps;
 use crate::menu_values::{adjust, reshape};
@@ -17,8 +15,6 @@ const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
 const SELECT_HINT: &str = "Up/Down row  Left/Right value";
 const ROM_HINT: &str = "Up/Down row  Enter open a ROM";
 const CLOSE_HINT: &str = "Esc close  Ctrl+O open a ROM";
-const TITLE: &str = "Settings";
-const TITLE_COLUMNS: usize = TITLE.len();
 const _: () = assert!(SELECT_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(ROM_HINT.len() <= MIN_COLUMNS);
 const _: () = assert!(CLOSE_HINT.len() <= MIN_COLUMNS);
@@ -100,6 +96,8 @@ impl MenuView<'_> {
 pub struct EscMenu {
     pub open: bool,
     pub pointer: Option<(i32, i32)>,
+    pub(crate) first_row: Option<usize>,
+    pub(crate) first_choice: Option<usize>,
     selected: usize,
 }
 
@@ -165,12 +163,9 @@ impl EscMenu {
         }
         let mut page = Page::new(painter, layout);
         page.print(TITLE_LINE, 0, TEXT, format_args!("{TITLE}"));
-        let first = layout.first_row(self.selected);
+        let first = self.first_row(layout);
         if layout.rows < ROWS.len() {
-            let (from, to) = (first + 1, first + layout.rows);
-            let columns = layout.grid.columns - TITLE_COLUMNS;
-            let text = format_args!("{:>columns$}", Shown(from, to));
-            page.print(TITLE_LINE, TITLE_COLUMNS, MUTED, text);
+            page.scroll(first);
         }
         for (index, row) in ROWS.into_iter().skip(first).take(layout.rows).enumerate() {
             let selected = row == self.selected();
@@ -181,7 +176,9 @@ impl EscMenu {
                 page.costs(kind, view);
             }
             MenuRow::Setting(SettingKind::Format) => page.format(view),
-            MenuRow::Setting(SettingKind::Resolution) => page.resolutions(view),
+            MenuRow::Setting(SettingKind::Resolution) => {
+                page.resolutions(self.choices(view.settings), view);
+            }
             MenuRow::Setting(SettingKind::Vsync) => page.periods(view),
             MenuRow::Setting(SettingKind::Limit) => page.limit(view),
             _ => {}
@@ -196,14 +193,5 @@ impl EscMenu {
         for (index, hint) in [hint, CLOSE_HINT].into_iter().enumerate() {
             page.print(layout.hint_line() + index, 0, MUTED, format_args!("{hint}"));
         }
-    }
-}
-
-struct Shown(usize, usize);
-
-impl fmt::Display for Shown {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(from, to) = self;
-        f.pad(&format!("rows {from}-{to} of {ROW_COUNT}"))
     }
 }

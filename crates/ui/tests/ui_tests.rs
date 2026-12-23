@@ -517,7 +517,7 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
         let layout = MenuLayout::for_surface(size);
         let mut menu = EscMenu::default();
         menu.select(VOLUME_ROW);
-        let volume_line = 1 + VOLUME_ROW - layout.first_row(VOLUME_ROW);
+        let volume_line = 1 + VOLUME_ROW - menu.first_row(&layout);
         let (arrow, top) = layout.cell(volume_line, VALUE_COLUMN + layout.value_columns + 1);
         let glyphs = |volume| {
             let mut painter = Painter::new(FontAtlas::embedded());

@@ -9,15 +9,16 @@ use crate::figures::Hundredths;
 use crate::menu::{MenuRow, MenuView};
 use crate::menu_layout::{
     ARROW_COLUMNS, COST_LINES, CPU_COLUMNS, GPU_COLUMNS, LABEL_COLUMNS, MARKER_COLUMNS,
-    MIN_COLUMNS, MenuLayout, PICTURE_COLUMNS, STEPS,
+    MIN_COLUMNS, MenuLayout, PICTURE_COLUMNS, ROW_COUNT, STEPS, TITLE_LINE,
 };
-use crate::menu_pointer::choices;
 use crate::menu_values::{RowValue, clipped, row_text};
 use crate::painter::{Painter, Rgba, columns_of, pixels};
 use crate::palette::{MUTED, TEXT};
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 pub const REFUSED: Rgba = [0x70, 0x74, 0x7C, 0xFF];
+const UP: &str = "[^]";
+const DOWN: &str = "[v]";
 const NOT_MEASURED: &str = "not measured";
 const CPU_SCOPE: &str = "CPU: scene encoding";
 const FORMAT_NOTE: &str = "Shift+arrows set any x:y";
@@ -143,14 +144,31 @@ impl Page<'_> {
         }
     }
 
-    pub fn resolutions(&mut self, view: MenuView<'_>) {
+    pub fn scroll(&mut self, first: usize) {
+        let (from, to) = (first + 1, first + self.layout.rows);
+        let left = self.layout.scroll_column();
+        let right = self.layout.grid.columns - DOWN.len();
+        let columns = right - left - UP.len();
+        let text = format!("{from}-{to} of {ROW_COUNT}");
+        let color = |moves| if moves { TEXT } else { REFUSED };
+        self.print(TITLE_LINE, left, color(first > 0), format_args!("{UP}"));
+        let place = left + UP.len();
+        self.print(TITLE_LINE, place, MUTED, format_args!("{text:^columns$}"));
+        self.print(
+            TITLE_LINE,
+            right,
+            color(to < ROW_COUNT),
+            format_args!("{DOWN}"),
+        );
+    }
+
+    pub fn resolutions(&mut self, choices: &[SettingChange], view: MenuView<'_>) {
         let label = SettingKind::Resolution.label();
         let title = MARKER_COLUMNS + self.layout.cost_label_columns;
         let text = format_args!("{label:<title$}{:>COST_COLUMNS$}", "GPU ms");
         self.print(self.layout.cost_line(), 0, MUTED, text);
         let report = view.resolution;
-        let row = MenuRow::Setting(SettingKind::Resolution);
-        for (index, change) in choices(row, view.settings).iter().copied().enumerate() {
+        for (index, change) in choices.iter().copied().enumerate() {
             let SettingChange::Resolution(resolution) = change else {
                 continue;
             };

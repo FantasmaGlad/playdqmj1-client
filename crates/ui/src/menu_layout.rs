@@ -9,6 +9,7 @@ pub const GPU_COLUMNS: usize = 8;
 pub const PICTURE_COLUMNS: usize = "  3840x2160x4 to 1920x1080".len();
 pub const MIN_COLUMNS: usize = COST_FIXED_COLUMNS + SHORT_LABEL_COLUMNS;
 
+pub const TITLE: &str = "Settings";
 pub const TITLE_LINE: usize = 0;
 pub const SETTINGS_LINE: usize = 1;
 pub const ROW_COUNT: usize = 10;
@@ -21,6 +22,8 @@ const STEP_LINES: usize = 3;
 pub const STEPS: usize = 4;
 pub const LEAST_TARGET: i32 = 24;
 const FEWEST_AIMED_ROWS: usize = 3;
+pub const SCROLL_COLUMNS: usize = "[^] 2-10 of 10 [v]".len();
+const _: () = assert!(TITLE.len() + SCROLL_COLUMNS <= MIN_COLUMNS);
 const PREVIOUS_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS - 1;
 const PREVIOUS_COLUMNS: usize = 1 + ARROW_COLUMNS;
 
@@ -42,6 +45,7 @@ const fn size_of_rows(rows: usize) -> GridSize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Heights {
+    title: i32,
     rows: usize,
     row: i32,
     option: i32,
@@ -51,6 +55,7 @@ struct Heights {
 impl Heights {
     fn whole(target: i32) -> Self {
         Self {
+            title: 0,
             rows: ROW_COUNT,
             row: target,
             option: target,
@@ -60,6 +65,7 @@ impl Heights {
 
     fn dense(target: i32, rows: usize) -> Self {
         Self {
+            title: if rows < ROW_COUNT { target } else { 0 },
             rows,
             option: part_of(target, STEP_LINES),
             ..Self::whole(target)
@@ -76,9 +82,10 @@ impl Heights {
         Self { rows, ..whole }
     }
 
-    fn targets(self) -> [Targets; 3] {
+    fn targets(self) -> [Targets; 4] {
         let targets = |lines, least| Targets { lines, least };
         [
+            targets(1, self.title),
             targets(self.rows, self.row),
             targets(COST_LINES, self.option),
             targets(HINT_LINES, self.hint),
@@ -86,7 +93,7 @@ impl Heights {
     }
 
     fn least(self) -> i32 {
-        let plain = SETTINGS_LINE + LINES_BELOW_ROWS - COST_LINES - HINT_LINES;
+        let plain = LINES_BELOW_ROWS - COST_LINES - HINT_LINES;
         let targets = self.targets();
         let targets = targets.map(|t| pixels(t.lines) * t.least.max(GLYPH_ADVANCE));
         pixels(plain) * GLYPH_ADVANCE + targets.into_iter().sum::<i32>()
@@ -135,10 +142,24 @@ impl MenuLayout {
         }
     }
 
-    pub fn first_row(&self, selected: usize) -> usize {
-        (selected + 2)
-            .saturating_sub(self.rows)
-            .min(ROW_COUNT - self.rows)
+    pub const fn scroll_column(&self) -> usize {
+        self.grid.columns - SCROLL_COLUMNS
+    }
+
+    pub fn scrolls(&self) -> Option<[Rect; 2]> {
+        if self.rows == ROW_COUNT {
+            return None;
+        }
+        let title = self.line(TITLE_LINE);
+        let (left, _) = self.grid.cell(TITLE_LINE, self.scroll_column());
+        let right = title.x + title.width;
+        let middle = i32::midpoint(left, right);
+        let part = |from, to| Rect {
+            x: from,
+            width: to - from,
+            ..title
+        };
+        Some([part(left, middle), part(middle, right)])
     }
 
     pub const fn cost_line(&self) -> usize {
@@ -174,7 +195,12 @@ impl MenuLayout {
     pub fn line(&self, line: usize) -> Rect {
         let (_, top) = self.grid.cell(line, 0);
         let plain = self.grid.line_height();
-        let starts = [SETTINGS_LINE, self.cost_line() + 1, self.hint_line()];
+        let starts = [
+            TITLE_LINE,
+            SETTINGS_LINE,
+            self.cost_line() + 1,
+            self.hint_line(),
+        ];
         let (mut y, mut height) = (top, plain);
         for (start, targets) in starts.into_iter().zip(self.heights.targets()) {
             let added = (targets.least - plain).max(0);

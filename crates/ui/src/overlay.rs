@@ -21,6 +21,7 @@ pub const REFRESH_MS: f32 = 200.0;
 pub const BANNER_MS: f32 = 5_000.0;
 const CHART_STEP_BUCKETS: u64 = 2;
 const SCALE_WIDTH: u32 = 500;
+const LARGEST_DPI_SCALE: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy)]
 struct SurfaceLayout {
@@ -258,13 +259,22 @@ impl Overlay {
     }
 
     pub fn menu_target(&self, session: &Session, menu: &EscMenu) -> Option<MenuTarget> {
-        let layout = self.layout.as_ref().filter(|_| menu.open)?;
-        let (target, _) = menu.aimed(self.menu_view(session), &layout.menu)?;
+        let layout = self.menu_layout().filter(|_| menu.open)?;
+        let (target, _) = menu.aimed(self.menu_view(session), layout)?;
         Some(target)
     }
 
+    pub fn menu_layout(&self) -> Option<&MenuLayout> {
+        self.layout.as_ref().map(|layout| &layout.menu)
+    }
+
     fn layout_for(&mut self, size: (u32, u32), dpi_scale: f32) -> SurfaceLayout {
-        let target = (LEAST_TARGET as f32 * dpi_scale.max(1.0)).ceil() as i32;
+        let scale = if dpi_scale.is_finite() {
+            dpi_scale.clamp(1.0, LARGEST_DPI_SCALE)
+        } else {
+            1.0
+        };
+        let target = (LEAST_TARGET as f32 * scale).ceil() as i32;
         match self.layout {
             Some(layout) if (layout.size, layout.target) == (size, target) => layout,
             _ => {

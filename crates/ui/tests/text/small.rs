@@ -93,7 +93,7 @@ fn the_menu_reads_whole_at_240_by_160() {
     let (quads, panel) = menu(0, settings, SMALLEST);
     assert_readable(&quads, panel);
     for (start, expected) in [
-        ("Settings", "Settings  rows 1-9 of 10"),
+        ("Settings", "Settings  [^] 1-9 of 10  [v]"),
         ("> Display", "> Display < Adaptive  >"),
         ("Volume", "Volume  < [========] 100% >"),
         ("ROM", "ROM  eur AJRP"),
@@ -147,7 +147,7 @@ fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
         assert!(shown.starts_with(&format!("> {row}")), "{}", text(&quads));
     }
     let (quads, _) = menu(9, settings, SMALLEST);
-    assert_eq!(line(&quads, "Settings"), "Settings  rows 2-10 of 10");
+    assert_eq!(line(&quads, "Settings"), "Settings  [^] 2-10 of 10 [v]");
     assert_eq!(line(&quads, "> Music"), "> Music  < n/a (no rom)  >");
     assert_eq!(line(&quads, "Format"), "Format  < Auto  >");
     let double = settings.with(SettingChange::Resolution(Resolution::Fixed(Scale::Double)));
@@ -166,7 +166,7 @@ fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
     let aim = "Auto at 100%: not reported";
     assert_eq!(line(&quads, "Auto at"), aim, "{}", text(&quads));
     let (quads, _) = menu(3, settings, (320, 240));
-    assert_eq!(line(&quads, "Settings"), "Settings  rows 1-6 of 10");
+    assert_eq!(line(&quads, "Settings"), "Settings  [^] 1-5 of 10  [v]");
     let (quads, _) = menu(3, settings, (320, 480));
     assert_eq!(line(&quads, "Settings"), "Settings");
 }

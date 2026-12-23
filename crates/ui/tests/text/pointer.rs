@@ -1,14 +1,15 @@
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods};
 use playdqmj1_engine::{
-    FIFO_ONLY, FrameLimit, Key, PictureFormat, PlatformReport, ResolutionReport, Scale, Session,
-    SettingChange, SettingKind, Settings,
+    FIFO_ONLY, FrameLimit, Key, PictureFormat, PlatformReport, Resolution, ResolutionReport, Scale,
+    Session, SettingChange, SettingKind, Settings,
 };
+use playdqmj1_ui::painter::pixels;
 use playdqmj1_ui::palette::HOVER;
 use playdqmj1_ui::{
     EscMenu, FrameTiming, Frontend, MenuLayout, MenuRow, MenuTarget, MenuView, Rect, UiEvent, Zone,
 };
 
-use crate::reader::line;
+use crate::reader::{line, runs};
 
 const WINDOW: (u32, u32) = (1_280, 720);
 const SMALLEST: (u32, u32) = (320, 240);
@@ -140,22 +141,44 @@ impl Mouse {
 
     fn select(&mut self, index: usize) {
         for _ in 0..ROWS {
-            let shown = self
+            let rows = self
                 .zones()
                 .into_iter()
                 .filter_map(|(target, _)| match target {
                     MenuTarget::Row(row) => Some(row),
                     _ => None,
                 });
-            let nearest = shown.min_by_key(|row| row.abs_diff(index));
-            let nearest = nearest.unwrap_or_else(|| unreachable!("no row"));
-            assert_eq!(self.click(MenuTarget::Row(nearest)), None);
-            assert_eq!(self.ui.menu.index(), nearest);
-            if nearest == index {
+            let last = rows.clone().max().unwrap_or(0);
+            if rows.into_iter().any(|row| row == index) {
+                assert_eq!(self.click(MenuTarget::Row(index)), None);
+                assert_eq!(self.ui.menu.index(), index);
                 return;
             }
+            let down = index > last;
+            assert_eq!(self.click(MenuTarget::Scroll { down }), None);
         }
         unreachable!("row {index} is never reached");
+    }
+
+    fn aimed(&self) -> Option<MenuTarget> {
+        let pointer = self.ui.menu.pointer?;
+        let mut zones = self.zones().into_iter();
+        zones.find_map(|(target, zone)| zone.contains(pointer).then_some(target))
+    }
+
+    fn click_text(&mut self, wanted: &str) -> Option<UiEvent> {
+        let runs = runs(self.ui.overlay());
+        let found = runs
+            .iter()
+            .find_map(|run| Some((run, run.text.find(wanted)?)));
+        let (run, column) = found.unwrap_or_else(|| unreachable!("{wanted} is not written"));
+        let advance = (run.right - run.x) / pixels(run.text.len());
+        let half = pixels(column * 2 + wanted.len()) * advance / 2;
+        let middle = (run.x + half, run.y + 4);
+        self.ui.pointer_moved(Some(middle));
+        let event = self.ui.pointer_down();
+        self.draw();
+        event
     }
 }
 
@@ -199,10 +222,23 @@ fn a_click_on_a_listed_value_sets_it_and_a_refused_one_cannot_be_clicked() {
         let MenuRow::Setting(kind) = mouse.ui.menu.selected() else {
             unreachable!("row {index}");
         };
-        for change in kind.changes().iter().chain(kind.changes().iter().rev()) {
+        let forward = kind.changes().iter().map(|change| (change, Key::Right));
+        let back = kind
+            .changes()
+            .iter()
+            .rev()
+            .map(|change| (change, Key::Left));
+        for (change, key) in forward.chain(back) {
             let is_new = mouse.ui.session.settings().with(*change) != *mouse.ui.session.settings();
             let expected = is_new.then_some(UiEvent::SettingChanged(*change));
-            assert_eq!(mouse.click(MenuTarget::Choice(*change)), expected);
+            let choice = MenuTarget::Choice(*change);
+            let is_shown = mouse.zones().iter().any(|(target, _)| *target == choice);
+            let target = if is_shown {
+                choice
+            } else {
+                MenuTarget::Press(index, key)
+            };
+            assert_eq!(mouse.click(target), expected);
             assert_eq!(mouse.ui.menu.index(), index);
             let value = mouse.ui.session.settings().value_label(kind).to_string();
             let marked = line(mouse.ui.overlay(), "* ");
@@ -263,6 +299,178 @@ fn the_steps_set_any_format_and_any_limit_without_a_keyboard() {
 }
 
 #[test]
+fn each_button_does_what_it_says() {
+    let set = |id: &str| {
+        let format = PictureFormat::from_id(id).map(SettingChange::Format);
+        format.or_else(|| FrameLimit::from_id(id).map(SettingChange::Limit))
+    };
+    for size in [SMALLEST, WINDOW] {
+        let mut mouse = Mouse::new(size);
+        for (row, from, label, expected) in [
+            (1, "16:9", "[x-1]", "15:9"),
+            (1, "16:9", "[x+1]", "17:9"),
+            (1, "16:9", "[y-1]", "16:8"),
+            (1, "16:9", "[y+1]", "16:10"),
+            (5, "100", "[-10]", "90"),
+            (5, "100", "[-1]", "99"),
+            (5, "100", "[+1]", "101"),
+            (5, "100", "[+10]", "110"),
+        ] {
+            mouse.select(row);
+            let from = set(from).unwrap_or_else(|| unreachable!("{from}"));
+            mouse.ui.session.apply(from);
+            mouse.draw();
+            let event = mouse.click_text(label);
+            assert_eq!(event, set(expected).map(UiEvent::SettingChanged), "{label}");
+        }
+    }
+    let mut mouse = Mouse::new(SMALLEST);
+    for (label, shown) in [
+        ("[v]", "[^] 5-9 of 10 [v]"),
+        ("[v]", "[^] 6-10 of 10 [v]"),
+        ("[v]", "[^] 6-10 of 10 [v]"),
+        ("[^]", "[^] 2-6 of 10 [v]"),
+        ("[^]", "[^] 1-5 of 10 [v]"),
+    ] {
+        assert_eq!(mouse.click_text(label), None);
+        let title = line(mouse.ui.overlay(), "Settings");
+        let title: Vec<&str> = title.split_whitespace().collect();
+        assert_eq!(title.join(" "), format!("Settings {shown}"));
+    }
+}
+
+const FROM_THE_SMALLEST_TO_FULL_HD: [(u32, u32); 7] = [
+    SMALLEST,
+    (400, 280),
+    (640, 336),
+    (640, 480),
+    WINDOW,
+    (1_366, 768),
+    (1_920, 1_080),
+];
+
+#[test]
+fn ten_clicks_at_one_point_act_ten_times_on_what_was_aimed_at() {
+    for size in FROM_THE_SMALLEST_TO_FULL_HD {
+        for (row, scale) in (0..ROWS).flat_map(|row| Scale::ALL.map(|scale| (row, scale))) {
+            if row != 3 && scale != Scale::Whole {
+                continue;
+            }
+            let start = || {
+                let mut mouse = Mouse::new(size);
+                let fixed = Resolution::Fixed(scale);
+                mouse.ui.session.apply(SettingChange::Resolution(fixed));
+                for _ in 0..row {
+                    mouse.ui.key_down(Key::Down);
+                }
+                mouse.draw();
+                mouse
+            };
+            for (target, zone) in start().zones() {
+                let mut mouse = start();
+                let middle = (zone.x + zone.width / 2, zone.y + zone.height / 2);
+                mouse.ui.pointer_moved(Some(middle));
+                let mut before = *mouse.ui.session.settings();
+                for click in 0..10 {
+                    let shown = format!("{size:?} {row} {scale:?} {target:?} {click}");
+                    if target == MenuTarget::Close {
+                        assert_eq!(mouse.ui.menu.open, click == 0, "{shown}");
+                    } else {
+                        assert_eq!(mouse.aimed(), Some(target), "{shown}");
+                    }
+                    let event = mouse.ui.pointer_down();
+                    mouse.draw();
+                    let after = *mouse.ui.session.settings();
+                    let changed = SettingKind::ALL.map(|k| before.value_id(k) != after.value_id(k));
+                    let changed = changed.into_iter().filter(|changed| *changed).count();
+                    let expected = match target {
+                        MenuTarget::Press(7, _) => event == Some(UiEvent::OpenRom) && changed == 0,
+                        MenuTarget::Press(index, _) => {
+                            changed <= 1 && mouse.ui.menu.index() == index
+                        }
+                        MenuTarget::Choice(change) => before.with(change) == after,
+                        MenuTarget::Step(_) => changed <= 1,
+                        _ => event.is_none() && changed == 0,
+                    };
+                    assert!(expected, "{shown} {event:?}");
+                    before = after;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_keyboard_always_shows_the_line_and_the_resolution_it_chooses() {
+    let mut mouse = Mouse::new(SMALLEST);
+    let names = [
+        "Display", "Format", "Quality", "Render", "VSync", "Max FPS", "Volume", "ROM", "Model",
+        "Music",
+    ];
+    mouse.click(MenuTarget::Scroll { down: true });
+    for key in [Key::Down; 23].into_iter().chain([Key::Up; 23]) {
+        mouse.ui.key_down(key);
+        mouse.draw();
+        let name = names[mouse.ui.menu.index()];
+        let row = line(mouse.ui.overlay(), &format!("> {name}"));
+        assert!(row.starts_with(&format!("> {name}")), "{name}");
+    }
+    let mut mouse = Mouse::new(WINDOW);
+    mouse.select(3);
+    mouse.click(MenuTarget::Choice(SettingKind::Resolution.changes()[2]));
+    for key in [Key::Right; 9].into_iter().chain([Key::Left; 9]) {
+        mouse.ui.key_down(key);
+        mouse.draw();
+        let resolution = mouse.ui.session.settings().resolution.label();
+        let marked = line(mouse.ui.overlay(), "* ");
+        assert!(marked.starts_with(&format!("* {resolution}")), "{marked}");
+    }
+}
+
+#[test]
+fn a_name_is_written_in_the_middle_of_its_line() {
+    for size in FROM_THE_SMALLEST_TO_FULL_HD {
+        let mouse = Mouse::new(size);
+        let layout = MenuLayout::for_surface(size);
+        let row = layout.row(1);
+        let runs = runs(mouse.ui.overlay());
+        let name = runs.iter().find(|run| run.text.starts_with("Format"));
+        let y = name.map_or(0, |run| run.y);
+        let (above, height) = (y - row.y, 8 * layout.grid.scale);
+        let below = row.y + row.height - y - height;
+        assert!(above >= 0 && below >= 0, "{size:?} {above} {below}");
+        assert!((above - below).abs() <= 3 * layout.grid.scale, "{size:?}");
+    }
+}
+
+#[test]
+fn a_scale_the_system_gets_wrong_still_gives_zones_that_can_be_clicked() {
+    for (dpi_scale, target) in [
+        (0.25, 24),
+        (-2.0, 24),
+        (f32::NAN, 24),
+        (f32::INFINITY, 24),
+        (1.25, 30),
+        (1.0e9, 192),
+    ] {
+        let mut mouse = Mouse::new((3_840, 2_160));
+        mouse.ui.dpi_scale = dpi_scale;
+        mouse.draw();
+        let row = MenuLayout::with_targets((3_840, 2_160), target).row(1);
+        mouse
+            .ui
+            .pointer_moved(Some((row.x + 4, row.y + row.height - 1)));
+        assert_eq!(mouse.ui.pointer_down(), None);
+        assert_eq!(mouse.ui.menu.index(), 1, "{dpi_scale}");
+        mouse
+            .ui
+            .pointer_moved(Some((row.x + 4, row.y + row.height)));
+        mouse.ui.pointer_down();
+        assert_eq!(mouse.ui.menu.index(), 2, "{dpi_scale}");
+    }
+}
+
+#[test]
 fn what_the_pointer_is_over_is_lit_and_nothing_else_changes() {
     let mut mouse = Mouse::new(WINDOW);
     let lit = |mouse: &Mouse| {
@@ -300,6 +508,10 @@ fn a_click_on_the_hints_or_beside_the_panel_closes_the_menu() {
     mouse.draw();
     assert_eq!(mouse.ui.pointer_down(), None);
     assert!(!mouse.ui.menu.open);
+    mouse.ui.pointer_moved(None);
+    mouse.ui.pointer_moved(Some((12, 9)));
+    assert_eq!(mouse.ui.pointer_down(), None);
+    mouse.ui.pointer_moved(Some((40, 2)));
     assert_eq!(mouse.ui.pointer_down(), Some(UiEvent::OpenRom));
 }
 

@@ -10,6 +10,7 @@ use playdqmj1_gfx::overlay::OverlayQuad;
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::home::{HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuAction};
+use crate::menu_layout::LEAST_TARGET;
 use crate::menu_pointer::MenuTarget;
 use crate::overlay::{Overlay, OverlayState};
 
@@ -52,6 +53,7 @@ pub struct Frontend {
     overlay: Overlay,
     tool: ToolScene,
     cpu_ms: f32,
+    closed_at: Option<(i32, i32)>,
 }
 
 impl Frontend {
@@ -67,6 +69,7 @@ impl Frontend {
             overlay: Overlay::new(),
             tool: ToolScene::default(),
             cpu_ms: f32::NAN,
+            closed_at: None,
         }
     }
 
@@ -96,7 +99,12 @@ impl Frontend {
         if command {
             return (key == Key::Letter(b'O')).then_some(UiEvent::OpenRom);
         }
-        let event = self.route(press)?;
+        self.closed_at = None;
+        let event = self.route(press);
+        if let Some(layout) = self.overlay.menu_layout() {
+            self.menu.hold(*self.session.settings(), layout);
+        }
+        let event = event?;
         (event != UiEvent::OpenRom || !repeat).then_some(event)
     }
 
@@ -184,6 +192,11 @@ impl Frontend {
     pub fn pointer_moved(&mut self, at: Option<(i32, i32)>) {
         let before = self.menu_target();
         self.menu.pointer = at;
+        let is_far = |(x, y): (i32, i32), (closed_x, closed_y): (i32, i32)| {
+            x.abs_diff(closed_x).max(y.abs_diff(closed_y)) >= LEAST_TARGET.unsigned_abs()
+        };
+        self.closed_at
+            .take_if(|closed| at.is_some_and(|at| is_far(at, *closed)));
         if self.menu_target() != before {
             self.overlay.invalidate();
         }
@@ -191,12 +204,18 @@ impl Frontend {
 
     pub fn pointer_down(&mut self) -> Option<UiEvent> {
         if !self.menu.open {
-            return self.ask_rom();
+            return self.ask_rom().filter(|_| self.closed_at.is_none());
         }
         let target = self.menu_target()?;
+        let layout = *self.overlay.menu_layout()?;
         self.overlay.invalidate();
+        self.menu.hold(*self.session.settings(), &layout);
         match target {
-            MenuTarget::Close => self.menu.open = false,
+            MenuTarget::Close => {
+                self.menu.open = false;
+                self.closed_at = self.menu.pointer;
+            }
+            MenuTarget::Scroll { down } => self.menu.scroll(down, &layout),
             MenuTarget::Row(index) => self.menu.select(index),
             MenuTarget::Press(index, key) => {
                 self.menu.select(index);

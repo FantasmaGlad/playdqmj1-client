@@ -60,3 +60,24 @@ fn only_the_changed_tail_of_the_overlay_is_uploaded() {
     painter.print((0, 0), 80, [255; 4], format_args!("steady 23"));
     assert_eq!(changed_range(&before, painter.quads()), Some(6..8));
 }
+
+#[test]
+fn a_rect_holds_its_first_pixel_and_not_the_one_after_its_last() {
+    let rect = Rect {
+        x: 10,
+        y: 20,
+        width: 3,
+        height: 2,
+    };
+    for (point, held) in [
+        ((10, 20), true),
+        ((12, 21), true),
+        ((9, 20), false),
+        ((10, 19), false),
+        ((13, 20), false),
+        ((10, 22), false),
+    ] {
+        assert_eq!(rect.contains(point), held, "{point:?}");
+    }
+    assert!(!Rect::default().contains((0, 0)));
+}
