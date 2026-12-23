@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GLIBC_CEILING=2.36
+GLIBC_CEILING=2.34
 LINUX_LIBRARIES="libasound.so.2 libc.so.6 libgcc_s.so.1 libm.so.6"
 WINDOWS_RUNTIME='(vcruntime|msvcp|concrt|ucrtbase|api-ms-win-crt)[a-z0-9_.-]*\.dll'
 

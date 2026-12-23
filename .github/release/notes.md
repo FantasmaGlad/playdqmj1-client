@@ -11,7 +11,7 @@
 
 `*.cdx.json` is the CycloneDX bill of materials of each target, `*.sigstore.json` the provenance attestation of each file. `SHA256SUMS` holds the checksums and `SHA256SUMS.asc` their signature by the release key.
 
-No game data is part of the release. On Linux, the client needs glibc 2.36 or later and a Vulkan or OpenGL driver. The packages of a distribution bring the libraries of the client; the archive for any Linux expects them on the system: ALSA (`libasound.so.2`), libxkbcommon, and those of Wayland or of X11 (`libX11`, `libX11-xcb`, `libxcb`, `libXcursor`, `libXi`, `libxkbcommon-x11`).
+No game data is part of the release. On Linux, the client needs glibc 2.34 or later and a Vulkan or OpenGL driver. The packages of a distribution bring the libraries of the client; the archive for any Linux expects them on the system: ALSA (`libasound.so.2`), libxkbcommon, and those of Wayland or of X11 (`libX11`, `libX11-xcb`, `libxcb`, `libXcursor`, `libXi`, `libxkbcommon-x11`).
 
 ## Install
 
