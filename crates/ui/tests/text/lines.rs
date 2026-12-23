@@ -94,3 +94,19 @@ fn a_key_makes_the_next_click_a_new_one() {
     mouse.ui.key_down(Key::Up);
     assert_eq!(mouse.ui.pointer_down(), Some(UiEvent::OpenRom));
 }
+
+#[test]
+fn a_window_of_a_few_pixels_is_drawn_at_every_scale() {
+    for size in [(1, 1), (1, 720), (1_280, 1), (3, 3), (40, 30)] {
+        for dpi_scale in [1.0, 3.5, 8.0] {
+            let mut mouse = Mouse::new(size);
+            mouse.ui.dpi_scale = dpi_scale;
+            mouse.draw();
+            assert!(mouse.ui.menu.open);
+            mouse.ui.key_down(Key::Escape);
+            mouse.ui.pointer_moved(Some((0, 0)));
+            mouse.draw();
+            assert_ne!(mouse.ui.overlay().len(), 0);
+        }
+    }
+}

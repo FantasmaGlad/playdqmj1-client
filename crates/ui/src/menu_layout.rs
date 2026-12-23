@@ -50,7 +50,7 @@ fn size_of_rows(rows: usize, height: u32, least_scale: i32) -> GridSize {
         columns: COST_FIXED_COLUMNS + COST_LABEL_COLUMNS,
         max_columns: FIXED_COLUMNS + MAX_VALUE_COLUMNS,
         lines: SETTINGS_LINE + rows + LINES_BELOW_ROWS,
-        rows_per_scale: ROWS_PER_SCALE.min(height / least_scale.unsigned_abs()),
+        rows_per_scale: (height / least_scale.unsigned_abs()).clamp(1, ROWS_PER_SCALE),
     }
 }
 

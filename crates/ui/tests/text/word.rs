@@ -106,6 +106,7 @@ fn the_word_lasts_three_seconds_after_the_last_move_whatever_the_frame_rate() {
                 screen.ui.pointer_moved(Some(at));
                 screen.draw(frame_ms);
                 shown_ms += frame_ms;
+                assert!(shown_ms < WORD_MS * 2.0, "the word never leaves");
             }
             assert!((shown_ms - WORD_MS).abs() < frame_ms, "{shown_ms}");
         }
