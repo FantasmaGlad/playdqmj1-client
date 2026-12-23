@@ -23,7 +23,7 @@ esac
 distributions=(debian ubuntu fedora opensuse "$arch" archive)
 
 # shellcheck disable=SC2016
-close_window='Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
+close_window='Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac -noreset &
 until xdotool getdisplaygeometry > /dev/null 2>&1; do sleep 0.1; done
 openbox &
 xdotool search --sync --onlyvisible --name "^PlayDQMJ1$"
