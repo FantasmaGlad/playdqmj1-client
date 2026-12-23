@@ -1,7 +1,7 @@
-use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Reading, Words};
+use playdqmj1_engine::diagnostics::{Costs, FramePeriods, Reading, Words, cause};
 use playdqmj1_engine::{
-    DrawnPicture, FrameLimit, Key, KeyPress, ResolutionReport, SettingChange, SettingKind,
-    Settings, VsyncMode,
+    DrawnPicture, FrameLimit, Key, KeyPress, QualityPreset, Resolution, ResolutionReport,
+    SettingChange, SettingKind, Settings, VsyncMode, effective_quality,
 };
 
 use crate::menu_layout::{MIN_COLUMNS, MenuLayout, ROW_COUNT, SETTINGS_LINE, TITLE, TITLE_LINE};
@@ -48,6 +48,21 @@ pub enum MenuAction {
     Music { forward: bool },
 }
 
+pub(crate) const fn keeps_console_size(settings: Settings) -> bool {
+    matches!(effective_quality(settings), QualityPreset::Classic)
+}
+
+pub(crate) const fn resolution_gap(
+    settings: Settings,
+    report: &ResolutionReport,
+    resolution: Resolution,
+) -> Option<&'static str> {
+    if keeps_console_size(settings) {
+        return Some(cause::CONSOLE_PICTURE);
+    }
+    report.gap(resolution)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MenuView<'a> {
     pub settings: Settings,
@@ -66,7 +81,9 @@ impl MenuView<'_> {
     pub(crate) fn gap(&self, change: SettingChange) -> Option<Words<'static>> {
         let cause = match change {
             SettingChange::Vsync(VsyncMode::Unlocked) => self.unlocked_gap,
-            SettingChange::Resolution(resolution) => self.resolution.gap(resolution),
+            SettingChange::Resolution(resolution) => {
+                resolution_gap(self.settings, self.resolution, resolution)
+            }
             SettingChange::Limit(FrameLimit::Stable) => {
                 let follows_screen = self.settings.vsync == VsyncMode::Auto;
                 self.unlocked_gap.or(follows_screen.then_some("vsync_on"))
@@ -176,6 +193,9 @@ impl EscMenu {
                 page.costs(kind, view);
             }
             MenuRow::Setting(SettingKind::Format) => page.format(view),
+            MenuRow::Setting(SettingKind::Resolution) if keeps_console_size(view.settings) => {
+                page.console_picture(view);
+            }
             MenuRow::Setting(SettingKind::Resolution) => {
                 page.resolutions(self.choices(view.settings), view);
             }

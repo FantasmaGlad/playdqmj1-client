@@ -2,7 +2,8 @@ use core::fmt;
 
 use playdqmj1_engine::diagnostics::{OptionCost, Reading, Words, cause};
 use playdqmj1_engine::{
-    DrawnPicture, FrameLimit, MasterVolume, Resolution, SettingChange, SettingKind, VsyncMode,
+    DisplayMode, DrawnPicture, FrameLimit, MasterVolume, Resolution, SettingChange, SettingKind,
+    VsyncMode,
 };
 
 use crate::figures::Hundredths;
@@ -29,6 +30,9 @@ const STABLE_NOTE: &str = "Stable needs VSync off";
 const CPU_ONLY_NOTE: &str = "GPU not timed: CPU time only";
 const MENU_NOTE: &str = "Menus keep the screen size";
 const CONSOLE_NOTE: &str = "Classic keeps console pixels";
+const CONSOLE_LABEL: &str = "Classic";
+const DISPLAY_NOTE: &str = "Another Display frees it";
+const QUALITY_NOTE: &str = "Another Quality frees it";
 const PERIOD_NOTE: &str = "VSync changes the period only";
 const SCALE_COLUMNS: usize = "200% ".len();
 const COST_COLUMNS: usize = CPU_COLUMNS + GPU_COLUMNS;
@@ -43,6 +47,8 @@ const _: () = assert!(STABLE_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(CPU_ONLY_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(MENU_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(CONSOLE_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(DISPLAY_NOTE.len() <= MIN_COLUMNS);
+const _: () = assert!(QUALITY_NOTE.len() <= MIN_COLUMNS);
 const _: () = assert!(PERIOD_NOTE.len() <= MIN_COLUMNS);
 const REFUSED_COLUMNS: usize = MARKER_COLUMNS + SCALE_COLUMNS + "n/a (out of memory)".len();
 const _: () = assert!(REFUSED_COLUMNS <= MIN_COLUMNS);
@@ -162,11 +168,35 @@ impl Page<'_> {
         );
     }
 
-    pub fn resolutions(&mut self, choices: &[SettingChange], view: MenuView<'_>) {
+    fn resolution_title(&mut self) -> usize {
         let label = SettingKind::Resolution.label();
         let title = MARKER_COLUMNS + self.layout.cost_label_columns;
         let text = format_args!("{label:<title$}{:>COST_COLUMNS$}", "GPU ms");
         self.print(self.layout.cost_line(), 0, MUTED, text);
+        title
+    }
+
+    pub fn console_picture(&mut self, view: MenuView<'_>) {
+        let title = self.resolution_title();
+        let line = self.layout.cost_line() + 1;
+        self.print(line, 0, MUTED, format_args!("* {CONSOLE_LABEL}"));
+        match view.resolution.console_gpu_ms {
+            Some(ms) => self.time((line, title), COST_COLUMNS, Ok(ms)),
+            None => self.not_measured((line, title)),
+        }
+        let note = self.layout.note_line();
+        self.print(note, 0, MUTED, format_args!("{CONSOLE_NOTE}"));
+        let way_out = if view.settings.display == DisplayMode::ClassicDs {
+            DISPLAY_NOTE
+        } else {
+            QUALITY_NOTE
+        };
+        self.print(note + 1, 0, MUTED, format_args!("{way_out}"));
+        self.picture(view);
+    }
+
+    pub fn resolutions(&mut self, choices: &[SettingChange], view: MenuView<'_>) {
+        let title = self.resolution_title();
         let report = view.resolution;
         for (index, change) in choices.iter().copied().enumerate() {
             let SettingChange::Resolution(resolution) = change else {
@@ -203,10 +233,7 @@ impl Page<'_> {
                 let rate = Hundredths(1_000.0 / ms);
                 self.print(line, 0, MUTED, format_args!("Auto aims at {rate} FPS"));
             }
-            Err(cause::CONSOLE_PICTURE) => {
-                self.print(line, 0, MUTED, format_args!("{CONSOLE_NOTE}"));
-            }
-            Err(cause::FIXED_RESOLUTION) => {}
+            Err(cause::FIXED_RESOLUTION | cause::CONSOLE_PICTURE) => {}
             Err(cause) => {
                 let cause = Words(cause);
                 self.print(line, 0, MUTED, format_args!("Auto at 100%: {cause}"));

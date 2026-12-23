@@ -2,8 +2,9 @@ use playdqmj1_engine::diagnostics::{
     Costs, FramePeriods, LineCosts, OptionCost, PeriodConditions, Reading,
 };
 use playdqmj1_engine::{
-    DrawnPicture, FIFO_ONLY, FrameLimit, FrameRate, Key, PlatformReport, RenderedFrame, Resolution,
-    ResolutionReport, Scale, Session, SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, DrawnPicture, FIFO_ONLY, FrameLimit, FrameRate, Key, PlatformReport,
+    QualityPreset, RenderedFrame, Resolution, ResolutionReport, Scale, Session, SettingChange,
+    SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::OverlayQuad;
 use playdqmj1_ui::{
@@ -309,9 +310,63 @@ fn auto_shows_its_step_and_its_target_or_why_it_does_not_move() {
         assert_eq!(row, "> Render  < Auto 100%  >");
         assert!(shown.contains(&format!("Auto at 100%: {cause}")), "{shown}");
     }
-    let (row, shown) = auto(Err("console_picture"), Err("console_picture"));
-    assert_eq!(row, "> Render  < Auto  >");
-    assert!(shown.contains("Classic keeps console pixels"), "{shown}");
+}
+
+#[test]
+fn a_console_picture_refuses_every_resolution_and_shows_its_own_time() {
+    let classic = SettingChange::Quality(QualityPreset::Classic);
+    let console = SettingChange::Display(DisplayMode::ClassicDs);
+    let double = SettingChange::Resolution(Resolution::Fixed(Scale::Double));
+    let mut report = ResolutionReport {
+        scale: Err("console_picture"),
+        target_ms: Err("console_picture"),
+        ..ResolutionReport::default()
+    };
+    for (change, way_out) in [
+        (classic, "Another Quality frees it"),
+        (console, "Another Display frees it"),
+    ] {
+        let settings = Settings::default().with(change);
+        report.console_gpu_ms = None;
+        let quads = resolutions(settings, &report);
+        assert_eq!(line(&quads, "* Classic"), "* Classic  not measured");
+        report.console_gpu_ms = Some(0.25);
+        let quads = resolutions(settings.with(double), &report);
+        for (start, expected) in [
+            ("> Render", "> Render  < 200% n/a (console picture)  >"),
+            ("Render", "Render  GPU ms"),
+            ("* Classic", "* Classic  0.25"),
+            ("Classic keeps", "Classic keeps console pixels"),
+            ("Another", way_out),
+        ] {
+            assert_eq!(line(&quads, start), expected, "{}", text(&quads));
+        }
+        assert!(!text(&quads).contains("150%"), "{}", text(&quads));
+        let gray = quads.iter().filter(|quad| quad.color == REFUSED).count();
+        assert_eq!(gray, "200%n/a(consolepicture)".len());
+    }
+}
+
+#[test]
+fn a_console_picture_keeps_the_resolution_chosen_for_the_others() {
+    let mut ui = Frontend::new(Session::new(0));
+    let chosen = Resolution::Fixed(Scale::OneAndHalf);
+    ui.session.apply(SettingChange::Resolution(chosen));
+    ui.session
+        .apply(SettingChange::Quality(QualityPreset::Classic));
+    ui.key_down(Key::Escape);
+    for _ in 0..3 {
+        ui.key_down(Key::Down);
+    }
+    for key in [Key::Left, Key::Right, Key::Enter] {
+        assert_eq!(ui.key_down(key), None);
+        assert_eq!(ui.session.settings().resolution, chosen);
+    }
+    ui.session
+        .apply(SettingChange::Quality(QualityPreset::High));
+    assert!(ui.key_down(Key::Right).is_some());
+    let next = Resolution::Fixed(Scale::Double);
+    assert_eq!(ui.session.settings().resolution, next);
 }
 
 #[test]

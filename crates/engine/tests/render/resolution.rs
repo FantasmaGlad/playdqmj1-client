@@ -254,6 +254,15 @@ fn auto_falls_when_the_gpu_misses_its_target_and_a_fixed_value_stops_it() -> Res
     frame(&mut display, &scene, classic);
     assert_eq!(display.output(), Some(OutputMode::Classic));
     assert_eq!(display.resolution().scale, Err(cause::CONSOLE_PICTURE));
+    for _ in 0..MOST_FRAMES {
+        display.acquire(16.0);
+        display.render(&scene, classic, Overlays::default());
+        if display.resolution().console_gpu_ms.is_some() {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(display.resolution().console_gpu_ms > Some(0.0));
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
 }

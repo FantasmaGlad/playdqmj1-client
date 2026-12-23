@@ -9,7 +9,7 @@ use playdqmj1_gfx::overlay::OverlayQuad;
 
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::home::{HomeHost, HomeView};
-use crate::menu::{EscMenu, MenuAction};
+use crate::menu::{EscMenu, MenuAction, resolution_gap};
 use crate::menu_layout::LEAST_TARGET;
 use crate::menu_pointer::MenuTarget;
 use crate::overlay::{Overlay, OverlayState};
@@ -158,14 +158,14 @@ impl Frontend {
         let mut action = self.menu.handle(press, settings)?;
         for _ in Resolution::LISTED {
             let MenuAction::Setting(change @ SettingChange::Resolution(resolution)) = action else {
-                break;
+                return Some(action);
             };
-            if self.session.resolution.gap(resolution).is_none() {
-                break;
+            if resolution_gap(settings, &self.session.resolution, resolution).is_none() {
+                return Some(action);
             }
             action = self.menu.handle(press, settings.with(change))?;
         }
-        Some(action)
+        None
     }
 
     pub fn key_up(&mut self, key: Key) {

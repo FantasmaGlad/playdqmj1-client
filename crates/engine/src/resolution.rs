@@ -197,6 +197,7 @@ pub struct ResolutionReport {
     pub is_gpu_timed: bool,
     pub gaps: [Option<&'static str>; Scale::ALL.len()],
     pub gpu_ms: [Option<f32>; Scale::ALL.len()],
+    pub console_gpu_ms: Option<f32>,
 }
 
 impl Default for ResolutionReport {
@@ -208,6 +209,7 @@ impl Default for ResolutionReport {
             is_gpu_timed: false,
             gaps: [None; Scale::ALL.len()],
             gpu_ms: [None; Scale::ALL.len()],
+            console_gpu_ms: None,
         }
     }
 }

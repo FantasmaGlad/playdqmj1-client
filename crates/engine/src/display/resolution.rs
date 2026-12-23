@@ -40,37 +40,51 @@ struct Mean {
     ms: f32,
 }
 
+impl Mean {
+    fn add(&mut self, ms: f32) {
+        self.count = (self.count + 1).min(SMOOTHING_READINGS);
+        self.ms += (ms - self.ms) / self.count as f32;
+    }
+
+    fn known(self) -> Option<f32> {
+        (self.count > 0).then_some(self.ms)
+    }
+}
+
 #[derive(Debug, Default)]
 struct ScaleCosts {
     triangles: [Option<u32>; 2],
     scale: Option<Scale>,
     settled: u32,
     means: [Mean; Scale::ALL.len()],
+    console: Mean,
 }
 
 impl ScaleCosts {
-    fn record(&mut self, scale: Scale, triangles: [Option<u32>; 2], ms: f32) {
+    fn record(&mut self, scale: Option<Scale>, triangles: [Option<u32>; 2], ms: f32) {
         if self.triangles != triangles {
             *self = Self {
                 triangles,
                 ..Self::default()
             };
         }
-        if self.scale != Some(scale) {
-            self.scale = Some(scale);
+        if self.scale != scale {
+            self.scale = scale;
             self.settled = 0;
         }
         if self.settled < SETTLE_READINGS {
             self.settled += 1;
             return;
         }
-        let mean = &mut self.means[scale.index()];
-        mean.count = (mean.count + 1).min(SMOOTHING_READINGS);
-        mean.ms += (ms - mean.ms) / mean.count as f32;
+        let mean = match scale {
+            Some(scale) => &mut self.means[scale.index()],
+            None => &mut self.console,
+        };
+        mean.add(ms);
     }
 
     fn ms(&self) -> [Option<f32>; Scale::ALL.len()] {
-        self.means.map(|mean| (mean.count > 0).then_some(mean.ms))
+        self.means.map(Mean::known)
     }
 }
 
@@ -170,8 +184,10 @@ impl ResolutionControl {
     ) -> Option<f32> {
         let known = core::mem::replace(&mut self.readings, readings);
         let ms = last_ms.filter(|_| known != readings)?;
-        if let Ok(scale) = self.scale {
-            self.costs.record(scale, triangles, ms);
+        match self.scale {
+            Ok(scale) => self.costs.record(Some(scale), triangles, ms),
+            Err(cause::CONSOLE_PICTURE) => self.costs.record(None, triangles, ms),
+            Err(_) => {}
         }
         Some(ms)
     }
@@ -315,6 +331,7 @@ impl Display {
             is_gpu_timed: control.stable.is_gpu_timed(),
             gaps: Scale::ALL.map(gap),
             gpu_ms: control.costs.ms(),
+            console_gpu_ms: control.costs.console.known(),
         }
     }
 
@@ -698,13 +715,29 @@ mod tests {
     fn the_time_of_a_scale_is_forgotten_with_its_scene() {
         let mut costs = ScaleCosts::default();
         for _ in 0..20 {
-            costs.record(Scale::Whole, [Some(900), None], 4.0);
+            costs.record(Some(Scale::Whole), [Some(900), None], 4.0);
         }
         assert_eq!(costs.ms()[Scale::Whole.index()], Some(4.0));
         for _ in 0..20 {
-            costs.record(Scale::Whole, [Some(12), None], 1.0);
+            costs.record(Some(Scale::Whole), [Some(12), None], 1.0);
         }
         assert_eq!(costs.ms()[Scale::Whole.index()], Some(1.0));
+    }
+
+    #[test]
+    fn the_console_picture_has_a_time_of_its_own() {
+        let mut control = ResolutionControl::default();
+        let mut run = |scale, ms| {
+            control.scale = scale;
+            for _ in 0..20 {
+                control.reading(control.readings + 1, Some(ms), [Some(900), None]);
+            }
+            let whole = control.costs.ms()[Scale::Whole.index()];
+            (control.costs.console.known(), whole)
+        };
+        assert_eq!(run(Err(cause::NO_FRAME), 9.0), (None, None));
+        assert_eq!(run(Err(cause::CONSOLE_PICTURE), 0.5), (Some(0.5), None));
+        assert_eq!(run(Ok(Scale::Whole), 4.0), (Some(0.5), Some(4.0)));
     }
 
     #[test]
