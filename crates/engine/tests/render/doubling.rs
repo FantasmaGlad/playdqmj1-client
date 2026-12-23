@@ -1,20 +1,18 @@
 use std::rc::Rc;
 
 use playdqmj1_engine::renderer::Renderer;
-use playdqmj1_engine::{DisplayMode, Instance, OutputMode, Window, WindowFrame, screen_layout};
-use playdqmj1_gfx::{
-    AdapterChoice, FilterMode, GpuContext, Mat4, ModelId, OverlayQuad, WindowSurface,
+use playdqmj1_engine::{
+    DisplayMode, Instance, OutputMode, PictureFormat, Scale, Window, WindowFrame, screen_layout,
 };
+use playdqmj1_gfx::{FilterMode, Mat4, ModelId, OverlayQuad, WindowSurface};
 
 use crate::models::{Quad, RED, camera, model, scene};
-use crate::support::{Picture, Screen, atlas, finish, picture_of, source};
+use crate::support::{Picture, Screen, atlas, picture_of, software, source};
 
 const SIZE: (u32, u32) = (64, 48);
 
-fn drawn(scale: u32) -> Result<Picture, String> {
-    let request =
-        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
-    let ctx = finish(request).map_err(|err| err.to_string())?;
+fn drawn(scale: Scale) -> Result<Picture, String> {
+    let ctx = software()?;
     let screen = Rc::new(Screen::default());
     let swapchain = source(&screen)
         .open(&ctx.instance)
@@ -44,7 +42,11 @@ fn drawn(scale: u32) -> Result<Picture, String> {
         window: Window::Main,
         size: SIZE,
         scene: &scene,
-        layout: screen_layout(DisplayMode::Adaptive, Window::Main, SIZE.0, SIZE.1),
+        layout: screen_layout(
+            (DisplayMode::Adaptive, PictureFormat::Auto),
+            Window::Main,
+            SIZE,
+        ),
         mode: OutputMode::Window { samples: 1, scale },
         filter: FilterMode::LinearSmooth,
         overlay: &overlay,
@@ -60,7 +62,7 @@ fn drawn(scale: u32) -> Result<Picture, String> {
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_doubled_picture_is_the_average_of_its_pixels_at_the_same_place() -> Result<(), String> {
-    let (single, doubled) = (drawn(1)?, drawn(2)?);
+    let (single, doubled) = (drawn(Scale::Whole)?, drawn(Scale::Double)?);
     let reds = |picture: &Picture| -> Vec<u8> {
         let mut reds: Vec<u8> = picture.pixels.iter().map(|[red, ..]| *red).collect();
         reds.sort_unstable();

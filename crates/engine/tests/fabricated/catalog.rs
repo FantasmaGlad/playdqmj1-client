@@ -8,8 +8,8 @@ use playdqmj1_engine::{
 };
 
 use crate::files::{
-    VERTEX_XY, cartridge, cartridge_of, dictionary, display_list, file, largest_textures, model,
-    model_with, shapes, textured_materials, words,
+    VERTEX_XY, cartridge, cartridge_in_directories, cartridge_of, dictionary, direct_texture,
+    display_list, file, largest_textures, model, model_with, shapes, textured_materials, words,
 };
 
 const FRAME_BYTES: usize = 4 << 20;
@@ -185,5 +185,48 @@ fn files_on_the_same_bytes_are_read_no_further_than_the_size_of_the_rom() -> Res
     assert_eq!(catalog.models().len(), bytes / file.len());
     let expected = format!("{left_out}: their bytes belong to other entries");
     assert_eq!(refusals(&catalog), [expected]);
+    Ok(())
+}
+
+#[test]
+fn a_texture_of_the_directory_of_the_model_is_preferred() -> Result<(), String> {
+    const RED: u16 = 0x801F;
+    const BLUE: u16 = 0xFC00;
+    let list = display_list(VERTEX_XY, 4);
+    let body = file(&model_with(
+        &shapes(1),
+        &list,
+        &textured_materials(&["wing"]),
+    ));
+    let [red, blue] = [RED, BLUE].map(|color| nitro(*b"BTX0", &direct_texture("wing", color)));
+    let rom = cartridge_in_directories(&[
+        ("a", "wing.nsbtx", &red),
+        ("b", "body.nsbmd", &body),
+        ("b", "wing.nsbtx", &blue),
+    ]);
+    let store = RomStore::load(rom).map_err(|err| err.to_string())?;
+    let catalog = ModelCatalog::scan(&store);
+    let model = catalog.load(&store, 0).map_err(|err| err.to_string())?;
+    let image = model.textures.images[0].as_ref().ok_or("no texture")?;
+    assert_eq!(image.image.pixels[..4], [0, 0, 255, 255]);
+    Ok(())
+}
+
+#[test]
+fn a_frame_scans_a_bounded_part_of_the_rom() -> Result<(), String> {
+    const ITEMS: usize = 300;
+    let texture = textures(255);
+    let rom = cartridge(&archive(ITEMS, &vec![&texture[..]; ITEMS]));
+    let mut session = Session::new(0);
+    session
+        .load_rom(Box::new(rom))
+        .map_err(|err| err.to_string())?;
+    let mut frames = 0;
+    while session.rom_stage() != RomStage::Ready {
+        session.advance(16.0, 1.0);
+        frames += 1;
+        assert!(frames < 100, "{:?}", session.rom_stage());
+    }
+    assert!(frames >= ITEMS * 255 * 1_024 / (24 << 20), "{frames}");
     Ok(())
 }

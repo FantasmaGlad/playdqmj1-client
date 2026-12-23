@@ -2,7 +2,7 @@ use core::cell::Cell;
 use std::rc::Rc;
 
 use playdqmj1_engine::{FIFO_ONLY, PlatformReport, Session, SettingChange, VsyncMode, Window};
-use playdqmj1_gfx::wgpu::{PresentMode, TextureFormat};
+use playdqmj1_gfx::wgpu::{CompositeAlphaMode, PresentMode, TextureFormat};
 use playdqmj1_gfx::{SurfaceFormat, select_format};
 
 use crate::support::{Screen, display, draw};
@@ -67,6 +67,7 @@ fn the_effective_present_mode_and_a_missing_unlocked_mode_are_reported() -> Resu
     draw(&mut unlocked, &session);
     assert_eq!(unlocked.present_mode(), Ok("mailbox"));
     assert_eq!(unlocked.unlocked_mode(), Ok("mailbox"));
+    assert_eq!(free.alpha.get(), Some(CompositeAlphaMode::Opaque));
     Ok(())
 }
 

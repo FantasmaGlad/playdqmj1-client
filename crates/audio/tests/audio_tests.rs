@@ -59,6 +59,19 @@ fn real_eur_rom_sdat_synthesizes_finite_stereo_audio() -> Result<(), String> {
 }
 
 #[test]
+fn an_output_rate_is_held_between_the_slowest_and_the_fastest() {
+    for (asked, followed) in [
+        (0, 8_000),
+        (7_999, 8_000),
+        (8_000, 8_000),
+        (192_000, 192_000),
+        (192_001, 192_000),
+    ] {
+        assert_eq!(AudioPlayer::new(asked).sample_rate(), followed, "{asked}");
+    }
+}
+
+#[test]
 fn a_player_without_a_sequence_is_silent_and_accepts_quality() {
     let mut player = AudioPlayer::new(48_000);
     player.apply(AudioCommand::SetQuality(AudioQuality::Classic));
@@ -179,7 +192,9 @@ fn a_command_out_of_range_is_refused_and_counted() {
     ];
     for (refused, command) in (1..).zip(out_of_range) {
         player.apply(command);
-        assert_eq!(player.report().rejected_commands, refused);
+        let report = player.report();
+        assert_eq!(report.rejected_commands, refused);
+        assert_eq!(report.applied_commands, refused);
     }
     player.apply(AudioCommand::Stop {
         player: 31,
@@ -196,6 +211,7 @@ fn player_reports_round_trip_through_words() {
     let player = AudioPlayer::new(48_000);
     let mut report = player.report();
     report.rejected_commands = 1;
+    report.applied_commands = 2;
     assert_eq!(PlayerReport::from_words(&report.to_words()), Some(report));
     let mut words = report.to_words();
     words[0] = 2;

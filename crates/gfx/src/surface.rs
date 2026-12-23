@@ -174,6 +174,7 @@ impl WindowSurface {
     pub fn resize(&mut self, ctx: &GpuContext, width: u32, height: u32) {
         self.empty = width == 0 || height == 0;
         if self.empty {
+            self.frame = None;
             return;
         }
         if (self.config.width, self.config.height) == (width, height) {

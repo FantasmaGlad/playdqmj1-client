@@ -13,5 +13,6 @@ sum=(sha256sum)
 if command -v shasum > /dev/null; then
   sum=(shasum --algorithm 256)
 fi
+rm -f "$1/SHA256SUMS"
 (cd "$1" && "${sum[@]}" -- * > SHA256SUMS)
 "$scripts/try-release.sh" "$1" "$2" "$version" "$(git -C "$checkout" rev-parse HEAD)"

@@ -44,7 +44,14 @@ cast_possible_truncation = "allow"
 cast_sign_loss = "allow"
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[profile.web]
+inherits = "release"
+opt-level = "z"
+
+[profile.web.package.playdqmj1-audio]
+opt-level = 3

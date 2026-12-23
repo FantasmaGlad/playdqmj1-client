@@ -105,15 +105,6 @@ check_paths() {
   done
 }
 
-check_version() {
-  local shown short
-  shown=$("$binary" --version | tr -d '\r') || fail "--version failed"
-  short=${shown#"playdqmj1 $version+"}
-  [ "$short" != "$shown" ] || fail "--version prints \"$shown\", expected version $version"
-  [[ "${#short}" -ge 7 && "$revision" = "$short"* ]] || fail "--version prints revision $short, expected $revision"
-  echo "$shown"
-}
-
 case "$target" in
   linux-*) check_elf ;;
   windows-*) check_pe ;;
@@ -121,4 +112,4 @@ case "$target" in
   *) fail "no control for $target" ;;
 esac
 check_paths "$@"
-check_version
+"$scripts/check-version.sh" "$binary" "$version" "$revision"

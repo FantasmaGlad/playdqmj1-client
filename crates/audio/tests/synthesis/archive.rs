@@ -112,6 +112,8 @@ pub struct Place {
     pub player_priority: u8,
     pub player: u8,
     pub voices: u16,
+    pub has_bank: bool,
+    pub archives: u8,
 }
 
 impl Default for Place {
@@ -122,6 +124,8 @@ impl Default for Place {
             player_priority: 64,
             player: 0,
             voices: 0,
+            has_bank: true,
+            archives: 1,
         }
     }
 }
@@ -155,14 +159,28 @@ fn sequence_lists(place: Place) -> InfoLists {
         &[place.volume, place.voice_priority],
         &[place.player_priority, place.player, 0, 0],
     ];
-    let bank = [&[1, 0, 0, 0, 0, 0][..], &NO_ARCHIVE.to_le_bytes().repeat(3)];
+    let slot = |slot| {
+        if slot < place.archives {
+            u16::from(slot)
+        } else {
+            NO_ARCHIVE
+        }
+    };
+    let slots = [0, 1, 2, 3].map(|index| slot(index).to_le_bytes());
+    let bank = [&[1, 0, 0, 0][..], slots.as_flattened()];
     let mut players = vec![Vec::new(); usize::from(place.player)];
     players.push([&[1, 0][..], &place.voices.to_le_bytes(), &[0; 4]].concat());
     [
         vec![sequence.concat()],
         Vec::new(),
-        vec![bank.concat()],
-        vec![vec![2, 0, 0, 0]],
+        if place.has_bank {
+            vec![bank.concat()]
+        } else {
+            Vec::new()
+        },
+        (0..place.archives)
+            .map(|index| vec![2 + index, 0, 0, 0])
+            .collect(),
         players,
         Vec::new(),
         Vec::new(),
@@ -253,7 +271,7 @@ pub fn sdat_with_bank(bytecode: &[u8], records: &[(u8, Vec<u8>)], waves: &[Wave]
     )
 }
 
-pub fn pack(files: &[Vec<u8>; 3], place: Place) -> Vec<u8> {
+pub fn pack(files: &[Vec<u8>], place: Place) -> Vec<u8> {
     archive_of(&sequence_lists(place), files)
 }
 

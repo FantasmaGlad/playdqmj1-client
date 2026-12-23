@@ -4,12 +4,11 @@ use playdqmj1_engine::{
     Display, Instance, LoadedModel, Overlays, QualityPreset, Scene, SettingChange, Settings,
 };
 use playdqmj1_gfx::{
-    AdapterChoice, AddressMode, DsPipeline, FilterMode, GpuContext, GpuModel, Mat4, ModelId,
-    TextureCache, UpscaleBudget, wgpu,
+    AddressMode, DsPipeline, FilterMode, GpuModel, Mat4, ModelId, TextureCache, UpscaleBudget, wgpu,
 };
 
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
-use crate::support::{FORMAT, Picture, Screen, display, finish, picture};
+use crate::support::{FORMAT, Picture, Screen, display, picture, software};
 
 const ID: ModelId = ModelId { rom: 1, index: 0 };
 const PIXEL_ALIGNED_DISTANCE: f32 = 3.621_32;
@@ -134,9 +133,7 @@ fn an_upscaled_diagonal_is_sharp_and_a_ramp_stays_smooth() -> Result<(), String>
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn textures_are_upscaled_only_once_the_detailed_filter_is_set() -> Result<(), String> {
     const COST: u64 = 1 << 20;
-    let request =
-        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
-    let ctx = finish(request).map_err(|err| err.to_string())?;
+    let ctx = software()?;
     let mut pipeline = DsPipeline::new(&ctx.device, FORMAT);
     let mut cache = TextureCache::new(&ctx);
     let mut quad = Quad::plain(WHITE, 31);
@@ -287,5 +284,76 @@ fn one_texture_is_upscaled_apart_for_each_way_to_repeat_it() -> Result<(), Strin
         assert!(alone.pixels == *shared, "{s:?} {t:?}");
     }
     assert!(shared[0] != shared[4], "the border must depend on the mode");
+    Ok(())
+}
+
+fn far_away(quads: &[Quad], distance: f32, clear: f64, frames: u32) -> Result<Picture, String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (256, 192))?;
+    display.insert_model(ID, &model(quads)?);
+    let mut scene = scene(Some(camera(distance)), None);
+    scene.params.clear = [clear; 3];
+    scene.instances.push(Instance::new(ID, Mat4::IDENTITY));
+    for _ in 0..frames {
+        display.acquire(16.0);
+        let settings = Settings::default().with(SettingChange::Quality(QualityPreset::Ultra));
+        display.render(&scene, settings, Overlays::default());
+    }
+    assert_eq!(display.take_events(), Vec::<String>::new());
+    picture(&display, &screen)
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_fine_pattern_seen_from_far_away_is_its_mean() -> Result<(), String> {
+    let checks = pattern(64, |x, y| {
+        [[0, 0, 0, 255], [255; 4]][usize::from((x + y) % 2 == 0)]
+    });
+    let mut quad = Quad::plain(WHITE, 31);
+    quad.texture = Some(texture(1, 64, &checks));
+    for distance in [14.0, 23.7, 31.3] {
+        let picture = far_away(&[quad.clone()], distance, 0.0, 3)?;
+        let lit = |(x, y): &(u32, u32)| picture.at(*x, *y) != [0; 3];
+        let cells = (0..192).flat_map(|y| (0..256).map(move |x| (x, y)));
+        let lit: Vec<(u32, u32)> = cells.filter(lit).collect();
+        let side = lit.iter().map(|(x, _)| x.abs_diff(128)).max().unwrap_or(0);
+        assert!(side > 4, "{distance}: {side}");
+        for (x, y) in (0..side - 1).flat_map(|x| (0..side - 1).map(move |y| (x, y))) {
+            let [red, ..] = picture.at(128 + x, 96 + y);
+            assert!((108..=148).contains(&red), "{distance} {x} {y}: {red}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_cut_out_that_waits_for_its_upscaled_copy_has_no_false_color() -> Result<(), String> {
+    let gray = pattern(256, |_, _| [128, 128, 128, 255]);
+    let fence = pattern(64, |x, y| {
+        if x % 4 < 2 || y % 4 < 2 {
+            [128, 128, 128, 255]
+        } else {
+            [0; 4]
+        }
+    });
+    let textured = |id: usize, size: u16, texels: &[u8], depth: f32| {
+        let mut quad = Quad::plain(WHITE, 31).at_depth(depth);
+        quad.texture = Some(texture(id, size, texels));
+        quad
+    };
+    let quads = [
+        textured(1, 256, &gray, 0.0),
+        textured(2, 256, &gray, 0.0),
+        textured(3, 64, &fence, 0.1),
+    ];
+    for step in 8..80u8 {
+        let distance = f32::from(step) / 2.0;
+        let picture = far_away(&quads, distance, 128.0 / 255.0, 1)?;
+        for [red, _, _, alpha] in &picture.pixels {
+            assert_eq!(*alpha, 255, "{distance}");
+            assert!(red.abs_diff(128) <= 8, "{distance}: {red}");
+        }
+    }
     Ok(())
 }

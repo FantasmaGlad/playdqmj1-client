@@ -2,6 +2,7 @@
 
 mod app;
 mod audio_out;
+mod changes;
 mod cli;
 mod clipboard;
 mod config_dir;
@@ -14,6 +15,7 @@ mod rom_file;
 mod saver;
 #[cfg(test)]
 mod scratch;
+mod screen_watch;
 mod window;
 
 use std::env;

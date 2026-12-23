@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use playdqmj1_engine::diagnostics::{LineCosts, OptionCost};
 use playdqmj1_engine::{
-    Display, DisplayMode, Instance, Overlays, QualityPreset, Scene, SettingChange, SettingKind,
-    Settings, Stopwatch, Window,
+    Display, DisplayMode, Instance, Overlays, QualityPreset, Resolution, Scale, Scene,
+    SettingChange, SettingKind, Settings, Stopwatch, Window,
 };
 use playdqmj1_gfx::{Mat4, ModelId, TimingState};
 
@@ -95,10 +95,7 @@ fn qualities_are_measured_side_by_side_whichever_is_shown() -> Result<(), String
         let pictures = costs.map(|cost| cost.picture.to_string());
         assert_eq!(pictures[0], "256x192, enlarged to 512x384");
         assert_eq!(pictures[1], "640x480");
-        assert!(pictures[2].starts_with(match line.supersampling_gap {
-            None => "1280x960x4, reduced",
-            Some(_) => "640x480x4",
-        }));
+        assert_eq!(pictures[2], "640x480x4");
     }
     assert_eq!(display.take_events(), Vec::<String>::new());
     Ok(())
@@ -179,6 +176,31 @@ fn a_line_is_measured_again_only_when_its_picture_changes() -> Result<(), String
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_line_is_measured_again_at_another_resolution() -> Result<(), String> {
+    let mut display = display(&Rc::new(Screen::default()), (320, 240))?;
+    let scene = filled(&mut display, ID)?;
+    let line = SettingKind::Quality;
+    let at = |scale| {
+        let change = SettingChange::Resolution(Resolution::Fixed(scale));
+        with(QualityPreset::High).with(change)
+    };
+    let drawn = |line: &LineCosts| cost(line, 1).map(|cost| cost.picture.drawn);
+    let (costs, _) = compared(&mut display, &scene, at(Scale::Whole), line)?;
+    assert_eq!(drawn(&costs), Ok((320, 240)));
+    for _ in 0..MOST_FRAMES {
+        frame(&mut display, &scene, at(Scale::Half), Some(line));
+        if display.costs().quality != Some(costs) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let (costs, _) = compared(&mut display, &scene, at(Scale::Half), line)?;
+    assert_eq!(drawn(&costs), Ok((160, 120)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn dual_window_costs_what_both_windows_cost_or_says_that_one_is_missing() -> Result<(), String> {
     let mut display = display(&Rc::new(Screen::default()), (640, 480))?;
     let scene = filled(&mut display, ID)?;
@@ -186,7 +208,6 @@ fn dual_window_costs_what_both_windows_cost_or_says_that_one_is_missing() -> Res
     let high = with(QualityPreset::High);
     let (costs, _) = compared(&mut display, &scene, high, line)?;
     assert_eq!(costs.values[3], Some(Err("no_window")));
-    assert_eq!(costs.supersampling_gap, None);
     display
         .attach(
             Window::Secondary,
@@ -236,7 +257,6 @@ fn a_gpu_time_that_always_fails_ends_the_comparison_with_its_cause() -> Result<(
         for index in 0..QualityPreset::ALL.len() {
             assert_eq!(cost(&line, index)?.gpu_ms, Err("failed"), "{shown:?}");
         }
-        assert_eq!(line.supersampling_gap, Some("failed"));
         for _ in 0..5 {
             frame(
                 &mut display,

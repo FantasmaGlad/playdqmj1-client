@@ -21,7 +21,7 @@ const CLOCK: u16 = 23;
 const SETTLED: usize = 4_096;
 const EUR_STREAMS: &str = include_str!("eur_streams.txt");
 
-const fn on(player: u8, priority: u8) -> StreamPlace {
+pub const fn on(player: u8, priority: u8) -> StreamPlace {
     StreamPlace {
         volume: 127,
         priority,
@@ -39,14 +39,14 @@ fn strm(encoding: u8, blocks: Vec<(usize, Vec<Vec<u8>>)>) -> Strm {
     }
 }
 
-fn held(channels: &[i8], samples: usize) -> Strm {
+pub fn held(channels: &[i8], samples: usize) -> Strm {
     let block = channels
         .iter()
         .map(|level| vec![level.cast_unsigned(); samples]);
     strm(PCM8, vec![(samples, block.collect())])
 }
 
-fn prepared(strm: &Strm, place: StreamPlace) -> Result<Arc<PreparedStream>, String> {
+pub fn prepared(strm: &Strm, place: StreamPlace) -> Result<Arc<PreparedStream>, String> {
     let archive = stream_archive(strm.file(), place, &STREAM_VOICES);
     let stream = extract_first_stream(&archive).map_err(|e| e.to_string())?;
     Ok(Arc::new(stream))
@@ -360,6 +360,12 @@ fn a_damaged_stream_payload_is_refused_or_plays_without_a_panic() -> Result<(), 
     for len in (0..HEADER).chain([bytes.len() - 1, bytes.len() - 2]) {
         assert_eq!(PreparedStream::from_bytes(bytes[..len].to_vec()), None);
     }
+    for (loop_start, accepted) in [(89, true), (90, false), (91, false)] {
+        let mut looped = bytes.clone();
+        looped[HEADER - 4] = loop_start;
+        let stream = PreparedStream::from_bytes(looped);
+        assert_eq!(stream.is_some(), accepted, "{loop_start}");
+    }
     let longer = [&bytes[..], &[0, 0]].concat();
     assert_eq!(PreparedStream::from_bytes(longer), None);
     let mut accepted = 0;
@@ -384,7 +390,7 @@ fn a_damaged_stream_payload_is_refused_or_plays_without_a_panic() -> Result<(), 
 }
 
 #[test]
-fn a_header_longer_than_its_samples_is_refused_before_any_room_is_taken() -> Result<(), String> {
+fn a_header_out_of_its_samples_is_refused_before_any_room_is_taken() -> Result<(), String> {
     let stream = prepared(&held(&[64, -64], 90), on(0, 64))?;
     let channels = [samples_of(&stream, 0), samples_of(&stream, 1)];
     let with_len = |len| StreamHead {
@@ -397,6 +403,14 @@ fn a_header_longer_than_its_samples_is_refused_before_any_room_is_taken() -> Res
     }
     let endless = PreparedStream::encode(&with_len(u32::MAX), &channels);
     assert_eq!(endless, None);
+    for (loop_start, accepted) in [(0, true), (89, true), (90, false), (91, false)] {
+        let looped = StreamHead {
+            loop_start: Some(loop_start),
+            ..with_len(90)
+        };
+        let encoded = PreparedStream::encode(&looped, &channels);
+        assert_eq!(encoded.is_some(), accepted, "{loop_start}");
+    }
     let alone = PreparedStream::encode(&with_len(90), &channels[..1]);
     assert_eq!(alone, None);
     Ok(())

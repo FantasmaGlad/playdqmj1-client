@@ -4,7 +4,7 @@ use playdqmj1_engine::{
     Display, DisplayMode, FrameStats, Instance, Overlays, QualityPreset, Scene, SettingChange,
     Settings, Window, WindowState,
 };
-use playdqmj1_gfx::{DrawStats, Mat4, ModelId, OverlayQuad};
+use playdqmj1_gfx::{DrawStats, Joint, Mat4, ModelId, OverlayQuad};
 
 use crate::models::{Quad, RED, WHITE, camera, model, scene};
 use crate::support::{Screen, display, picture, source};
@@ -61,7 +61,7 @@ fn eight_instances_are_drawn_on_two_screens_with_their_own_camera() -> Result<()
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
 fn a_pose_moves_one_instance_and_not_the_other() -> Result<(), String> {
     let screen = Rc::new(Screen::default());
-    let mut display = display(&screen, (64, 64))?;
+    let mut display = display(&screen, (96, 64))?;
     display.insert_model(id(0), &model(&[Quad::plain(RED, 31)])?);
     let mut scene = scene(Some(camera(4.0)), None);
     let still = Instance::new(
@@ -70,13 +70,16 @@ fn a_pose_moves_one_instance_and_not_the_other() -> Result<(), String> {
     );
     let mut raised = still.clone();
     raised.transform = Mat4::translation(1.0, 0.0, 0.0) * Mat4::uniform_scale(0.3);
-    raised.pose = Some(vec![Mat4::translation(0.0, 3.0, 0.0)]);
+    raised.pose = Some(vec![Joint {
+        position: Mat4::translation(0.0, 3.0, 0.0),
+        ..Joint::IDENTITY
+    }]);
     scene.instances.extend([still, raised]);
     frame(&mut display, &scene, DisplayMode::Adaptive);
     let picture = picture(&display, &screen)?;
-    assert_eq!(picture.at(13, 32), [255, 0, 0]);
-    assert_eq!(picture.at(51, 32), [0, 0, 0]);
-    assert_eq!(picture.at(51, 14), [255, 0, 0]);
+    assert_eq!(picture.at(29, 32), [255, 0, 0]);
+    assert_eq!(picture.at(67, 32), [0, 0, 0]);
+    assert_eq!(picture.at(67, 14), [255, 0, 0]);
     Ok(())
 }
 

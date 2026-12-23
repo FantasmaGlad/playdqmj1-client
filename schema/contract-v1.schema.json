@@ -12,6 +12,10 @@
         "dual_window"
       ]
     },
+    "picture_format": {
+      "type": "string",
+      "pattern": "^(auto|window|1:[1-3]|2:[1-6]|3:[1-9]|4:([1-9]|1[0-2])|5:([2-9]|1[0-5])|6:([2-9]|1[0-8])|7:([2-9]|1[0-9]|2[0-1])|8:([2-9]|1[0-9]|2[0-4])|9:([3-9]|1[0-9]|2[0-7])|10:([3-9]|[1-2][0-9]|30)|11:([3-9]|[1-2][0-9]|3[0-3])|12:([3-9]|[1-2][0-9]|3[0-6])|13:([4-9]|[1-3][0-9])|14:([4-9]|[1-3][0-9]|4[0-2])|15:([4-9]|[1-3][0-9]|4[0-5])|16:([4-9]|[1-3][0-9]|4[0-8])|17:([5-9]|[1-4][0-9]|5[0-1])|18:([5-9]|[1-4][0-9]|5[0-4])|19:([5-9]|[1-4][0-9]|5[0-7])|20:([5-9]|[1-5][0-9]|60)|21:([6-9]|[1-5][0-9]|6[0-3])|22:([6-9]|[1-5][0-9]|6[0-6])|23:([6-9]|[1-6][0-9])|24:([6-9]|[1-6][0-9]|7[0-2])|25:([7-9]|[1-6][0-9]|7[0-5])|26:([7-9]|[1-6][0-9]|7[0-8])|27:([7-9]|[1-7][0-9]|8[0-1])|28:([7-9]|[1-7][0-9]|8[0-4])|29:([8-9]|[1-7][0-9]|8[0-7])|30:([8-9]|[1-8][0-9]|90)|31:([8-9]|[1-8][0-9]|9[0-3])|32:([8-9]|[1-8][0-9]|9[0-6])|3[3-6]:(9|[1-9][0-9])|(3[7-9]|40):[1-9][0-9]|4[1-4]:(1[1-9]|[2-9][0-9])|4[5-8]:(1[2-9]|[2-9][0-9])|(49|5[0-2]):(1[3-9]|[2-9][0-9])|5[3-6]:(1[4-9]|[2-9][0-9])|(5[7-9]|60):(1[5-9]|[2-9][0-9])|6[1-4]:(1[6-9]|[2-9][0-9])|6[5-8]:(1[7-9]|[2-9][0-9])|(69|7[0-2]):(1[8-9]|[2-9][0-9])|7[3-6]:(19|[2-9][0-9])|(7[7-9]|80):[2-9][0-9]|8[1-4]:(2[1-9]|[3-9][0-9])|8[5-8]:(2[2-9]|[3-9][0-9])|(89|9[0-2]):(2[3-9]|[3-9][0-9])|9[3-6]:(2[4-9]|[3-9][0-9])|9[7-9]:(2[5-9]|[3-9][0-9]))$"
+    },
     "quality_preset": {
       "type": "string",
       "enum": [
@@ -20,12 +24,28 @@
         "ultra"
       ]
     },
+    "render_resolution": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "50",
+        "67",
+        "75",
+        "100",
+        "150",
+        "200"
+      ]
+    },
     "vsync_mode": {
       "type": "string",
       "enum": [
         "auto",
         "unlocked"
       ]
+    },
+    "frame_limit": {
+      "type": "string",
+      "pattern": "^(ds|stable|unlimited|[3-9][0-9]|[1-9][0-9]{2,3})$"
     },
     "master_volume": {
       "type": "string",
@@ -66,6 +86,7 @@
             "measured_frame",
             "gpu_backend",
             "gpu_adapter",
+            "fps_mean",
             "fps_instant",
             "fps_min",
             "fps_one_percent_low",
@@ -81,6 +102,9 @@
             "drawn_samples",
             "shown_width",
             "shown_height",
+            "render_percent",
+            "auto_target_ms",
+            "stable_fps",
             "draw_calls",
             "triangles",
             "overlay_triangles",
@@ -146,6 +170,10 @@
             "no_audio_report",
             "not_reported",
             "native_target",
+            "console_picture",
+            "fixed_resolution",
+            "other_limit",
+            "follows_screen",
             "output_closed",
             "first_window_incomplete",
             "no_playback_timestamp",
@@ -257,6 +285,13 @@
             "string",
             "null"
           ]
+        },
+        "fps_mean": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "fps_instant": {
           "type": [
@@ -379,6 +414,36 @@
             "null"
           ],
           "minimum": 1
+        },
+        "render_percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "enum": [
+            50,
+            67,
+            75,
+            100,
+            150,
+            200,
+            null
+          ]
+        },
+        "auto_target_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "stable_fps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 30,
+          "maximum": 9999
         },
         "draw_calls": {
           "type": [
@@ -521,11 +586,20 @@
         "display_mode": {
           "$ref": "#/$defs/display_mode"
         },
+        "picture_format": {
+          "$ref": "#/$defs/picture_format"
+        },
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
         },
+        "render_resolution": {
+          "$ref": "#/$defs/render_resolution"
+        },
         "vsync_mode": {
           "$ref": "#/$defs/vsync_mode"
+        },
+        "frame_limit": {
+          "$ref": "#/$defs/frame_limit"
         },
         "texture_filter": {
           "type": "string",
@@ -758,6 +832,7 @@
         "frame_pauses",
         "gpu_backend",
         "gpu_adapter",
+        "fps_mean",
         "fps_instant",
         "fps_min",
         "fps_one_percent_low",
@@ -775,6 +850,9 @@
         "drawn_samples",
         "shown_width",
         "shown_height",
+        "render_percent",
+        "auto_target_ms",
+        "stable_fps",
         "draw_calls",
         "triangles",
         "overlay_triangles",
@@ -796,8 +874,11 @@
         "height",
         "dpi_scale",
         "display_mode",
+        "picture_format",
         "quality_preset",
+        "render_resolution",
         "vsync_mode",
+        "frame_limit",
         "texture_filter",
         "audio_sseq_id",
         "audio_sbnk_id",
@@ -913,11 +994,20 @@
         "display_mode": {
           "$ref": "#/$defs/display_mode"
         },
+        "picture_format": {
+          "$ref": "#/$defs/picture_format"
+        },
         "quality_preset": {
           "$ref": "#/$defs/quality_preset"
         },
+        "render_resolution": {
+          "$ref": "#/$defs/render_resolution"
+        },
         "vsync_mode": {
           "$ref": "#/$defs/vsync_mode"
+        },
+        "frame_limit": {
+          "$ref": "#/$defs/frame_limit"
         },
         "master_volume": {
           "$ref": "#/$defs/master_volume"
@@ -925,8 +1015,11 @@
       },
       "required": [
         "display_mode",
+        "picture_format",
         "quality_preset",
+        "render_resolution",
         "vsync_mode",
+        "frame_limit",
         "master_volume"
       ],
       "additionalProperties": false
@@ -986,11 +1079,89 @@
             "setting": {
               "type": "string",
               "enum": [
+                "picture_format"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/picture_format"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "frame_limit"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/frame_limit"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
                 "quality_preset"
               ]
             },
             "value": {
               "$ref": "#/$defs/quality_preset"
+            }
+          },
+          "required": [
+            "event",
+            "setting",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "setting_changed"
+              ]
+            },
+            "setting": {
+              "type": "string",
+              "enum": [
+                "render_resolution"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/render_resolution"
             }
           },
           "required": [

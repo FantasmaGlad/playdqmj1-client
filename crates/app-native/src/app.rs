@@ -1,6 +1,8 @@
 mod files;
 mod keyboard;
+mod music;
 mod pacing;
+mod pointer;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -9,13 +11,14 @@ use std::time::{Duration, Instant};
 
 use playdqmj1_engine::diagnostics::SurfaceStats;
 use playdqmj1_engine::{
-    Display, DisplayConfig, DisplayMode, PlatformReport, Session, SettingChange, Stopwatch,
-    SurfaceSource, VsyncMode, Window as Screen,
+    Display, DisplayConfig, DisplayMode, PlatformReport, SequenceResult, Session, SettingChange,
+    Stopwatch, SurfaceSource, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::{FrameTiming, Frontend};
+use playdqmj1_ui::{FrameWaits, Frontend};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
@@ -24,16 +27,20 @@ use crate::audio_out::AudioOutput;
 use crate::clipboard::Clipboard;
 use crate::pacer::Pacer;
 use crate::rom_file::{RomEvent, RomReader, Ticket};
-use crate::window::{main_attributes, remember_geometry, secondary_attributes};
+use crate::screen_watch::ScreenWatch;
+use crate::window::{
+    is_wayland, main_attributes, remember_geometry, secondary_attributes, takes_drops,
+};
 use storage::Storage;
 
-const TARGET: &str = "native";
-const CPU_SCOPE: &str = "tick_frame";
+pub const TARGET: &str = "native";
+pub const CPU_SCOPE: &str = "tick_frame";
 
 #[derive(Debug)]
 pub enum AppEvent {
     Rom(Ticket, RomEvent),
     Chosen(Option<PathBuf>),
+    Music(SequenceResult),
 }
 
 #[derive(Debug)]
@@ -48,7 +55,6 @@ pub struct NativeApp {
     frontend: Frontend,
     audio: Option<AudioOutput>,
     windows: Option<Windows>,
-    pending_rom: Option<PathBuf>,
     fullscreen: bool,
     storage: Storage,
     clipboard: Clipboard,
@@ -59,9 +65,10 @@ pub struct NativeApp {
     focused: bool,
     pacer: Pacer,
     last_frame: Option<Instant>,
+    last_work: Option<Instant>,
     last_acquire: Instant,
     acquire_ms: f32,
-    cpu_ms: f32,
+    screen: ScreenWatch,
     failed: Option<String>,
 }
 
@@ -77,11 +84,10 @@ impl NativeApp {
             }
         };
         let last_rom = storage.preferences.rom().map(Path::to_owned);
-        Self {
+        let mut app = Self {
             frontend,
             audio,
             windows: None,
-            pending_rom: rom.or(last_rom),
             fullscreen: fullscreen || storage.preferences.fullscreen,
             storage,
             clipboard: Clipboard::default(),
@@ -90,17 +96,22 @@ impl NativeApp {
             choosing: false,
             modifiers: ModifiersState::empty(),
             focused: true,
-            pacer: Pacer::default(),
+            pacer: Pacer::new(Instant::now()),
             last_frame: None,
+            last_work: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
-            cpu_ms: 0.0,
+            screen: ScreenWatch::default(),
             failed: None,
+        };
+        if let Some(path) = rom.or(last_rom) {
+            app.open_rom(path);
         }
+        app
     }
 
     pub fn into_failure(self) -> Option<String> {
-        self.failed
+        self.storage.finish(self.failed)
     }
 
     fn open_main(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -110,6 +121,8 @@ impl NativeApp {
                 .create_window(attributes)
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
+        self.frontend.takes_drops = takes_drops(is_wayland(event_loop));
+        self.frontend.dpi_scale = main.scale_factor() as f32;
         let size = main.inner_size();
         let config = DisplayConfig {
             adapter: AdapterChoice::Fastest,
@@ -133,11 +146,12 @@ impl NativeApp {
     }
 
     fn pump_audio(&mut self) {
-        let commands = self.frontend.session.drain_audio_commands();
+        self.prepare_music();
         let Some(audio) = self.audio.as_ref() else {
+            while self.frontend.session.next_audio_command().is_some() {}
             return;
         };
-        for command in commands {
+        while let Some(command) = self.frontend.session.next_audio_command() {
             if !audio.send(command) {
                 self.frontend.session.log.push("audio thread stopped");
             }
@@ -184,6 +198,16 @@ impl NativeApp {
         self.acquire_ms += windows.display.acquire_wait_ms().unwrap_or_default();
     }
 
+    fn waits(&mut self, start: Instant) -> FrameWaits {
+        let acquire_ms = core::mem::take(&mut self.acquire_ms);
+        let between_ms = |end| milliseconds(start.duration_since(end)) as f32;
+        let idle_ms = self.last_work.map(between_ms);
+        FrameWaits {
+            acquire_ms: Some(acquire_ms),
+            idle_ms: idle_ms.map(|ms| (ms - acquire_ms).max(0.0)),
+        }
+    }
+
     fn redraw(&mut self) {
         self.acquire();
         let start = Instant::now();
@@ -191,33 +215,40 @@ impl NativeApp {
             start.duration_since(last).as_secs_f32() * 1000.0
         });
         self.last_frame = Some(start);
+        let waits = self.waits(start);
         self.pump_audio();
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
         let window = Arc::clone(&windows.main);
-        let timing = FrameTiming {
-            dt_ms,
-            cpu_ms: self.cpu_ms,
-            acquire_ms: Some(core::mem::take(&mut self.acquire_ms)),
-        };
+        let refresh_mhz = self.screen.refresh_mhz();
         self.frontend
-            .frame(&mut windows.display, timing, |display| {
-                platform_report(display, &window)
+            .frame(&mut windows.display, dt_ms, waits, |display| {
+                platform_report(display, &window, refresh_mhz)
             });
-        self.cpu_ms = milliseconds(start.elapsed()) as f32;
         let start = Instant::now();
         windows
             .display
             .present_timed(|| milliseconds(start.elapsed()));
+        self.last_work = Some(Instant::now());
     }
 
     fn snapshot_json(&self) -> String {
         let report = self.windows.as_ref().map_or_else(
             || PlatformReport::new(TARGET, CPU_SCOPE),
-            |windows| platform_report(&windows.display, &windows.main),
+            |windows| {
+                let refresh_mhz = self.screen.refresh_mhz();
+                platform_report(&windows.display, &windows.main, refresh_mhz)
+            },
         );
         self.frontend.session.snapshot(report).to_json()
+    }
+
+    fn resized(&mut self, screen: Screen, size: PhysicalSize<u32>) {
+        if let Some(windows) = self.windows.as_mut() {
+            windows.display.resize(screen, size.width, size.height);
+        }
+        self.geometry_changed(screen);
     }
 
     fn geometry_changed(&mut self, screen: Screen) {
@@ -246,10 +277,6 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         if let Err(err) = self.open_main(event_loop) {
             self.failed = Some(err);
             event_loop.exit();
-            return;
-        }
-        if let Some(path) = self.pending_rom.take() {
-            self.open_rom(path);
         }
     }
 
@@ -257,6 +284,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         match event {
             AppEvent::Rom(ticket, event) => self.receive_rom(ticket, event),
             AppEvent::Chosen(path) => self.receive_choice(path),
+            AppEvent::Music(result) => self.frontend.session.finish_sequence(result),
         }
     }
 
@@ -270,24 +298,20 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 .frontend
                 .session
                 .apply(SettingChange::Display(DisplayMode::Adaptive)),
-            WindowEvent::Resized(size) => {
-                if let Some(windows) = self.windows.as_mut() {
-                    windows.display.resize(screen, size.width, size.height);
-                }
+            WindowEvent::Resized(size) => self.resized(screen, size),
+            WindowEvent::Moved(_) => {
+                self.screen.forget();
                 self.geometry_changed(screen);
             }
-            WindowEvent::Moved(_) => self.geometry_changed(screen),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic,
                 ..
             } if !is_synthetic || event.state == ElementState::Released => self.key(&event),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } if screen == Screen::Main => self.act(self.frontend.pointer_down()),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } if screen == Screen::Main => {
+                self.frontend.dpi_scale = scale_factor as f32;
+            }
             WindowEvent::DroppedFile(path) => self.open_rom(path),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
@@ -299,11 +323,21 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 self.pacer.set_occluded(occluded);
             }
             WindowEvent::RedrawRequested if screen == Screen::Main => {
-                self.pacer.redraw_signaled(Instant::now());
-                self.draw_frame();
+                let unpaced = self.is_unpaced(event_loop);
+                if self.pacer.redraw_signaled(Instant::now(), unpaced) {
+                    self.draw_frame();
+                }
+            }
+            event if screen == Screen::Main => {
+                let event = pointer::point(&mut self.frontend, &event);
+                self.act(event);
             }
             _ => {}
         }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.windows = None;
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -352,11 +386,10 @@ fn surface_stats(window: &Window) -> SurfaceStats {
     }
 }
 
-fn platform_report(display: &Display, window: &Window) -> PlatformReport {
-    let monitor = window.current_monitor();
+fn platform_report(display: &Display, window: &Window, refresh_mhz: Option<u32>) -> PlatformReport {
     PlatformReport {
         surface: Some(surface_stats(window)),
-        refresh_mhz: monitor.and_then(|monitor| monitor.refresh_rate_millihertz()),
+        refresh_mhz,
         ..PlatformReport::new(TARGET, CPU_SCOPE).with_display(display)
     }
 }

@@ -123,6 +123,11 @@ impl Streams {
         })
     }
 
+    pub fn priorities(&self) -> [u8; STREAM_PLAYERS as usize] {
+        let priority = |rank: usize| self.players[rank].as_ref().map_or(0, |h| h.priority);
+        core::array::from_fn(priority)
+    }
+
     pub fn uses(&self, slot: u8) -> bool {
         let mut handles = self.players.iter().flatten();
         handles.any(|handle| handle.slot == slot)

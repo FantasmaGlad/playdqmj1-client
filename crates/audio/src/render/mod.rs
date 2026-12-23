@@ -218,3 +218,39 @@ impl Renderer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timeline::{Moment, Timeline};
+
+    #[test]
+    fn a_second_of_the_console_fits_in_the_room_taken_at_the_start() {
+        for rate in [8_000, 22_050, 32_000, 44_100, 48_000, 96_000, 192_000] {
+            let clock = Clock::new(rate);
+            let mut classic = Classic::new(clock, Resampler::latency(&clock));
+            let room = |classic: &Classic| {
+                let fresh = classic.fresh.capacity();
+                [fresh, classic.mixer.room(), classic.resampler.room()]
+            };
+            let (taken, sounds) = (room(&classic), Sounds::new());
+            let mut timeline = Timeline::new(clock);
+            let mut out = [[0.0; 2]; LONGEST_RUN];
+            let mut left = rate as usize;
+            while left > 0 {
+                match timeline.next(left) {
+                    Moment::Output {
+                        frames,
+                        until_first,
+                    } => {
+                        let time = until_first + (frames as u64 - 1) * clock.output_frame;
+                        classic.render(&sounds, time, &mut out[..frames]);
+                        left -= frames;
+                    }
+                    Moment::Event { after, .. } => classic.elapse(&sounds, after),
+                }
+            }
+            assert_eq!(room(&classic), taken, "{rate}");
+        }
+    }
+}

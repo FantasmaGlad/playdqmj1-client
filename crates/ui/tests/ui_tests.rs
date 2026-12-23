@@ -2,8 +2,9 @@ use playdqmj1_engine::diagnostics::{
     Costs, EventLog, FramePeriods, LineCosts, Metric, ModelStats, OptionCost,
 };
 use playdqmj1_engine::{
-    DisplayMode, DrawnPicture, Key, MasterVolume, PlatformReport, QualityPreset, RenderedFrame,
-    Session, SettingChange, SettingKind, Settings, VsyncMode,
+    DisplayMode, DrawnPicture, FrameLimit, Key, MasterVolume, PictureFormat, PlatformReport,
+    QualityPreset, Ratio, RenderedFrame, Resolution, ResolutionReport, Scale, Session,
+    SettingChange, SettingKind, Settings, VsyncMode,
 };
 use playdqmj1_gfx::overlay::{OverlayQuad, changed_range};
 use playdqmj1_ui::f3_panel::draw_panel;
@@ -277,12 +278,12 @@ fn frontend_routes_f3_shortcuts_and_draws_only_when_visible() {
     assert_eq!(logged_glyphs(&ui), 0);
 }
 
-fn volume_id(event: UiEvent) -> &'static str {
+fn volume_id(event: UiEvent) -> String {
     match event {
         UiEvent::SettingChanged(change) if change.kind() == SettingKind::Volume => {
-            change.value_id()
+            change.value_id().to_string()
         }
-        _ => "another event",
+        _ => String::from("another event"),
     }
 }
 
@@ -300,12 +301,23 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     );
     assert_eq!(ui.session.settings().display, DisplayMode::ClassicDs);
     assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.menu.selected(), MenuRow::Setting(SettingKind::Format));
+    assert_eq!(
+        ui.key_down(Key::Right),
+        Some(UiEvent::SettingChanged(SettingChange::Format(
+            PictureFormat::Window
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(
         ui.key_down(Key::Left),
         Some(UiEvent::SettingChanged(SettingChange::Quality(
             QualityPreset::High
         )))
     );
+    assert_eq!(ui.key_down(Key::Down), None);
+    let half = SettingChange::Resolution(Resolution::Fixed(Scale::Half));
+    assert_eq!(ui.key_down(Key::Right), Some(UiEvent::SettingChanged(half)));
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(
         ui.key_down(Key::Enter),
@@ -314,8 +326,18 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
         )))
     );
     assert_eq!(ui.key_down(Key::Down), None);
-    assert_eq!(ui.key_down(Key::Left).map(volume_id), Some("95"));
-    assert_eq!(ui.key_down(Key::Right).map(volume_id), Some("100"));
+    assert_eq!(
+        ui.key_down(Key::Right),
+        Some(UiEvent::SettingChanged(SettingChange::Limit(
+            FrameLimit::DsNative
+        )))
+    );
+    assert_eq!(ui.key_down(Key::Down), None);
+    assert_eq!(ui.key_down(Key::Left).map(volume_id).as_deref(), Some("95"));
+    assert_eq!(
+        ui.key_down(Key::Right).map(volume_id).as_deref(),
+        Some("100")
+    );
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(ui.menu.selected(), MenuRow::Rom);
     assert_eq!(ui.key_down(Key::Right), None);
@@ -348,6 +370,8 @@ fn menu_wraps_both_directions() {
     assert_eq!(menu.selected(), MenuRow::Rom);
     assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Volume));
+    assert_eq!(menu.handle(Key::Up, settings), None);
+    assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Limit));
     assert_eq!(menu.handle(Key::Up, settings), None);
     assert_eq!(menu.selected(), MenuRow::Setting(SettingKind::Vsync));
     assert_eq!(
@@ -405,7 +429,6 @@ fn measured_costs(cpu_ms: f32, gpu_ms: Option<f32>) -> Costs {
             Some(Ok(cost)),
             Some(Err("no_window")),
         ],
-        supersampling_gap: Some("picture_too_large"),
     };
     Costs {
         display: Some(line),
@@ -444,22 +467,30 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
     let partial = measured_costs(0.01, None);
     let periods = FramePeriods::default();
     let long = "data/monster/".repeat(20);
+    let widest = Ratio::new(99, 98).map_or(PictureFormat::Window, PictureFormat::Fixed);
+    let formats = [PictureFormat::Auto, PictureFormat::Window, widest];
     for size in SURFACES {
         for costs in [&Costs::default(), &measured, &partial] {
             for name in [None, Some("m"), Some(long.as_str())] {
                 let mut menu = EscMenu::default();
-                for _ in 0..7 {
+                for _ in 0..10 {
                     for display in DisplayMode::ALL {
-                        for (quality, volume) in QualityPreset::ALL.into_iter().zip(VOLUMES) {
+                        let looks = QualityPreset::ALL.into_iter().zip(formats);
+                        for ((quality, format), volume) in looks.zip(VOLUMES) {
                             let view = MenuView {
                                 settings: Settings {
                                     display,
+                                    format,
                                     quality,
+                                    resolution: Resolution::Auto,
                                     vsync: VsyncMode::Unlocked,
+                                    limit: FrameLimit::DsNative,
                                     volume,
                                 },
                                 costs,
                                 periods: &periods,
+                                resolution: &ResolutionReport::default(),
+                                rate: Ok(2_000.0),
                                 picture: Some(PICTURE),
                                 unlocked_gap: None,
                                 rom: name,
@@ -478,28 +509,31 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
 
 #[test]
 fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
-    const VOLUME_LINE: usize = 5;
+    const VOLUME_ROW: usize = 6;
     const VALUE_COLUMN: usize = 12;
     let costs = Costs::default();
     let periods = FramePeriods::default();
     for size in SURFACES {
         let layout = MenuLayout::for_surface(size);
-        let (arrow, top) = layout
-            .grid
-            .cell(VOLUME_LINE, VALUE_COLUMN + layout.value_columns + 1);
+        let mut menu = EscMenu::default();
+        menu.select(VOLUME_ROW);
+        let volume_line = 1 + VOLUME_ROW - menu.first_row(&layout);
+        let (arrow, top) = layout.cell(volume_line, VALUE_COLUMN + layout.value_columns + 1);
         let glyphs = |volume| {
             let mut painter = Painter::new(FontAtlas::embedded());
             let view = MenuView {
                 settings: Settings::default().with(SettingChange::Volume(volume)),
                 costs: &costs,
                 periods: &periods,
+                resolution: &ResolutionReport::default(),
+                rate: Ok(2_000.0),
                 picture: None,
                 unlocked_gap: None,
                 rom: None,
                 model: None,
                 music: None,
             };
-            EscMenu::default().draw(&mut painter, view, &layout);
+            menu.draw(&mut painter, view, &layout);
             let row = painter.quads().iter().copied();
             row.filter(|quad| i32::from(quad.rect[1]) == top)
                 .collect::<Vec<OverlayQuad>>()
@@ -519,10 +553,13 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     let layout = MenuLayout::for_surface((320, 480));
     let costs = Costs::default();
     let periods = FramePeriods::default();
+    let resolution = ResolutionReport::default();
     let view = |model| MenuView {
         settings: Settings::default(),
         costs: &costs,
         periods: &periods,
+        resolution: &resolution,
+        rate: Ok(2_000.0),
         picture: None,
         unlocked_gap: None,
         rom: None,
@@ -531,7 +568,9 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     };
     let glyphs = |model| {
         let mut painter = Painter::new(FontAtlas::embedded());
-        EscMenu::default().draw(&mut painter, view(model), &layout);
+        let mut menu = EscMenu::default();
+        menu.select(8);
+        menu.draw(&mut painter, view(model), &layout);
         painter.quads().to_vec()
     };
     let long = format!("{}/m000b.nsbmd", "directory".repeat(9));

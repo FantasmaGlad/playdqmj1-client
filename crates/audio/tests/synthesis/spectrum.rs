@@ -4,8 +4,8 @@ use std::sync::Arc;
 use playdqmj1_audio::driver::pitch::period;
 use playdqmj1_audio::{AudioCommand, AudioPlayer, AudioQuality};
 
-use crate::archive::{Place, Wave, pack, sbnk, sseq, swar};
-use crate::mixing::{channel, pcm16};
+use crate::archive::{Patch, Place, Wave, pack, sbnk, sseq, swar};
+use crate::mixing::{channel, pcm16, peak};
 use crate::{BASE_KEY, CHANNEL_CLOCK_HZ, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, held_note};
 use crate::{extract, patch, player_of, render, timer_of};
 
@@ -161,28 +161,96 @@ fn a_square_keeps_its_harmonics_and_loses_its_aliases() {
     }
 }
 
+const fn to_the_right() -> Patch {
+    Patch {
+        pan: 96,
+        ..patch(WAVE_KIND)
+    }
+}
+
 #[test]
 fn a_mix_louder_than_full_scale_is_bent_in_high_and_held_back_in_ultra() {
+    for (pan, shares) in [(32, [1.0, 1.0 / 3.0]), (96, [1.0 / 3.0, 1.0])] {
+        hold_back(pan, shares);
+    }
+}
+
+fn hold_back(pan: u8, shares: [f32; 2]) {
+    let aside = Patch {
+        pan,
+        ..patch(WAVE_KIND)
+    };
     let wave_hz = 11_025.0;
     let hertz = CHANNEL_CLOCK_HZ / f64::from(timer_of(wave_hz)) / 32.0;
-    let chord = [BASE_KEY, 127, 0xFF, 0x7F].repeat(8);
+    let chord = [BASE_KEY, 127, 0xFF, 0x7F].repeat(12);
     let bytecode = [&[0xC7, 0][..], &chord, &[0x80, 0xFF, 0x7F, 0xFF]].concat();
-    let [(clipped, _), (bent, _), (held, residue)] = QUALITIES.map(|quality| {
+    let [clipped, bent, held] = QUALITIES.map(|quality| {
         let wave = pcm16(wave_hz, 0, &sine(32, 4, 29_000.0));
-        let mut player = player_of(quality, &bytecode, &[patch(WAVE_KIND)], &[wave]);
+        let mut player = player_of(quality, &bytecode, &[aside], &[wave]);
         render(&mut player, 48_000);
-        let left = channel(&render(&mut player, FRAMES), 0);
-        let mut spectrum = Spectrum::of(&left);
-        spectrum.remove(hertz);
-        let peak = left
-            .iter()
-            .fold(0.0f32, |peak, level| peak.max(level.abs()));
-        (peak, spectrum.residue_db())
+        let pcm = render(&mut player, FRAMES);
+        [0, 1].map(|side| {
+            let samples = channel(&pcm, side);
+            let mut spectrum = Spectrum::of(&samples);
+            spectrum.remove(hertz);
+            (peak(&samples), spectrum.residue_db())
+        })
     });
-    assert!((clipped - 1.0).abs() < f32::EPSILON, "{clipped}");
-    assert!((0.99..1.0).contains(&bent), "{bent}");
-    assert!((0.95..=0.981).contains(&held), "{held}");
-    assert!(residue < -35.0, "{residue}");
+    for (side, share) in shares.into_iter().enumerate() {
+        let (clipped, bent) = (clipped[side].0, bent[side].0);
+        assert!((clipped - 1.0).abs() < f32::EPSILON, "{side}: {clipped}");
+        assert!((0.99..1.0).contains(&bent), "{side}: {bent}");
+        let (held, residue) = (held[side].0 / share, held[side].1);
+        assert!((0.95..=0.981).contains(&held), "{side}: {held}");
+        assert!(residue < -35.0, "{side}: {residue}");
+    }
+}
+
+#[test]
+fn a_change_of_quality_fades_both_sides_over_a_hundredth_of_a_second() {
+    const FADE: usize = 480;
+    const LOUDEST_OF_THE_CONSOLE: f32 = 511.0 / 512.0;
+    let chord = [BASE_KEY, 127, 0xFF, 0x7F].repeat(12);
+    let bytecode = [&[0xC7, 0][..], &chord, &[0x80, 0xFF, 0x7F, 0xFF]].concat();
+    let wave = pcm16(24_000.0, 0, &[29_000; 64]);
+    let mut player = player_of(AudioQuality::Classic, &bytecode, &[to_the_right()], &[wave]);
+    render(&mut player, 48_000);
+    player.apply(AudioCommand::SetQuality(AudioQuality::Ultra));
+    let pcm = render(&mut player, 2_000);
+    for (side, level) in [(0, 0.98 / 3.0), (1, 0.98)] {
+        let samples = channel(&pcm, side);
+        let start = samples[0] - LOUDEST_OF_THE_CONSOLE;
+        assert!(start.abs() < 1e-6, "{side}: {start}");
+        assert!((samples[1_999] - level).abs() < 1e-3, "{side}");
+        let past = |share: f32| {
+            let reached = samples[0] + (level - samples[0]) * share;
+            samples.iter().position(|sample| *sample < reached)
+        };
+        let (begins, ends) = (past(0.1), past(0.9));
+        let lasts = ends.zip(begins).map(|(end, begin)| end - begin);
+        let near = lasts.is_some_and(|frames| frames.abs_diff(FADE * 8 / 10) <= 10);
+        assert!(near, "{side}: {lasts:?}");
+    }
+}
+
+#[test]
+fn a_quality_that_returns_forgets_how_loud_the_mix_was() {
+    let chord = [BASE_KEY, 127, 48].repeat(12);
+    let bytecode = [&[0xC7, 0][..], &chord, &[0x80, 96], &held_note(BASE_KEY)];
+    let wave = pcm16(24_000.0, 0, &[16_384; 64]);
+    let mut player = player_of(
+        AudioQuality::Ultra,
+        &bytecode.concat(),
+        &[to_the_right()],
+        &[wave],
+    );
+    let last = |pcm: &[f32]| pcm.last().copied().unwrap_or_default();
+    assert!((last(&render(&mut player, 12_000)) - 0.98).abs() < 1e-3);
+    player.apply(AudioCommand::SetQuality(AudioQuality::High));
+    render(&mut player, 48_000);
+    player.apply(AudioCommand::SetQuality(AudioQuality::Ultra));
+    let level = last(&render(&mut player, 1_000));
+    assert!((level - 0.375).abs() < 1e-4, "{level}");
 }
 
 #[test]
@@ -191,12 +259,19 @@ fn a_quality_resumes_a_wave_where_the_other_left_it() {
     let wave_hz = 11_025.0;
     let playing = |quality| {
         let wave = pcm16(wave_hz, 0, &sine(32, 4, 29_000.0));
-        player_of(quality, &held_note(BASE_KEY), &[patch(WAVE_KIND)], &[wave])
+        player_of(quality, &held_note(BASE_KEY), &[to_the_right()], &[wave])
     };
     for steady in QUALITIES {
         let mut player = playing(steady);
         render(&mut player, COMPARED_FROM);
         let expected = render(&mut player, 4_096);
+        for (side, level) in [(0, 0.22), (1, 0.66)] {
+            let loudest = peak(&channel(&expected, side));
+            assert!(
+                (loudest - level).abs() < 0.03,
+                "{steady:?} {side}: {loudest}"
+            );
+        }
         for other in QUALITIES {
             let mut player = playing(steady);
             let mut rendered = 0;
@@ -233,25 +308,28 @@ fn a_change_of_quality_never_leaves_the_tone_further_than_the_qualities_do() {
     for first in QUALITIES {
         for second in QUALITIES {
             let wave = pcm16(wave_hz, 0, &sine(32, 4, 29_000.0));
-            let mut player = player_of(first, &held_note(BASE_KEY), &[patch(WAVE_KIND)], &[wave]);
+            let mut player = player_of(first, &held_note(BASE_KEY), &[to_the_right()], &[wave]);
             render(&mut player, 4_096);
-            let mut pcm = channel(&render(&mut player, SWITCH), 0);
+            let mut pcm = render(&mut player, SWITCH);
             player.apply(AudioCommand::SetQuality(second));
-            pcm.extend(channel(&render(&mut player, FRAMES - SWITCH), 0));
-            let mut spectrum = Spectrum::of(&pcm);
-            spectrum.remove(hertz);
-            let away = |from: usize, to: usize| {
-                let left = spectrum.signal[from..to].iter();
-                left.fold(0.0f64, |most, value| most.max(value.abs()))
-            };
-            let steady = away(2_000, SWITCH).max(away(SWITCH + 2_000, FRAMES - 2_000));
-            let during = away(SWITCH, SWITCH + 2_000);
-            assert!(
-                during <= steady * 1.01,
-                "{first:?} {second:?}: {during} {steady}"
-            );
-            if ![first, second].contains(&AudioQuality::Classic) {
-                assert!(during < 2e-4, "{first:?} {second:?}: {during}");
+            pcm.extend(render(&mut player, FRAMES - SWITCH));
+            for (side, level) in [(0, 0.22), (1, 0.66)] {
+                let mut spectrum = Spectrum::of(&channel(&pcm, side));
+                let tone = spectrum.remove(hertz);
+                assert!((tone - level).abs() < 0.03, "{side}: {tone}");
+                let away = |from: usize, to: usize| {
+                    let left = spectrum.signal[from..to].iter();
+                    left.fold(0.0f64, |most, value| most.max(value.abs()))
+                };
+                let steady = away(2_000, SWITCH).max(away(SWITCH + 2_000, FRAMES - 2_000));
+                let during = away(SWITCH, SWITCH + 2_000);
+                assert!(
+                    during <= steady * 1.01,
+                    "{first:?} {second:?} {side}: {during} {steady}"
+                );
+                if ![first, second].contains(&AudioQuality::Classic) {
+                    assert!(during < 2e-4, "{first:?} {second:?} {side}: {during}");
+                }
             }
         }
     }

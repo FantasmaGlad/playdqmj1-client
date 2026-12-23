@@ -3,7 +3,7 @@ use std::rc::Rc;
 use playdqmj1_engine::{
     Display, DisplayMode, QualityPreset, Session, SettingChange, Window, timing_id,
 };
-use playdqmj1_gfx::{TimingState, timestamps_total_ms};
+use playdqmj1_gfx::{TimingState, timestamps_total_ms, wgpu};
 
 use crate::support::{Screen, display, draw, source};
 
@@ -45,12 +45,16 @@ fn a_measure_that_failed_is_neither_pending_nor_unsupported() {
     assert_eq!(ids, expected);
 }
 
-fn frames(display: &mut Display, session: &Session, count: u32) {
+fn frames(display: &mut Display, session: &Session, count: u32) -> Result<(), String> {
     for _ in 0..count {
         display.acquire(16.0);
         draw(display, session);
-        std::thread::sleep(core::time::Duration::from_millis(2));
+        let ctx = display.context().ok_or("no gpu device")?;
+        ctx.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|err| err.to_string())?;
     }
+    Ok(())
 }
 
 #[test]
@@ -67,16 +71,16 @@ fn gpu_time_is_sampled_only_while_it_is_shown() -> Result<(), String> {
     let mut session = Session::new(0);
     session.apply(SettingChange::Display(DisplayMode::DualWindow));
     session.apply(SettingChange::Quality(QualityPreset::High));
-    frames(&mut display, &session, 20);
+    frames(&mut display, &session, 20)?;
     assert_eq!(display.gpu_samples(), 0);
     assert_eq!(display.gpu_timing(), Some(TimingState::Idle));
     display.measure_gpu(true);
-    frames(&mut display, &session, 40);
+    frames(&mut display, &session, 40)?;
     let samples = display.gpu_samples();
-    assert!(samples >= 20, "{samples}");
+    assert_eq!(samples, 39);
     assert!(display.gpu_ms().is_ok_and(|ms| ms > 0.0));
     display.measure_gpu(false);
-    frames(&mut display, &session, 20);
+    frames(&mut display, &session, 20)?;
     assert_eq!(display.gpu_samples(), samples);
     assert_eq!(display.gpu_ms(), Err("pending"));
     Ok(())

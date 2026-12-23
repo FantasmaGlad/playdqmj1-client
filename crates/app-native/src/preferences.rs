@@ -13,6 +13,8 @@ const MAXIMIZED: &str = "maximized";
 const WINDOW_SIZE: &str = "window_size";
 const WINDOW_POSITION: &str = "window_position";
 const LAST_ROM: &str = "last_rom";
+const LONGEST_SETTINGS: usize = 1_024;
+const LONGEST_ROM: usize = MAX_PREFERENCES_BYTES - LONGEST_SETTINGS;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preferences {
@@ -80,7 +82,7 @@ impl Preferences {
     pub fn remember_rom(&mut self, path: &Path) -> bool {
         self.rom = absolute(path).ok().filter(|path| {
             path.to_str()
-                .is_some_and(|text| !text.contains(char::is_control))
+                .is_some_and(|text| text.len() <= LONGEST_ROM && !text.contains(char::is_control))
         });
         self.rom.is_some()
     }
@@ -95,9 +97,7 @@ impl Preferences {
         if let Some((x, y)) = self.position {
             let _ = writeln!(text, "{WINDOW_POSITION}={x},{y}");
         }
-        if let Some(rom) = self.rom.as_deref().and_then(Path::to_str)
-            && text.len() + LAST_ROM.len() + rom.len() + "=\n".len() <= MAX_PREFERENCES_BYTES
-        {
+        if let Some(rom) = self.rom.as_deref().and_then(Path::to_str) {
             let _ = writeln!(text, "{LAST_ROM}={rom}");
         }
         text
@@ -173,9 +173,20 @@ mod tests {
             assert!(!preferences.remember_rom(Path::new(OsStr::from_bytes(path))));
             assert_eq!(preferences, Preferences::default());
         }
-        let long = format!("/{}", "a".repeat(MAX_PREFERENCES_BYTES));
-        assert!(preferences.remember_rom(Path::new(&long)));
-        let text = preferences.to_text(&session);
-        assert_eq!(text, Preferences::default().to_text(&session));
+        let long = |bytes: usize| PathBuf::from(format!("/{}", "a".repeat(bytes - 1)));
+        assert!(!preferences.remember_rom(&long(LONGEST_ROM + 1)));
+        assert_eq!(preferences, Preferences::default());
+        let mut widest = Preferences {
+            size: Some((16_384, 16_384)),
+            position: Some((i32::MIN, i32::MIN)),
+            ..Preferences::default()
+        };
+        let without = widest.to_text(&session).len() + LAST_ROM.len() + "=\n".len();
+        assert!(without * 2 < LONGEST_SETTINGS, "{without}");
+        assert!(widest.remember_rom(&long(LONGEST_ROM)));
+        let text = widest.to_text(&session);
+        assert!(text.len() <= MAX_PREFERENCES_BYTES);
+        let mut next = Session::new(0);
+        assert_eq!(Preferences::restore(&text, &mut next), widest);
     }
 }

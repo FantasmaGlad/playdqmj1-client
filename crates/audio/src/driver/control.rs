@@ -83,6 +83,14 @@ impl Control {
         players.fold(0, |mask, handle| mask | 1 << (handle.player & 31))
     }
 
+    pub fn priorities(&self) -> [u8; SEQUENCE_PLAYERS as usize] {
+        let mut priorities = [0; SEQUENCE_PLAYERS as usize];
+        for handle in self.handles.iter().flatten() {
+            priorities[usize::from(handle.player & 31)] = handle.priority;
+        }
+        priorities
+    }
+
     fn rank_of(&self, player: u8) -> Option<usize> {
         self.handles
             .iter()

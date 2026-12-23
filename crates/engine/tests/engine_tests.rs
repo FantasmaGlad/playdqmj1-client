@@ -1,8 +1,8 @@
 use playdqmj1_audio::{AudioCommand, AudioQuality};
 use playdqmj1_engine::clock::{DS_CPU_HZ, DS_FRAME_CYCLES};
 use playdqmj1_engine::{
-    DisplayMode, DsClock, MasterVolume, QualityPreset, Session, SettingChange, SettingKind,
-    Settings, ViewportRect, VsyncMode, Window, screen_layout,
+    DisplayMode, DsClock, MasterVolume, Orbit, PictureFormat, QualityPreset, ScreenLayout, Session,
+    SettingChange, SettingKind, Settings, ValueId, ViewportRect, VsyncMode, Window, screen_layout,
 };
 
 #[test]
@@ -63,7 +63,7 @@ fn settings_accept_only_their_stable_ids() {
     for kind in SettingKind::ALL {
         for change in kind.changes() {
             assert_eq!(
-                SettingChange::from_ids(kind.id(), change.value_id()),
+                SettingChange::from_ids(kind.id(), &change.value_id().to_string()),
                 Some(*change)
             );
         }
@@ -75,6 +75,12 @@ fn settings_accept_only_their_stable_ids() {
         ("display_mode", "dual"),
         ("display_mode", "ds"),
         ("display_mode", "ultra"),
+        ("picture_format", "Auto"),
+        ("picture_format", "4/3"),
+        ("picture_format", "16:9 "),
+        ("render_resolution", "100%"),
+        ("render_resolution", "50.0"),
+        ("render_resolution", "125"),
         ("quality_preset", "Ultra"),
         ("quality_preset", "low"),
         ("quality_preset", "max"),
@@ -102,9 +108,12 @@ fn volume_stops_at_its_ends_and_the_other_settings_wrap() {
     }
     assert_eq!(settings.volume, MasterVolume::MUTE);
     settings.apply(settings.cycled(SettingKind::Volume, true));
-    assert_eq!(settings.value_id(SettingKind::Volume), "5");
-    let previous = Settings::default().cycled(SettingKind::Vsync, false);
-    assert_eq!(previous, SettingChange::Vsync(VsyncMode::Unlocked));
+    assert_eq!(settings.value_id(SettingKind::Volume), ValueId::Name("5"));
+    assert_eq!(settings.vsync, VsyncMode::Auto);
+    for forward in [true, false] {
+        let other = settings.cycled(SettingKind::Vsync, forward);
+        assert_eq!(other, SettingChange::Vsync(VsyncMode::Unlocked));
+    }
     let after_last = settings
         .with(SettingChange::Quality(QualityPreset::Ultra))
         .cycled(SettingKind::Quality, true);
@@ -134,28 +143,51 @@ fn a_volume_change_reaches_the_audio_player() {
 }
 
 #[test]
+fn the_camera_turns_at_its_speed_and_moves_between_two_steps() {
+    let mut orbit = Orbit::default();
+    let start = orbit.angle;
+    orbit.step(60);
+    let turned = 60.0 * 0.45 * 560_190.0 / 33_513_982.0;
+    assert!((orbit.angle - start - turned).abs() < 1e-4, "{orbit:?}");
+    let angle = |alpha: f32| {
+        let eye = orbit.cameras(alpha).top.map(|camera| camera.eye);
+        eye.map(|eye| eye.x.atan2(eye.z))
+    };
+    let step = 0.45 * 560_190.0 / 33_513_982.0;
+    for (alpha, behind) in [(1.0, 0.0), (0.5, 0.5), (0.0, 1.0)] {
+        let expected = orbit.angle - behind * step;
+        let near = angle(alpha).is_some_and(|angle| (angle - expected).abs() < 1e-4);
+        assert!(near, "{alpha} {:?} {expected}", angle(alpha));
+    }
+}
+
+fn laid(mode: DisplayMode, window: Window, size: (u32, u32)) -> ScreenLayout {
+    screen_layout((mode, PictureFormat::Auto), window, size)
+}
+
+#[test]
 fn layouts_place_both_screens_in_one_surface_or_across_windows() -> Result<(), String> {
-    let adaptive = screen_layout(DisplayMode::Adaptive, Window::Main, 1920, 1080);
+    let adaptive = laid(DisplayMode::Adaptive, Window::Main, (1920, 1080));
     let top = adaptive.top.ok_or("adaptive top")?;
     assert_eq!((top.width, top.height), (1920, 1080));
     assert!(adaptive.bottom.is_none());
 
-    let classic = screen_layout(DisplayMode::ClassicDs, Window::Main, 1280, 960);
+    let classic = laid(DisplayMode::ClassicDs, Window::Main, (1280, 960));
     let (top, bottom) = (classic.top.ok_or("top")?, classic.bottom.ok_or("bottom")?);
     assert_eq!((top.width, top.height), (512, 384));
     assert_eq!((bottom.width, bottom.height), (512, 384));
     assert_eq!(bottom.y, top.y + top.height);
     assert_eq!(top.x, (1280 - 512) / 2);
 
-    let split = screen_layout(DisplayMode::SplitScreen, Window::Main, 1280, 720);
+    let split = laid(DisplayMode::SplitScreen, Window::Main, (1280, 720));
     let (left, right) = (split.top.ok_or("left")?, split.bottom.ok_or("right")?);
     assert_eq!((left.width, right.x, right.width), (640, 640, 640));
 
-    let dual_main = screen_layout(DisplayMode::DualWindow, Window::Main, 800, 600);
-    let dual_second = screen_layout(DisplayMode::DualWindow, Window::Secondary, 768, 576);
+    let dual_main = laid(DisplayMode::DualWindow, Window::Main, (800, 600));
+    let dual_second = laid(DisplayMode::DualWindow, Window::Secondary, (768, 576));
     assert!(dual_main.top.is_some() && dual_main.bottom.is_none());
     assert!(dual_second.top.is_none() && dual_second.bottom.is_some());
-    let idle = screen_layout(DisplayMode::Adaptive, Window::Secondary, 10, 10);
+    let idle = laid(DisplayMode::Adaptive, Window::Secondary, (10, 10));
     assert!(idle.top.is_none() && idle.bottom.is_none());
     Ok(())
 }
@@ -176,7 +208,7 @@ fn every_screen_stays_inside_every_surface_from_nothing_to_600_pixels() {
     for (width, height) in (0..=600u32).flat_map(|w| (0..=600u32).map(move |h| (w, h))) {
         for mode in DisplayMode::ALL {
             for window in Window::ALL {
-                let layout = screen_layout(mode, window, width, height);
+                let layout = laid(mode, window, (width, height));
                 let case = (mode, window, width, height);
                 for rect in [layout.top, layout.bottom].into_iter().flatten() {
                     assert!(is_inside(rect, width, height), "{case:?} {rect:?}");
@@ -198,7 +230,7 @@ fn stacked_screens_keep_the_ds_shape_when_the_surface_is_smaller() -> Result<(),
         (1_080, 2_340, (1_024, 768)),
         (1, 2, (1, 1)),
     ] {
-        let layout = screen_layout(DisplayMode::ClassicDs, Window::Main, width, height);
+        let layout = laid(DisplayMode::ClassicDs, Window::Main, (width, height));
         let (top, bottom) = (layout.top.ok_or("top")?, layout.bottom.ok_or("bottom")?);
         assert_eq!((top.width, top.height), expected, "{width}x{height}");
         assert_eq!((bottom.width, bottom.height), expected, "{width}x{height}");

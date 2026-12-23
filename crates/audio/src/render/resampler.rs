@@ -42,6 +42,11 @@ impl Resampler {
         }
     }
 
+    #[cfg(test)]
+    pub const fn room(&self) -> usize {
+        self.stream.capacity()
+    }
+
     pub fn reset(&mut self) {
         self.stream.fill([0.0; 2]);
     }

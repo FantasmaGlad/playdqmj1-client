@@ -48,6 +48,7 @@ impl WorkletPlayer {
 
     pub fn report(&self) -> Vec<u32> {
         let mut report = self.player.report();
+        report.applied_commands = report.applied_commands.wrapping_add(self.malformed);
         report.rejected_commands = report.rejected_commands.saturating_add(self.malformed);
         report.output = OutputReport::worklet();
         report.to_words().to_vec()

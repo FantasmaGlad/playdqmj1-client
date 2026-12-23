@@ -2,6 +2,7 @@ use playdqmj1_gfx::{GpuContext, Swapchain, WindowSurface};
 
 use super::{Display, DisplayError};
 use crate::device::{OpenedDevice, open_device};
+use crate::layout::Window;
 use crate::renderer::Renderer;
 use crate::windows::SurfaceSource;
 
@@ -40,12 +41,30 @@ impl Display {
 
     fn drop_device(&mut self) {
         self.main.suspend();
-        self.secondary.suspend();
-        self.comparisons.reset();
+        self.forget_renderer();
         if let Some(renderer) = self.renderer.take() {
             renderer.ctx.errors.drain(&mut self.events);
         }
         self.fail_device("lost");
+    }
+
+    fn forget_renderer(&mut self) {
+        self.secondary.suspend();
+        self.comparisons.reset();
+        self.resolution.forget_device();
+    }
+
+    pub(super) fn follow_main_format(&mut self) {
+        let Some(format) = self.main.surface().map(WindowSurface::format) else {
+            return;
+        };
+        let Some(renderer) = self.renderer.take_if(|r| r.format() != format) else {
+            return;
+        };
+        self.forget_renderer();
+        self.events
+            .push(format!("main window: picture format is now {format:?}"));
+        self.renderer = Some(Renderer::new(renderer.ctx, format, &self.atlas));
     }
 
     fn fail_device(&mut self, cause: &str) {
@@ -77,10 +96,10 @@ pub(super) fn configure(
     WindowSurface::new(ctx, swapchain, size.0, size.1, unlocked).map_err(DisplayError::Surface)
 }
 
-pub(super) fn open_surface(
+pub(super) fn open_window(
     renderer: &Renderer,
-    source: &SurfaceSource,
-    size: (u32, u32),
+    window: Window,
+    (source, size): (&SurfaceSource, (u32, u32)),
     unlocked: bool,
 ) -> Result<WindowSurface, DisplayError> {
     let ctx = &renderer.ctx;
@@ -93,7 +112,7 @@ pub(super) fn open_surface(
         ));
     }
     let surface = configure(ctx, swapchain, size, unlocked)?;
-    if surface.format() != renderer.format() {
+    if window == Window::Secondary && surface.format() != renderer.format() {
         return Err(DisplayError::Unsupported(
             "window surface format differs from the main surface",
         ));

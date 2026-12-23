@@ -13,10 +13,9 @@ const TITLE: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const REFUSAL: Rgba = [0xFF, 0x90, 0x80, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xF0];
 const TRACK: Rgba = [0x28, 0x34, 0x48, 0xFF];
-const GUIDE: [&str; 2] = [
-    "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start",
-    "Press Enter or Ctrl+O, or click, or drop the file on this window",
-];
+const GUIDE: &str = "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start";
+const WAYS: &str = "Press Enter or Ctrl+O, or click";
+const WAYS_WITH_DROP: &str = "Press Enter or Ctrl+O, or click, or drop the file on this window";
 const GUIDE_COLUMNS: usize = "Open a Dragon Quest Monsters: Joker".len();
 const GUIDE_LINES: usize = 5;
 const REFUSED: &str = "The file was not opened";
@@ -49,13 +48,15 @@ pub enum HomeHost {
 pub struct HomeView<'a> {
     pub stage: RomStage<'a>,
     pub loaded: bool,
+    pub takes_drops: bool,
 }
 
 impl<'a> HomeView<'a> {
-    pub fn of(session: &'a Session) -> Self {
+    pub fn of(session: &'a Session, takes_drops: bool) -> Self {
         Self {
             stage: session.rom_stage(),
             loaded: session.is_rom_ready(),
+            takes_drops,
         }
     }
 
@@ -68,7 +69,11 @@ impl<'a> HomeView<'a> {
         painter.rect(grid.panel, PANEL);
         let mut page = Page { painter, grid };
         page.print(TITLE_LINE, TITLE, format_args!("PlayDQMJ1"));
-        page.guide();
+        page.guide(if self.takes_drops {
+            WAYS_WITH_DROP
+        } else {
+            WAYS
+        });
         match self.stage {
             RomStage::Empty | RomStage::Ready => {}
             RomStage::Reading(progress) => page.progress("Reading the file", progress),
@@ -94,11 +99,11 @@ impl Page<'_> {
             .print(self.grid.cell(line, 0), self.grid.columns, color, text);
     }
 
-    fn guide(&mut self) {
+    fn guide(&mut self, ways: &str) {
         let columns = self.grid.columns.min(GUIDE_COLUMNS);
         let between = usize::from(columns == GUIDE_COLUMNS);
         let mut line = GUIDE_LINE;
-        for paragraph in GUIDE {
+        for paragraph in [GUIDE, ways] {
             for text in wrapped(paragraph, columns) {
                 self.print(line, TEXT, format_args!("{text}"));
                 line += 1;

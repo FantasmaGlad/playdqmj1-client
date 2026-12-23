@@ -1,8 +1,8 @@
 use playdqmj1_engine::Session;
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::diagnostics::{
-    Bucket, FrameTimes, HISTORY_BUCKETS, History, JsonObject, Metric, Readings, WINDOW_MS,
-    escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
+    Bucket, EVENT_LOG_LEN, EventLog, FrameTimes, HISTORY_BUCKETS, History, JsonObject, Metric,
+    Readings, WINDOW_MS, escape_json, measured_ms, sha256_prefix, sha256_prefix_from_hex,
 };
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{ModelSummary, RenderedFrame, RomSummary};
@@ -234,6 +234,60 @@ fn a_mean_counts_the_frames_the_clock_did_not_see() {
 }
 
 #[test]
+fn a_long_frame_counts_once_in_the_mean_and_spans_its_columns() {
+    for (short, long, count) in [(6.0, 100.0, 60), (4.0, 500.0, 100)] {
+        let mut session = Session::new(0);
+        for frame in 0..=30_000 / count * count {
+            let late = frame % count == 0;
+            let (period, cpu) = if late {
+                (long, long - 10.0)
+            } else {
+                (short, 1.0)
+            };
+            session.advance(period, cpu);
+        }
+        let mean = |short: f32, long: f32| (short * (count - 1) as f32 + long) / count as f32;
+        for (metric, expected) in [
+            (Metric::FramePeriod, mean(short, long)),
+            (Metric::Cpu, mean(1.0, long - 10.0)),
+        ] {
+            let shown = total(&session.history, metric).mean();
+            let error = shown.map(|shown| (shown - expected).abs() / expected);
+            assert!(
+                error.is_some_and(|error| error < 0.1),
+                "{metric:?} {shown:?} {expected}"
+            );
+        }
+        let columns = columns(&session.history, Metric::FramePeriod, 1);
+        assert!(columns.iter().all(|bucket| bucket.count > 0));
+        let spanned = columns.iter().filter(|bucket| bucket.max >= long).count();
+        assert!(spanned as f32 > long * 60.0 / 1_000.0, "{spanned}");
+    }
+}
+
+#[test]
+fn a_column_inside_a_long_frame_shows_its_time() {
+    let mut history = History::default();
+    history.advance(SECOND / 10);
+    history.record(Metric::Cpu, Ok(90.0));
+    let shown = columns(&history, Metric::Cpu, 1);
+    let means: Vec<f32> = shown.iter().filter_map(Bucket::mean).collect();
+    assert_eq!(means, [90.0; 6]);
+    let total = total(&history, Metric::Cpu);
+    assert_eq!(total.mean(), Some(90.0));
+}
+
+#[test]
+fn the_log_keeps_its_last_lines() {
+    let mut log = EventLog::default();
+    for line in 0..EVENT_LOG_LEN + 3 {
+        log.push(line.to_string());
+    }
+    assert_eq!(log.len(), EVENT_LOG_LEN);
+    assert_eq!(log.lines().next(), Some("3"));
+}
+
+#[test]
 fn a_time_the_clock_never_saw_is_absent_in_the_graphs() {
     let unseen = Err("below_clock_resolution");
     let mut session = Session::new(0);
@@ -451,4 +505,35 @@ fn dropped_ds_frames_are_summed_once() {
     assert!(dropped > 20);
     let total = total(&session.history, Metric::DroppedFrames);
     assert!((total.sum - dropped as f32).abs() < f32::EPSILON);
+}
+
+#[test]
+fn the_mean_rate_counts_the_images_of_half_a_second() {
+    let mean = |frames: &[(f32, bool)]| {
+        let mut times = FrameTimes::default();
+        for (ms, is_presented) in frames {
+            times.present(*ms, *is_presented);
+        }
+        times.mean_rate()
+    };
+    let near = |found: Result<f32, &str>, wanted: f32| {
+        found.is_ok_and(|found| (found / wanted - 1.0).abs() < 0.02)
+    };
+    let uneven = [(0.25, true), (1.75, true)].repeat(1_000);
+    assert!(near(mean(&uneven), 1_000.0), "{:?}", mean(&uneven));
+    let skipped = [(5.0, true), (5.0, false)].repeat(200);
+    assert!(near(mean(&skipped), 100.0), "{:?}", mean(&skipped));
+    let faster = [vec![(20.0, true); 100], vec![(2.0, true); 280]].concat();
+    assert!(near(mean(&faster), 500.0), "{:?}", mean(&faster));
+    assert!(near(mean(&[(400.0, true); 3]), 2.5));
+    let hitch = [vec![(400.0, true)], vec![(2.0, true); 50]].concat();
+    assert!(near(mean(&hitch), 102.0), "{:?}", mean(&hitch));
+    assert_eq!(mean(&[(10.0, true); 40]), Err("not_enough_frames"));
+    assert_eq!(mean(&[(10.0, false); 100]), Err("not_presented"));
+    let mut times = FrameTimes::default();
+    for _ in 0..100 {
+        times.present(10.0, true);
+    }
+    times.pause(2_000.0);
+    assert_eq!(times.mean_rate(), Err("not_enough_frames"));
 }

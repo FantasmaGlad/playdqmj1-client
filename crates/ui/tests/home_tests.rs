@@ -48,7 +48,12 @@ fn the_home_panel_keeps_its_size_and_holds_its_text_on_every_surface() {
         for stage in stages(&reason) {
             for loaded in [false, true] {
                 let mut painter = Painter::new(FontAtlas::embedded());
-                HomeView { stage, loaded }.draw(&mut painter, &grid);
+                let view = HomeView {
+                    stage,
+                    loaded,
+                    takes_drops: loaded,
+                };
+                view.draw(&mut painter, &grid);
                 for quad in painter.quads() {
                     let [x, y, width, height] = quad.rect.map(i32::from);
                     assert!(x >= panel.x && y >= panel.y, "{size:?} {stage:?}");
@@ -111,6 +116,8 @@ fn long_reasons_wrap_between_words_and_split_only_what_cannot_fit() {
     assert_eq!(lines("one two three", 7), ["one two", "three"]);
     assert_eq!(lines("one two three", 6), ["one", "two", "three"]);
     assert_eq!(lines("abcdefgh ij", 5), ["abcde", "fgh", "ij"]);
+    let narrowest: Vec<&str> = wrapped("one", 0).take(4).collect();
+    assert_eq!(narrowest, ["o", "n", "e"]);
     assert_eq!(
         lines("\u{e9}\u{e9}\u{e9} \u{e9}", 3),
         ["\u{e9}\u{e9}\u{e9}", "\u{e9}"]
@@ -123,11 +130,13 @@ fn ctrl_o_asks_for_a_rom_everywhere_and_a_held_key_asks_once() {
         key: Key::Letter(letter),
         repeat,
         command: true,
+        shift: false,
     };
     let held = |key| KeyPress {
         key,
         repeat: true,
         command: false,
+        shift: false,
     };
     let mut ui = Frontend::new(Session::new(0));
     assert_eq!(ui.key_down(held(Key::Enter)), None);

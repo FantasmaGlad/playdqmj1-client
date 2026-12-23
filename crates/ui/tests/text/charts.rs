@@ -26,7 +26,7 @@ fn drawn(series: &[(Metric, &dyn Fn(usize) -> f32)]) -> Drawn {
     Charts::default().draw(&mut painter, &history, None, &layout);
     Drawn {
         quads: painter.quads().to_vec(),
-        plot: layout.charts[0].plot,
+        plot: layout.charts()[0].plot,
     }
 }
 
@@ -122,7 +122,7 @@ fn no_legend_is_cut_at_1280_by_720() {
             let whole = runs.iter().any(|run| run.text == expected);
             assert!(whole, "{expected} missing from {runs:#?}");
         }
-        for chart in layout.charts {
+        for chart in layout.charts() {
             let left = chart.text.0;
             let above = |run: &&Run| run.x >= left && run.x < left + chart.frame.width;
             let legend = runs.iter().filter(above);

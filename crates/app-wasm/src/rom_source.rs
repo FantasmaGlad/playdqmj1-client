@@ -22,17 +22,13 @@ impl RomSource for JsRomSource {
     }
 
     fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
-        if range.start > range.end || range.end > self.len {
+        if range.start > range.end || range.end > self.bytes.length() as usize {
             return None;
         }
         let start = u32::try_from(range.start).ok()?;
         let end = u32::try_from(range.end).ok()?;
-        let bytes = self.bytes.subarray(start, end);
-        if bytes.length() as usize != range.len() {
-            return None;
-        }
         let mut out = vec![0u8; range.len()];
-        bytes.copy_to(&mut out);
+        self.bytes.subarray(start, end).copy_to(&mut out);
         Some(Cow::Owned(out))
     }
 }

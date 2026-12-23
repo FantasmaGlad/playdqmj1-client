@@ -52,5 +52,8 @@ RUN apt-get update && apt-get install --yes --no-install-recommends appstream de
 FROM docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS rpmlint
 RUN dnf install --assumeyes --setopt=install_weak_deps=False rpmlint
 
+FROM docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS screen
+RUN dnf install --assumeyes --setopt=install_weak_deps=False openbox xdotool xorg-x11-server-Xvfb
+
 FROM arch-snapshot AS namcap
 RUN pacman --sync --refresh --noconfirm namcap

@@ -1,5 +1,7 @@
 use crate::math::{Mat4, Vec3};
 
+const DS_ASPECT: f32 = 4.0 / 3.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub eye: Vec3,
@@ -42,7 +44,9 @@ impl Camera {
 
     pub fn view_projection(&self, width: u32, height: u32) -> Mat4 {
         let aspect = (width.max(1) as f32) / (height.max(1) as f32);
-        let proj = Mat4::perspective_rh(self.fov_y_deg.to_radians(), aspect, self.near, self.far);
+        let taller = (DS_ASPECT / aspect).max(1.0);
+        let half = (self.fov_y_deg.to_radians() * 0.5).tan() * taller;
+        let proj = Mat4::perspective_rh(half.atan() * 2.0, aspect, self.near, self.far);
         let view = Mat4::look_at_rh(self.eye, self.target, self.up);
         proj * view
     }

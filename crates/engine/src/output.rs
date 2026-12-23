@@ -2,30 +2,23 @@ use core::fmt;
 
 use playdqmj1_gfx::{Camera, FilterMode, MSAA_SAMPLES, Scaling, TargetSpec};
 
-use crate::layout::{DS_SCREEN_HEIGHT, DS_SCREEN_WIDTH, ScreenLayout, ViewportRect, ds_rect};
+use crate::format::PictureFormat;
+use crate::layout::{ScreenLayout, ViewportRect, canvas_rect, centered};
+use crate::resolution::Scale;
 use crate::scene::Cameras;
 use crate::settings::{QualityPreset, Settings};
-
-const MAX_SUPERSAMPLED_PIXELS: u64 = 3_840 * 2_160;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
     Classic,
-    Window { samples: u32, scale: u32 },
+    Window { samples: u32, scale: Scale },
+    Bare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputLimits {
     pub multisampling: bool,
     pub max_texture_size: u32,
-}
-
-impl OutputLimits {
-    pub fn allows_supersampling(self, (width, height): (u32, u32)) -> bool {
-        let (width, height) = (u64::from(width) * 2, u64::from(height) * 2);
-        width.max(height) <= u64::from(self.max_texture_size)
-            && width * height <= MAX_SUPERSAMPLED_PIXELS
-    }
 }
 
 pub const fn effective_quality(settings: Settings) -> QualityPreset {
@@ -44,24 +37,19 @@ pub const fn filter_of(quality: QualityPreset) -> FilterMode {
     }
 }
 
-pub const fn output_mode(
-    quality: QualityPreset,
-    limits: OutputLimits,
-    supersampling: bool,
-) -> OutputMode {
+pub const fn samples_of(quality: QualityPreset, limits: OutputLimits) -> u32 {
+    match quality {
+        QualityPreset::Ultra if limits.multisampling => MSAA_SAMPLES,
+        _ => 1,
+    }
+}
+
+pub const fn output_mode(quality: QualityPreset, limits: OutputLimits, scale: Scale) -> OutputMode {
     match quality {
         QualityPreset::Classic => OutputMode::Classic,
-        QualityPreset::High => OutputMode::Window {
-            samples: 1,
-            scale: 1,
-        },
-        QualityPreset::Ultra => OutputMode::Window {
-            samples: if limits.multisampling {
-                MSAA_SAMPLES
-            } else {
-                1
-            },
-            scale: if supersampling { 2 } else { 1 },
+        QualityPreset::High | QualityPreset::Ultra => OutputMode::Window {
+            samples: samples_of(quality, limits),
+            scale,
         },
     }
 }
@@ -70,14 +58,16 @@ pub const fn output_mode(
 pub struct ScreenView {
     pub index: usize,
     pub rect: ViewportRect,
+    pub shown: (u32, u32),
     pub camera: Camera,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScenePass {
-    pub spec: TargetSpec,
+    pub target: TargetSpec,
     pub views: [Option<ScreenView>; 2],
-    pub place: Option<(ViewportRect, Scaling)>,
+    pub place: ViewportRect,
+    pub scaling: Scaling,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,13 +80,19 @@ pub struct DrawnPicture {
 impl DrawnPicture {
     pub fn of(passes: &[Option<ScenePass>; 2]) -> Option<Self> {
         let pass = passes.iter().flatten().next()?;
-        let drawn = (pass.spec.width, pass.spec.height);
+        let (drawn, shown) = match pass.views {
+            [Some(view), None] | [None, Some(view)] => {
+                ((view.rect.width, view.rect.height), view.shown)
+            }
+            _ => (
+                (pass.target.width, pass.target.height),
+                (pass.place.width, pass.place.height),
+            ),
+        };
         Some(Self {
             drawn,
-            samples: pass.spec.samples,
-            shown: pass
-                .place
-                .map_or(drawn, |(rect, _)| (rect.width, rect.height)),
+            samples: pass.target.samples,
+            shown,
         })
     }
 
@@ -141,49 +137,70 @@ pub fn scene_passes(
     layout: ScreenLayout,
     cameras: Cameras,
 ) -> [Option<ScenePass>; 2] {
-    let screens = [(layout.top, cameras.top), (layout.bottom, cameras.bottom)];
+    let screens = [
+        (layout.top, cameras.top, layout.format),
+        (layout.bottom, cameras.bottom, PictureFormat::Auto),
+    ];
     match mode {
+        OutputMode::Bare => [None; 2],
         OutputMode::Classic => {
             let mut passes = [None; 2];
-            for (index, (rect, camera)) in screens.into_iter().enumerate() {
+            for (index, (rect, camera, format)) in screens.into_iter().enumerate() {
                 passes[index] = rect
                     .zip(camera)
-                    .map(|(rect, camera)| classic(index, rect, camera));
+                    .map(|(rect, camera)| classic(index, rect, camera, format));
             }
             passes
         }
         OutputMode::Window { samples, scale } => {
             let mut views = [None; 2];
-            for (index, (rect, camera)) in screens.into_iter().enumerate() {
-                views[index] = rect.zip(camera).map(|(rect, camera)| ScreenView {
-                    index,
-                    rect: rect.scaled(scale),
-                    camera,
+            for (index, (rect, camera, format)) in screens.into_iter().enumerate() {
+                views[index] = rect.zip(camera).map(|(rect, camera)| {
+                    let shown = format.fit((rect.width, rect.height));
+                    ScreenView {
+                        index,
+                        rect: scale.rect(centered(rect, shown)),
+                        shown,
+                        camera,
+                    }
                 });
             }
-            let offscreen = scale > 1;
-            let full = ViewportRect::full(width, height);
-            let pass = ScenePass {
-                spec: TargetSpec {
-                    width: width * scale,
-                    height: height * scale,
-                    samples,
-                    offscreen,
-                },
-                views,
-                place: offscreen.then_some((full, Scaling::Average)),
-            };
-            [Some(pass), None]
+            [
+                Some(window_pass((width, height), samples, scale, views)),
+                None,
+            ]
         }
     }
 }
 
-fn classic(index: usize, rect: ViewportRect, camera: Camera) -> ScenePass {
-    let screen = ViewportRect::full(DS_SCREEN_WIDTH, DS_SCREEN_HEIGHT);
+fn window_pass(
+    window: (u32, u32),
+    samples: u32,
+    scale: Scale,
+    views: [Option<ScreenView>; 2],
+) -> ScenePass {
+    let (width, height) = scale.size(window);
     ScenePass {
-        spec: TargetSpec {
-            width: DS_SCREEN_WIDTH,
-            height: DS_SCREEN_HEIGHT,
+        target: TargetSpec {
+            width,
+            height,
+            samples,
+            offscreen: (width, height) != window,
+        },
+        views,
+        place: ViewportRect::full(window.0, window.1),
+        scaling: Scaling::Linear,
+    }
+}
+
+fn classic(index: usize, rect: ViewportRect, camera: Camera, format: PictureFormat) -> ScenePass {
+    let (width, height) = format.ds_canvas((rect.width, rect.height));
+    let screen = ViewportRect::full(width, height);
+    let place = canvas_rect(rect, (width, height));
+    ScenePass {
+        target: TargetSpec {
+            width,
+            height,
             samples: 1,
             offscreen: true,
         },
@@ -191,10 +208,12 @@ fn classic(index: usize, rect: ViewportRect, camera: Camera) -> ScenePass {
             Some(ScreenView {
                 index,
                 rect: screen,
+                shown: (place.width, place.height),
                 camera,
             }),
             None,
         ],
-        place: Some((ds_rect(rect), Scaling::Nearest)),
+        place,
+        scaling: Scaling::Nearest,
     }
 }

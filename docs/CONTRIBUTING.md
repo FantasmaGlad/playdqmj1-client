@@ -2,7 +2,7 @@
 
 PlayDQMJ1 plays by the rules of the original game, and each rule is checked against it. Issues and pull requests are written in English.
 
-Open an issue first for anything beyond a small fix, such as a new feature, a behavior change or a new dependency: the maintainer decides before the work starts. A pull request carries one logical change, and a fix does not carry a refactoring. Rules, formats and protocol belong to [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core), the PvP server to [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server), the site to [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) and the ROM tools to [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse).
+Open an issue first for anything beyond a small fix, such as a new feature, a behavior change or a new dependency: the change is accepted there before the work starts. A pull request carries one logical change, and a fix does not carry a refactoring. Rules, formats and protocol belong to [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core), the PvP server to [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server), the site to [playdqmj1-web](https://github.com/FantasmaGlad/playdqmj1-web) and the ROM tools to [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse).
 
 Never add a ROM, a save file, or an image, a sound or a text taken from the game, to an issue, a test or a commit: a test builds the bytes it reads. Never use code that comes from a leak or from the development kit of the console. A change to a rule of the game says how it was compared with the original: the region, the address or the scene, the input and the result.
 

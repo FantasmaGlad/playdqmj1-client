@@ -14,8 +14,7 @@ const SLICE_BYTES: usize = 4 << 20;
 #[derive(Debug)]
 pub struct RomFile {
     pub path: PathBuf,
-    pub bytes: Vec<u8>,
-    pub sha256: [u8; 32],
+    pub bytes: Arc<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -68,32 +67,40 @@ pub fn read_rom(
         .ok()
         .and_then(|len| bytes.try_reserve_exact(len).ok())
         .ok_or(ReadError::Memory(size))?;
-    let mut hasher = RomHasher::new();
     while (bytes.len() as u64) < size {
         if !progress(bytes.len() as u64, size) {
             return Err(ReadError::Superseded);
         }
-        let start = bytes.len();
-        let left = size - start as u64;
+        let left = size - bytes.len() as u64;
         let read = (&mut file)
             .take(left.min(SLICE_BYTES as u64))
             .read_to_end(&mut bytes)?;
         if read == 0 {
             return Err(ReadError::Io(io::ErrorKind::UnexpectedEof.into()));
         }
-        hasher.update(&bytes[start..]);
     }
     Ok(RomFile {
         path: path.to_owned(),
-        bytes,
-        sha256: hasher.finalize(),
+        bytes: Arc::new(bytes),
     })
+}
+
+pub fn digest(bytes: &[u8], mut wanted: impl FnMut() -> bool) -> Option<[u8; 32]> {
+    let mut hasher = RomHasher::new();
+    for slice in bytes.chunks(SLICE_BYTES) {
+        if !wanted() {
+            return None;
+        }
+        hasher.update(slice);
+    }
+    Some(hasher.finalize())
 }
 
 #[derive(Debug)]
 pub enum RomEvent {
     Progress { done: u64, total: u64 },
     Read(RomFile),
+    Digest([u8; 32]),
     Failed(String),
 }
 
@@ -103,6 +110,7 @@ pub struct Ticket(u32);
 #[derive(Debug, Default)]
 pub struct RomReader {
     latest: Arc<AtomicU32>,
+    mounted: Arc<AtomicU32>,
 }
 
 impl RomReader {
@@ -112,14 +120,22 @@ impl RomReader {
         send: impl Fn(Ticket, RomEvent) + Send + 'static,
     ) -> io::Result<()> {
         let ticket = Ticket(self.latest.fetch_add(1, Ordering::Relaxed).wrapping_add(1));
-        let latest = Arc::clone(&self.latest);
+        let (latest, mounted) = (Arc::clone(&self.latest), Arc::clone(&self.mounted));
         let work = move || {
+            let is_latest = || latest.load(Ordering::Relaxed) == ticket.0;
             let read = read_rom(&path, |done, total| {
                 send(ticket, RomEvent::Progress { done, total });
-                latest.load(Ordering::Relaxed) == ticket.0
+                is_latest()
             });
             match read {
-                Ok(rom) => send(ticket, RomEvent::Read(rom)),
+                Ok(rom) => {
+                    let bytes = Arc::clone(&rom.bytes);
+                    send(ticket, RomEvent::Read(rom));
+                    let is_mounted = || mounted.load(Ordering::Relaxed) == ticket.0;
+                    if let Some(digest) = digest(&bytes, || is_latest() || is_mounted()) {
+                        send(ticket, RomEvent::Digest(digest));
+                    }
+                }
                 Err(ReadError::Superseded) => {}
                 Err(err) => send(ticket, RomEvent::Failed(describe(&path, &err))),
             }
@@ -132,6 +148,14 @@ impl RomReader {
 
     pub fn is_latest(&self, ticket: Ticket) -> bool {
         self.latest.load(Ordering::Relaxed) == ticket.0
+    }
+
+    pub fn mount(&self, ticket: Ticket) {
+        self.mounted.store(ticket.0, Ordering::Relaxed);
+    }
+
+    pub fn is_mounted(&self, ticket: Ticket) -> bool {
+        self.mounted.load(Ordering::Relaxed) == ticket.0
     }
 }
 
@@ -160,8 +184,9 @@ mod tests {
         })?;
         let total = content.len() as u64;
         assert_eq!(steps, [(0, total), (SLICE_BYTES as u64, total)]);
-        assert_eq!(rom.sha256, sha256(&content));
-        assert!(rom.bytes == content);
+        assert_eq!(digest(&rom.bytes, || true), Some(sha256(&content)));
+        assert_eq!(digest(&rom.bytes, || false), None);
+        assert!(*rom.bytes == content);
         Ok(())
     }
 
@@ -230,11 +255,52 @@ mod tests {
         let received: Vec<(Ticket, RomEvent)> = inbox.iter().collect();
         assert!(received.iter().all(|(ticket, _)| *ticket != stale));
         assert!(!reader.is_latest(stale));
-        let Some((ticket, RomEvent::Read(rom))) = received.last() else {
-            return Err("the last file must be read".into());
+        let [
+            ..,
+            (ticket, RomEvent::Read(rom)),
+            (_, RomEvent::Digest(digest)),
+        ] = received.as_slice()
+        else {
+            return Err("the last file must be read, then its digest".into());
         };
         assert!(reader.is_latest(*ticket));
-        assert_eq!(rom.bytes, [2; 3]);
+        assert_eq!(*rom.bytes, [2; 3]);
+        assert_eq!(*digest, sha256(&[2; 3]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_digest_is_computed_only_for_the_last_file_or_the_mounted_one()
+    -> Result<(), Box<dyn core::error::Error>> {
+        let scratch = Scratch::new("rom-superseded")?;
+        let (first, last) = (scratch.path().join("first"), scratch.path().join("last"));
+        fs::write(&first, vec![1; SLICE_BYTES + 1])?;
+        fs::write(&last, [2; 3])?;
+        for is_mounted in [false, true] {
+            let reader = RomReader::default();
+            let (events, inbox) = mpsc::channel();
+            let (resume, paused) = mpsc::channel::<()>();
+            reader.read(first.clone(), move |ticket, event| {
+                let is_read = matches!(event, RomEvent::Read(_));
+                drop(events.send((ticket, event)));
+                if is_read {
+                    let _ = paused.recv();
+                }
+            })?;
+            let ticket = loop {
+                if let (ticket, RomEvent::Read(_)) = inbox.recv_timeout(Duration::from_secs(10))? {
+                    break ticket;
+                }
+            };
+            if is_mounted {
+                reader.mount(ticket);
+            }
+            reader.read(last.clone(), |_, _| {})?;
+            drop(resume);
+            let digests = inbox.iter();
+            let digests = digests.filter(|(_, event)| matches!(event, RomEvent::Digest(_)));
+            assert_eq!(digests.count(), usize::from(is_mounted));
+        }
         Ok(())
     }
 }

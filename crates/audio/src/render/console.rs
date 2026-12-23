@@ -139,6 +139,11 @@ impl ConsoleMixer {
         }
     }
 
+    #[cfg(test)]
+    pub const fn room(&self) -> usize {
+        self.sums.capacity()
+    }
+
     pub const fn since_sample(&self) -> u64 {
         self.clock.console_sample - self.until_sample
     }

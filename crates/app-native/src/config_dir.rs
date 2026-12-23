@@ -1,10 +1,14 @@
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::{env, process};
+use std::time::{Duration, Instant};
+use std::{env, process, thread};
 
 use crate::window::APPLICATION_ID;
+
+const REFUSED_COPIES: usize = 9;
+const LOCK_CHECK: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir(PathBuf);
@@ -63,9 +67,36 @@ impl ConfigDir {
     }
 
     pub fn set_aside(&self, name: &str) -> io::Result<PathBuf> {
-        let kept = self.file(&format!("{name}.refused"));
-        fs::rename(self.file(name), &kept)?;
-        Ok(kept)
+        for copy in 1..=REFUSED_COPIES {
+            let kept = self.file(&match copy {
+                1 => format!("{name}.refused"),
+                _ => format!("{name}.refused.{copy}"),
+            });
+            match File::create_new(&kept) {
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+            if let Err(err) = fs::rename(self.file(name), &kept) {
+                drop(fs::remove_file(&kept));
+                return Err(err);
+            }
+            return Ok(kept);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{REFUSED_COPIES} refused files are already kept"),
+        ))
+    }
+
+    pub fn lock(&self, name: &str, patience: Duration) -> io::Result<Lock> {
+        create_private_dir(&self.0)?;
+        let file = File::create(self.file(&format!(".{name}.lock")))?;
+        let missing = acquired(patience, || file.try_lock())?;
+        Ok(Lock {
+            _file: file,
+            missing,
+        })
     }
 
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
@@ -79,6 +110,30 @@ impl ConfigDir {
         }
         sync_dir(&self.0)?;
         Ok(path)
+    }
+}
+
+#[derive(Debug)]
+pub struct Lock {
+    _file: File,
+    pub missing: Option<io::Error>,
+}
+
+fn acquired(
+    patience: Duration,
+    attempt: impl Fn() -> Result<(), TryLockError>,
+) -> io::Result<Option<io::Error>> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(None),
+            Err(TryLockError::Error(err)) => return Ok(Some(err)),
+            Err(TryLockError::WouldBlock) if start.elapsed() >= patience => {
+                let reason = "another PlayDQMJ1 holds them";
+                return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
+            }
+            Err(TryLockError::WouldBlock) => thread::sleep(LOCK_CHECK.min(patience)),
+        }
     }
 }
 
@@ -196,6 +251,60 @@ mod tests {
         assert_eq!(reason("folder"), Err(String::from("not a regular file")));
         assert!(dir.write("folder", "text").is_err());
         assert_eq!(fs::read_dir(scratch.path())?.count(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_lock_is_awaited_for_a_bounded_time_and_a_missing_one_is_named() {
+        let attempts = std::cell::Cell::new(0);
+        let count = || attempts.replace(attempts.get() + 1);
+        let taken = acquired(Duration::MAX, || match count() {
+            0 | 1 => Err(TryLockError::WouldBlock),
+            _ => Ok(()),
+        });
+        assert!(matches!(taken, Ok(None)), "{taken:?}");
+        assert_eq!(attempts.get(), 3);
+        let held = acquired(Duration::ZERO, || Err(TryLockError::WouldBlock));
+        let kind = held.map_err(|err| err.kind()).err();
+        assert_eq!(kind, Some(io::ErrorKind::TimedOut));
+        let absent = || Err(TryLockError::Error(io::Error::other("no lock service")));
+        let missing = acquired(Duration::ZERO, absent).ok().flatten();
+        assert_eq!(
+            missing.map(|err| err.to_string()).as_deref(),
+            Some("no lock service")
+        );
+    }
+
+    #[test]
+    fn a_refused_file_never_replaces_one_already_kept() -> io::Result<()> {
+        let scratch = Scratch::new("config-aside")?;
+        let dir = ConfigDir::at(scratch.path());
+        for copy in 1..=REFUSED_COPIES {
+            dir.write("s.conf", &copy.to_string())?;
+            dir.set_aside("s.conf")?;
+        }
+        dir.write("s.conf", "last")?;
+        assert!(dir.set_aside("s.conf").is_err());
+        assert_eq!(dir.read("s.conf", 8)?.as_deref(), Some("last"));
+        assert_eq!(dir.read("s.conf.refused", 8)?.as_deref(), Some("1"));
+        for copy in 2..=REFUSED_COPIES {
+            let kept = dir.read(&format!("s.conf.refused.{copy}"), 8)?;
+            assert_eq!(kept, Some(copy.to_string()));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_never_sees_a_file_half_written() -> io::Result<()> {
+        let scratch = Scratch::new("config-atomic")?;
+        let dir = ConfigDir::at(scratch.path());
+        dir.write("s.conf", "one\n")?;
+        let mut opened = File::open(dir.file("s.conf"))?;
+        dir.write("s.conf", "two\n")?;
+        let mut text = String::new();
+        opened.read_to_string(&mut text)?;
+        assert_eq!(text, "one\n");
         Ok(())
     }
 }

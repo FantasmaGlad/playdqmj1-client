@@ -19,8 +19,8 @@ fn finish<T>(future: impl Future<Output = T>) -> T {
 }
 
 pub fn software() -> Result<GpuContext, String> {
-    let request =
-        GpuContext::request_adapter(GpuContext::new_instance(), None, AdapterChoice::Software);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let request = GpuContext::request_adapter(instance, None, AdapterChoice::Software);
     finish(request).map_err(|err| err.to_string())
 }
 

@@ -3,7 +3,8 @@ use playdqmj1_gfx::{
     SceneUniforms, wgpu,
 };
 
-use super::{FrameStats, Renderer, Target, VIEWS_PER_WINDOW, WindowFrame};
+use super::targets::Target;
+use super::{FrameStats, Renderer, VIEWS_PER_WINDOW, WindowFrame};
 use crate::layout::ViewportRect;
 use crate::output::{DrawnPicture, ScenePass, ScreenView};
 use crate::scene::{Scene, SceneParams};
@@ -36,7 +37,7 @@ impl Renderer {
             let pairs = picture.passes.iter().zip(picture.targets);
             pairs.filter_map(|(pass, target)| Some((pass.as_ref()?, target?)))
         };
-        let direct = drawn().any(|(pass, _)| pass.place.is_none());
+        let direct = drawn().any(|(pass, _)| !pass.target.offscreen);
         let finish = !direct || (picture.overlay.is_some() && !frame.overlay.is_empty());
         let last = drawn().count();
         let mut stats = FrameStats {
@@ -60,8 +61,8 @@ impl Renderer {
             let writes = picture.pass_writes(ends);
             let mut pass = finish_pass(encoder, surface, direct, writes);
             for (scene, target) in drawn() {
-                if let (Some((rect, _)), Some((_, group))) = (scene.place, &target.picture) {
-                    set_viewport(&mut pass, rect);
+                if let Some(group) = target.shown() {
+                    set_viewport(&mut pass, scene.place);
                     self.present.draw(&mut pass, group);
                 }
             }
@@ -83,7 +84,9 @@ impl Renderer {
         stats: &mut FrameStats,
     ) {
         let [r, g, b] = frame.scene.params.clear;
-        let (view, resolve_target) = target.scene.attachments(surface);
+        let (view, resolve_target) = target
+            .scene
+            .attachments(target.scene.picture().unwrap_or(surface));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ds_scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -113,10 +116,10 @@ impl Renderer {
         });
         let first_slot = frame.window.index() * VIEWS_PER_WINDOW;
         for view in scene_pass.views.iter().flatten() {
-            let drawing = (scene_pass.spec.samples, frame.filter);
+            let drawing = (scene_pass.target.samples, frame.filter);
             self.draw_screen(&mut pass, first_slot, view, frame.scene, drawing, stats);
         }
-        let spec = scene_pass.spec;
+        let spec = target.scene.spec;
         set_viewport(&mut pass, ViewportRect::full(spec.width, spec.height));
     }
 

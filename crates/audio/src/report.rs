@@ -1,5 +1,6 @@
 use core::num::TryFromIntError;
 
+use crate::driver::{SEQUENCE_PLAYERS, STREAM_PLAYERS};
 use crate::output::{OUTPUT_WORDS, OutputReport};
 use crate::quality::AudioQuality;
 use crate::volume::MasterVolume;
@@ -9,7 +10,10 @@ const MASTER_VOLUME_AT: usize = 15;
 const OUTPUT_AT: usize = 18;
 const VOICES_AT: usize = OUTPUT_AT + OUTPUT_WORDS;
 const VOICE_WORDS: usize = 4;
-pub const REPORT_WORDS: usize = VOICES_AT + VOICE_WORDS;
+const APPLIED_COMMANDS_AT: usize = VOICES_AT + VOICE_WORDS;
+const PRIORITIES_AT: usize = APPLIED_COMMANDS_AT + 1;
+const PRIORITY_WORDS: usize = (SEQUENCE_PLAYERS + STREAM_PLAYERS) as usize / 4;
+pub const REPORT_WORDS: usize = PRIORITIES_AT + PRIORITY_WORDS;
 pub const OUTPUT_CHANNELS: u8 = 2;
 pub const OUTPUT_BITS: u8 = 32;
 const NO_ID: u32 = u32::MAX;
@@ -69,6 +73,8 @@ pub struct AudioMetrics {
     pub stolen_voices: u32,
     pub sequence_players: u32,
     pub stream_players: u32,
+    pub sequence_priorities: [u8; SEQUENCE_PLAYERS as usize],
+    pub stream_priorities: [u8; STREAM_PLAYERS as usize],
     pub frames_rendered: u64,
     pub source_bits: u64,
     pub output_channels: u8,
@@ -85,6 +91,7 @@ pub struct AudioRates {
 pub struct PlayerReport {
     pub metrics: Option<AudioMetrics>,
     pub master_volume: Option<MasterVolume>,
+    pub applied_commands: u32,
     pub rejected_commands: u32,
     pub output: OutputReport,
 }
@@ -110,9 +117,16 @@ impl PlayerReport {
         let mut words = [0; REPORT_WORDS];
         if let Some(metrics) = &self.metrics {
             words[..OUTPUT_AT].copy_from_slice(&metrics_words(metrics));
-            words[VOICES_AT..].copy_from_slice(&voice_words(metrics));
+            words[VOICES_AT..APPLIED_COMMANDS_AT].copy_from_slice(&voice_words(metrics));
+            let (sequences, _) = metrics.sequence_priorities.as_chunks();
+            let (streams, _) = metrics.stream_priorities.as_chunks();
+            let priorities = sequences.iter().chain(streams);
+            for (word, players) in words[PRIORITIES_AT..].iter_mut().zip(priorities) {
+                *word = u32::from_le_bytes(*players);
+            }
         }
         words[REJECTED_COMMANDS_AT] = self.rejected_commands;
+        words[APPLIED_COMMANDS_AT] = self.applied_commands;
         words[MASTER_VOLUME_AT] = self.master_volume.map_or(NO_ID, |v| u32::from(v.step()));
         words[OUTPUT_AT..VOICES_AT].copy_from_slice(&self.output.to_words());
         words
@@ -132,6 +146,7 @@ impl PlayerReport {
         Some(Self {
             metrics,
             master_volume,
+            applied_commands: words[APPLIED_COMMANDS_AT],
             rejected_commands: words[REJECTED_COMMANDS_AT],
             output: OutputReport::from_words(*words[OUTPUT_AT..].first_chunk()?)?,
         })
@@ -173,6 +188,11 @@ const fn voice_words(m: &AudioMetrics) -> [u32; VOICE_WORDS] {
 }
 
 fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
+    let mut priorities = [[0; 4]; PRIORITY_WORDS];
+    for (players, word) in priorities.iter_mut().zip(&words[PRIORITIES_AT..]) {
+        *players = word.to_le_bytes();
+    }
+    let (sequences, streams) = priorities.as_flattened().split_first_chunk()?;
     Some(AudioMetrics {
         active_sseq_id: word_id(words[1]).ok()?,
         active_sbnk_id: word_id(words[2]).ok()?,
@@ -187,6 +207,8 @@ fn metrics_of(words: &[u32; REPORT_WORDS]) -> Option<AudioMetrics> {
         stolen_voices: words[VOICES_AT + 1],
         sequence_players: words[VOICES_AT + 2],
         stream_players: words[VOICES_AT + 3],
+        sequence_priorities: *sequences,
+        stream_priorities: *streams.first_chunk()?,
         frames_rendered: words_counter(words[11], words[12]),
         source_bits: words_counter(words[13], words[14]),
         output_channels: u8::try_from(words[16]).ok()?,

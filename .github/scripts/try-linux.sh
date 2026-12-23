@@ -22,11 +22,29 @@ case "$machine" in
 esac
 distributions=(debian ubuntu fedora opensuse "$arch" archive)
 
+# shellcheck disable=SC2016
+close_window='Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac -noreset &
+until xdotool getdisplaygeometry > /dev/null 2>&1; do sleep 0.1; done
+openbox &
+until xdotool get_num_desktops > /dev/null 2>&1; do sleep 0.1; done
+touch /tmp/.X11-unix/ready
+xdotool search --sync --onlyvisible --name "^PlayDQMJ1$"
+touch /tmp/.X11-unix/window
+while xdotool search --onlyvisible --name "^PlayDQMJ1$" windowquit; do sleep 1; done
+wait'
+screen=$("$engine" build --quiet --network host --target screen --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
+
 try() {
-  local distribution=$1 image
+  local distribution=$1 image screens display
   image=$("$engine" build --quiet --network host --target "$distribution" --build-arg MACHINE="$machine" \
     --build-arg TARGETARCH="$architecture" --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
-  "$engine" run --rm --network none --volume "$scripts:/scripts:ro" "$image" \
+  screens=$("$engine" volume create)
+  display=$("$engine" run --detach --rm --network none --env DISPLAY=:0 \
+    --volume "$screens:/tmp/.X11-unix" "$screen" bash -c "$close_window")
+  # shellcheck disable=SC2064
+  trap "'$engine' rm --force '$display' > /dev/null && '$engine' volume rm '$screens' > /dev/null" EXIT
+  "$engine" run --rm --network none --volume "$scripts:/scripts:ro" \
+    --env DISPLAY=:0 --volume "$screens:/tmp/.X11-unix" "$image" \
     /scripts/try-package.sh "$distribution" "$version" "$revision"
 }
 

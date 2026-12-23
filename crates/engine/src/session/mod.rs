@@ -1,12 +1,15 @@
 mod audio;
+mod music;
 mod preferences;
 mod rom;
 mod snapshot;
 
+pub use music::{SequenceJob, SequenceResult, SequenceStep, SequenceTicket};
 pub use preferences::{MAX_PREFERENCES_BYTES, preference_pairs};
 pub use rom::{RomProgress, RomStage, RomSummary};
 
 use audio::RateWindow;
+use music::Music;
 use rom::{RomState, fault};
 
 use core::fmt;
@@ -21,13 +24,14 @@ use crate::diagnostics::{
 };
 use crate::model_catalog::{LoadedModel, ModelEntry, SceneError};
 use crate::renderer::FrameStats;
+use crate::resolution::ResolutionReport;
 use crate::rom_store::RomSizeError;
 use crate::settings::{QualityPreset, SettingChange, Settings};
 use crate::tool_scene::Orbit;
 
 const NANOS_PER_MS: f64 = 1_000_000.0;
 pub const PAUSE_MS: f32 = 1_000.0;
-const SCAN_BYTES_PER_FRAME: usize = 4 << 20;
+const SCAN_BYTES_PER_FRAME: usize = 24 << 20;
 
 #[derive(Debug)]
 pub enum SessionError {
@@ -100,7 +104,7 @@ pub struct Session {
     model: Option<LoadedModel>,
     model_summary: Option<ModelSummary>,
     model_index: Option<usize>,
-    sequence_index: Option<usize>,
+    music: Music,
     settings: Settings,
     pub clock: DsClock,
     pub orbit: Orbit,
@@ -110,6 +114,7 @@ pub struct Session {
     pub log: EventLog,
     pub frame_times: FrameTimes,
     pub costs: Costs,
+    pub resolution: ResolutionReport,
     pub periods: FramePeriods,
     pub history: History,
     pub readings: Readings,
@@ -133,7 +138,7 @@ impl Session {
             model: None,
             model_summary: None,
             model_index: None,
-            sequence_index: None,
+            music: Music::default(),
             settings: Settings::default(),
             clock: DsClock::default(),
             orbit: Orbit::default(),
@@ -146,6 +151,7 @@ impl Session {
             log: EventLog::default(),
             frame_times: FrameTimes::default(),
             costs: Costs::default(),
+            resolution: ResolutionReport::default(),
             periods: FramePeriods::default(),
             history: History::default(),
             readings: Readings::default(),
@@ -233,7 +239,11 @@ impl Session {
                 self.audio_outbox
                     .push(AudioCommand::SetMasterVolume(volume));
             }
-            SettingChange::Display(_) | SettingChange::Vsync(_) => {}
+            SettingChange::Display(_)
+            | SettingChange::Format(_)
+            | SettingChange::Resolution(_)
+            | SettingChange::Vsync(_)
+            | SettingChange::Limit(_) => {}
         }
     }
 
@@ -267,6 +277,8 @@ impl Session {
     }
 
     fn record_history(&mut self, period: Reading, dropped: u64) {
+        let is_presented = self.last_frame.stats.overlay_triangles.is_some();
+        self.frame_times.present(self.elapsed_ms, is_presented);
         match period {
             Ok(ms) => self.frame_times.push(ms),
             Err(cause) => self.frame_times.miss(cause),
@@ -292,7 +304,10 @@ impl Session {
         self.elapsed_ms
     }
 
-    pub const fn alpha(&self) -> f32 {
+    pub fn alpha(&self) -> f32 {
+        if self.settings.limit == crate::cadence::FrameLimit::DsNative {
+            return 1.0;
+        }
         self.steps.alpha
     }
 

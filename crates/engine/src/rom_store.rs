@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use playdqmj1_core::nds::NdsError;
 use playdqmj1_core::nds::header::{Header, TableRange};
@@ -41,6 +42,16 @@ pub trait RomSource: fmt::Debug {
 impl RomSource for Vec<u8> {
     fn len(&self) -> usize {
         self.as_slice().len()
+    }
+
+    fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
+        self.get(range).map(Cow::Borrowed)
+    }
+}
+
+impl RomSource for Arc<Vec<u8>> {
+    fn len(&self) -> usize {
+        Vec::len(self)
     }
 
     fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
@@ -142,10 +153,5 @@ impl RomStore {
 
     pub fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
         self.source.read(range)
-    }
-
-    pub fn file_by_path(&self, path: &str) -> Option<Result<Cow<'_, [u8]>, NdsError>> {
-        let entry = self.index.entry_by_path(path)?;
-        Some(self.file_by_id(entry.file_id))
     }
 }

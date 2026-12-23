@@ -53,6 +53,19 @@ fn the_costs_keep_the_order_of_the_work_on_a_gpu_that_slows_down_when_idle() {
 }
 
 #[test]
+fn a_period_that_changes_at_each_frame_is_shown_by_its_mean() {
+    let settings = Settings::default();
+    let conditions = PeriodConditions::default();
+    let mut periods = FramePeriods::default();
+    for frame in 0..600u64 {
+        let ms = if frame.is_multiple_of(2) { 10.0 } else { 20.0 };
+        periods.record(settings, conditions, frame, Ok(ms));
+    }
+    let shown = periods.get(settings.vsync);
+    assert!(shown.is_some_and(|ms| (ms - 15.0).abs() < 0.1), "{shown:?}");
+}
+
+#[test]
 fn values_take_turns_and_stop_after_the_same_number_of_samples() {
     let mut comparison = Comparison::new(3);
     let mut order = Vec::new();
@@ -118,7 +131,10 @@ const SAME: PeriodConditions = PeriodConditions {
     model: Some(1),
     surface: (640, 480),
     display: playdqmj1_engine::DisplayMode::Adaptive,
+    format: playdqmj1_engine::PictureFormat::Auto,
     quality: QualityPreset::High,
+    resolution: playdqmj1_engine::Resolution::Auto,
+    limit: playdqmj1_engine::FrameLimit::Unlimited,
     debug_text: false,
     debug_graphs: false,
 };

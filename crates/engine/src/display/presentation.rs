@@ -1,7 +1,7 @@
 use playdqmj1_gfx::WindowSurface;
 
 use super::Display;
-use super::lifecycle::open_surface;
+use super::lifecycle::open_window;
 use crate::layout::Window;
 use crate::windows::WindowSlot;
 
@@ -25,20 +25,34 @@ impl Display {
 
     pub fn acquire(&mut self, elapsed_ms: f32) {
         self.present();
+        self.resolution.attempts.wait(elapsed_ms);
         self.watch_device(elapsed_ms);
+        self.repair(Window::Main, elapsed_ms);
+        self.follow_main_format();
+        self.repair(Window::Secondary, elapsed_ms);
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        let unlocked = self.config.unlocked;
         for (window, slot) in [
             (Window::Main, &mut self.main),
             (Window::Secondary, &mut self.secondary),
         ] {
-            slot.repair(window, elapsed_ms, &mut self.events, |source, size| {
-                open_surface(renderer, source, size, unlocked)
-            });
             slot.acquire(&renderer.ctx, window, elapsed_ms, &mut self.events);
         }
+    }
+
+    fn repair(&mut self, window: Window, elapsed_ms: f32) {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return;
+        };
+        let unlocked = self.config.unlocked;
+        let slot = match window {
+            Window::Main => &mut self.main,
+            Window::Secondary => &mut self.secondary,
+        };
+        slot.repair(window, elapsed_ms, &mut self.events, |source, size| {
+            open_window(renderer, window, (source, size), unlocked)
+        });
     }
 
     pub fn present_timed(&mut self, now_ms: impl Fn() -> f64) {

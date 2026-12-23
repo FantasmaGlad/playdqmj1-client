@@ -1,10 +1,15 @@
+use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
-use playdqmj1_audio::{AudioCommand, AudioPlayer, ExtractError, PreparedSequence};
+use playdqmj1_audio::{
+    AudioCommand, AudioPlayer, ExtractError, PreparedSequence, SequenceExtraction,
+};
+use playdqmj1_core::formats::audio::SdatIndex;
 
 use crate::archive::{Patch, Place, Wave, pack, sbnk, sdat, sdat_with_bank, sseq, swar};
 use crate::{
-    ADPCM, BASE_KEY, NOISE_KIND, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
+    ADPCM, BASE_KEY, NOISE_KIND, PCM8, PCM16, PSG_KIND, QUALITIES, SAMPLE_RATE, WAVE_KIND, extract,
     held_note, patch, render,
 };
 
@@ -116,6 +121,94 @@ fn unusable_waves_and_unknown_sequences_are_reported() -> Result<(), ExtractErro
     Ok(())
 }
 
+fn on_two_archives(first: Vec<u8>, second: Vec<u8>) -> Vec<u8> {
+    let record = |archive: u8, wave| {
+        let mut record = playing(wave).record();
+        record[2] = archive;
+        (WAVE_KIND, record)
+    };
+    let records = [record(0, 0), record(0, 1), record(1, 0)];
+    let files = [sseq(&held_note(BASE_KEY)), sbnk(&records), first, second];
+    let place = Place {
+        archives: 2,
+        ..Place::default()
+    };
+    pack(&files, place)
+}
+
+#[test]
+fn a_wave_keeps_its_place_after_the_archives_before_its_own() -> Result<(), ExtractError> {
+    const FIRST_SAMPLE: usize = 60 + 4 + 12;
+    let first = swar(&[pcm16(&[1; 4]), pcm16(&[2; 6])]);
+    let start = first.len().next_multiple_of(32);
+    assert_ne!(start, first.len());
+    let archive = on_two_archives(first, swar(&[pcm16(&[3; 4])]));
+    let sequence = extract(&archive, 0)?;
+    let address = |program| {
+        let patch = sequence.resolve(program, BASE_KEY)?;
+        sequence.wave(patch.wave).map(|wave| wave.address as usize)
+    };
+    assert_eq!(address(0), Some(FIRST_SAMPLE + 4));
+    assert_eq!(address(2), Some(start + FIRST_SAMPLE));
+    assert_eq!(sequence.rejected_waves(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_archive_that_cannot_be_read_is_counted_once_and_the_next_one_plays()
+-> Result<(), ExtractError> {
+    let archive = on_two_archives(vec![7; 96], swar(&[pcm16(&[3; 4])]));
+    let sequence = extract(&archive, 0)?;
+    assert_eq!(sequence.rejected_waves(), 1);
+    let wave = |program| {
+        let patch = sequence.resolve(program, BASE_KEY)?;
+        sequence.wave(patch.wave)
+    };
+    assert_eq!([0, 1, 2].map(|p| wave(p).is_some()), [false, false, true]);
+    Ok(())
+}
+
+#[test]
+fn a_sequence_without_its_bank_is_reported() -> Result<(), ExtractError> {
+    let reported = |has_bank| {
+        let place = Place {
+            has_bank,
+            ..Place::default()
+        };
+        extract(&placed(place), 0).map(|sequence| sequence.rejected_instruments())
+    };
+    assert_eq!((reported(true)?, reported(false)?), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn a_wave_that_loops_from_its_end_is_reported() -> Result<(), ExtractError> {
+    for encoding in [PCM8, PCM16, ADPCM] {
+        for (length, rejected) in [(0, 1), (4, 0)] {
+            let waves = [wave(encoding, 4, vec![0; 16 + length])];
+            let sequence = extract(&sdat(&held_note(BASE_KEY), &[playing(0)], &waves), 0)?;
+            assert_eq!(sequence.rejected_waves(), rejected, "{encoding} {length}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_payload_whose_wave_loops_from_its_end_is_refused() -> Result<(), ExtractError> {
+    const LENGTH_AT: usize = 32 + 4 + 12 + 8;
+    let waves = [pcm16(&[1, 2, 3, 4])];
+    let sequence = extract(&sdat(&held_note(BASE_KEY), &[playing(0)], &waves), 0)?;
+    let bytes = sequence.into_bytes();
+    for (length, loop_start, accepted) in [(1, 1, true), (2, 0, true), (0, 2, false)] {
+        let mut looped = bytes.clone();
+        looped[LENGTH_AT] = length;
+        looped[LENGTH_AT + 4] = loop_start;
+        let sequence = PreparedSequence::from_bytes(looped);
+        assert_eq!(sequence.is_some(), accepted, "{loop_start}");
+    }
+    Ok(())
+}
+
 fn placed(place: Place) -> Vec<u8> {
     let files = [sseq(&held_note(BASE_KEY)), sbnk(&[]), swar(&[])];
     pack(&files, place)
@@ -224,5 +317,33 @@ fn damaged_payloads_are_refused_or_play_without_a_panic() -> Result<(), ExtractE
         }
     }
     assert!(refused > 0);
+    Ok(())
+}
+
+#[test]
+fn a_sequence_extracted_wave_by_wave_has_the_same_bytes() -> Result<(), String> {
+    let waves = [
+        pcm16(&[1, 2, 3, 4]),
+        wave(PCM16, 40, vec![0; 8]),
+        wave(ADPCM, 1, vec![7; 12]),
+        pcm16(&[9; 40]),
+    ];
+    let patches = [3, 0, 1, 2, 9, 0].map(playing);
+    let archive = sdat(&held_note(BASE_KEY), &patches, &waves);
+    let whole = extract(&archive, 0).map_err(|err| err.to_string())?;
+    let index = SdatIndex::parse(&archive, archive.len()).map_err(|err| err.to_string())?;
+    let read = |range: Range<usize>| archive.get(range).map(Cow::Borrowed);
+    let mut extraction =
+        SequenceExtraction::start(&index, 0, read).map_err(|err| err.to_string())?;
+    let mut steps = 0;
+    while !extraction.is_complete() {
+        extraction.add_next_wave(&index, read);
+        steps += 1;
+    }
+    assert_eq!(steps, 5);
+    extraction.add_next_wave(&index, read);
+    let extracted = extraction.finish().map_err(|err| err.to_string())?;
+    assert_eq!(extracted.rejected_waves(), 1);
+    assert_eq!(extracted.into_bytes(), whole.into_bytes());
     Ok(())
 }

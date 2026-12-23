@@ -1,3 +1,4 @@
+mod report;
 mod rom_source;
 mod surfaces;
 
@@ -6,21 +7,19 @@ use std::collections::VecDeque;
 
 use playdqmj1_audio::{AudioCommand, CommandMemory, PlayerReport};
 use playdqmj1_engine::contract;
-use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
+use playdqmj1_engine::diagnostics::{SurfaceStats, cause, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, Session, SettingChange,
-    Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, Redraws, SequenceJob, SequenceStep,
+    Session, SettingChange, Stopwatch, VsyncMode, Window, longest_work_ms,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::{FrameTiming, Frontend, UiEvent};
+use playdqmj1_ui::{FrameWaits, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
+use crate::report::{platform_report, platform_report_without_display};
 use crate::rom_source::JsRomSource;
 use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
-
-const TARGET: &str = "wasm32";
-const CPU_SCOPE: &str = "tick_frame";
 
 #[wasm_bindgen]
 #[derive(Debug)]
@@ -28,11 +27,13 @@ pub struct PlayDqmj1Session {
     frontend: Frontend,
     sounds: CommandMemory,
     replayed: VecDeque<AudioCommand>,
+    music: Option<SequenceJob>,
     display: Option<Display>,
     canvas: Option<WatchedCanvas>,
     width: u32,
     height: u32,
     dpi_scale: f32,
+    redraws: Redraws,
 }
 
 #[wasm_bindgen]
@@ -61,15 +62,19 @@ fn js_error(err: impl core::fmt::Display) -> JsValue {
 impl PlayDqmj1Session {
     #[wasm_bindgen(constructor)]
     pub fn new(instance_id: u8) -> Self {
+        let mut session = Session::new(instance_id);
+        session.apply(SettingChange::Vsync(VsyncMode::Auto));
         Self {
-            frontend: Frontend::in_page(Session::new(instance_id)),
+            frontend: Frontend::in_page(session),
             sounds: CommandMemory::default(),
             replayed: VecDeque::new(),
+            music: None,
             display: None,
             canvas: None,
             width: 1280,
             height: 720,
             dpi_scale: 1.0,
+            redraws: Redraws::default(),
         }
     }
 
@@ -145,6 +150,7 @@ impl PlayDqmj1Session {
         };
         let latency = latency_seconds.map(Duration::try_from_secs_f64);
         report.output.set_latency(latency.and_then(Result::ok));
+        self.sounds.forget_ended(&report);
         self.session().report_audio(report, None);
         true
     }
@@ -174,9 +180,14 @@ impl PlayDqmj1Session {
     }
 
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) {
-        self.width = width.max(1);
-        self.height = height.max(1);
-        self.dpi_scale = dpi_scale.max(0.5);
+        self.width = width;
+        self.height = height;
+        let dpi_scale = dpi_scale.max(0.5);
+        if dpi_scale.to_bits() != self.dpi_scale.to_bits() {
+            self.redraws.forget_screen();
+        }
+        self.dpi_scale = dpi_scale;
+        self.frontend.dpi_scale = dpi_scale;
         if let Some(display) = self.display.as_mut() {
             display.resize(Window::Main, self.width, self.height);
         }
@@ -184,32 +195,41 @@ impl PlayDqmj1Session {
 
     pub fn resize_secondary(&mut self, width: u32, height: u32) {
         if let Some(display) = self.display.as_mut() {
-            display.resize(Window::Secondary, width.max(1), height.max(1));
+            display.resize(Window::Secondary, width, height);
         }
     }
 
-    pub fn tick_frame(&mut self, dt_ms: f32, cpu_ms: f32) -> bool {
+    pub fn tick_frame(&mut self, dt_ms: f32) -> bool {
+        let limit = self.frontend.session.settings().limit;
+        let gpu_ms = self
+            .display
+            .as_ref()
+            .map_or(Err(cause::PENDING), Display::gpu_ms);
+        let work_ms = longest_work_ms(self.frontend.session.cpu_ms, gpu_ms);
+        let Some(dt_ms) = self.redraws.due_after(dt_ms, limit, work_ms) else {
+            return false;
+        };
         let surface = self.surface_stats();
         let Some(display) = self.display.as_mut() else {
-            self.frontend.session.advance(dt_ms, cpu_ms);
+            self.frontend.session.advance(dt_ms, f32::NAN);
             return false;
         };
         if self.canvas.as_ref().is_some_and(WatchedCanvas::is_lost) {
             display.lose_device(CONTEXT_LOST);
         }
+        display.set_refresh_hz(self.redraws.screen_hz());
         let clock = web_sys::window().and_then(|window| window.performance());
         match clock.as_ref() {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
             None => display.acquire(dt_ms),
         }
-        let timing = FrameTiming {
-            dt_ms,
-            cpu_ms,
+        let waits = FrameWaits {
             acquire_ms: display.acquire_wait_ms(),
+            idle_ms: None,
         };
         let stats = self
             .frontend
-            .frame(display, timing, |d| platform_report(d, surface));
+            .frame(display, dt_ms, waits, |d| platform_report(d, surface));
         match clock.as_ref() {
             Some(clock) => display.present_timed(|| clock.now()),
             None => display.present(),
@@ -217,11 +237,18 @@ impl PlayDqmj1Session {
         stats.scene.is_some()
     }
 
-    pub fn key_down(&mut self, code: &str, repeat: bool, command: bool) -> Option<String> {
+    pub fn key_down(
+        &mut self,
+        code: &str,
+        repeat: bool,
+        command: bool,
+        shift: bool,
+    ) -> Option<String> {
         let event = self.frontend.key_down(KeyPress {
             key: Key::from_code(code)?,
             repeat,
             command,
+            shift,
         })?;
         Some(self.event_json(event))
     }
@@ -230,6 +257,19 @@ impl PlayDqmj1Session {
         if let Some(key) = Key::from_code(code) {
             self.frontend.key_up(key);
         }
+    }
+
+    pub fn pointer_move(&mut self, x: i32, y: i32) {
+        self.frontend.pointer_moved(Some((x, y)));
+    }
+
+    pub fn pointer_leave(&mut self) {
+        self.frontend.pointer_moved(None);
+    }
+
+    pub fn pointer_down(&mut self) -> Option<String> {
+        let event = self.frontend.pointer_down()?;
+        Some(self.event_json(event))
     }
 
     pub fn focus_lost(&mut self) {
@@ -313,9 +353,24 @@ impl PlayDqmj1Session {
     }
 
     fn new_command(&mut self) -> Option<AudioCommand> {
-        let command = self.session().next_audio_command()?;
+        let command = self.session().next_audio_command().or_else(|| {
+            self.prepare_music();
+            self.session().next_audio_command()
+        })?;
         self.sounds.remember(&command);
         Some(command)
+    }
+
+    fn prepare_music(&mut self) {
+        let job = self.music.take();
+        let session = &mut self.frontend.session;
+        match job.filter(|job| session.is_awaited(job.ticket())) {
+            Some(job) => match job.step() {
+                SequenceStep::Working(job) => self.music = Some(job),
+                SequenceStep::Ready(result) => session.finish_sequence(result),
+            },
+            None => self.music = session.progress_sequence(),
+        }
     }
 
     fn event_json(&self, event: UiEvent) -> String {
@@ -335,17 +390,5 @@ impl PlayDqmj1Session {
             height: self.height,
             dpi_scale: self.dpi_scale,
         })
-    }
-}
-
-fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
-    platform_report_without_display(surface).with_display(display)
-}
-
-fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        surface,
-        memory_bytes: surfaces::module_memory_bytes(),
-        ..PlatformReport::new(TARGET, CPU_SCOPE)
     }
 }

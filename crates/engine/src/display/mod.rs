@@ -1,12 +1,19 @@
+mod attempts;
 mod comparison;
 mod lifecycle;
+mod mode;
 mod presentation;
+mod resolution;
+#[cfg(test)]
+pub(crate) mod software;
 mod state;
 
+pub use resolution::Pace;
 pub use state::{DisplayConfig, DisplayError, DisplayState, FIFO_ONLY};
 
 use comparison::Comparisons;
-use lifecycle::{configure, open_surface};
+use lifecycle::{configure, open_window};
+use resolution::ResolutionControl;
 
 use playdqmj1_gfx::{
     AdapterSummary, FilterMode, GpuContext, MaskImage, ModelId, OverlayQuad, SurfaceCounters,
@@ -15,13 +22,13 @@ use playdqmj1_gfx::{
 
 use crate::device::{DeviceRecovery, open_device};
 use crate::diagnostics::{GpuMemoryStats, GpuReport, Measure, Reading, cause};
+use crate::format::PictureFormat;
 use crate::layout::{Window, screen_layout};
 use crate::model_catalog::LoadedModel;
-use crate::output::{OutputMode, effective_quality, filter_of, output_mode};
+use crate::output::{OutputLimits, OutputMode, effective_quality, filter_of};
 use crate::renderer::{EncodedFrame, FrameStats, Renderer, WindowFrame, timing_id};
 use crate::scene::{Overlays, Scene};
-use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
-use crate::supersampling::Supersampling;
+use crate::settings::{DisplayMode, Settings, VsyncMode};
 use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 
 #[derive(Debug)]
@@ -39,7 +46,7 @@ pub struct Display {
     present_wait_ms: Option<f32>,
     measure_gpu: bool,
     output: Option<OutputMode>,
-    supersampling: Supersampling,
+    resolution: ResolutionControl,
     multisampling_reported: bool,
     drawn_triangles: [Option<u32>; 2],
     comparisons: Comparisons,
@@ -60,23 +67,32 @@ impl Display {
         main.attach(source, size, surface);
         Ok(Self {
             renderer: Some(renderer),
+            main,
+            events,
+            ..Self::closed(config, atlas)
+        })
+    }
+
+    fn closed(config: DisplayConfig, atlas: &MaskImage) -> Self {
+        Self {
+            renderer: None,
             device: DeviceRecovery::default(),
             atlas: atlas.clone(),
             config,
-            main,
+            main: WindowSlot::default(),
             secondary: WindowSlot::default(),
             missing: Vec::new(),
-            events,
+            events: Vec::new(),
             acquire_wait_ms: None,
             drawn: Vec::new(),
             present_wait_ms: None,
             measure_gpu: false,
             output: None,
-            supersampling: Supersampling::default(),
+            resolution: ResolutionControl::default(),
             multisampling_reported: false,
             drawn_triangles: [None; 2],
             comparisons: Comparisons::default(),
-        })
+        }
     }
 
     pub const fn state(&self) -> DisplayState {
@@ -145,7 +161,7 @@ impl Display {
             .renderer
             .as_ref()
             .ok_or(DisplayError::Unsupported("the gpu device is lost"))?;
-        let surface = open_surface(renderer, &source, size, self.config.unlocked)?;
+        let surface = open_window(renderer, window, (&source, size), self.config.unlocked)?;
         self.events.extend(surface.format_note());
         self.slot_mut(window).attach(source, size, surface);
         Ok(())
@@ -224,13 +240,12 @@ impl Display {
             self.wait_to_compare();
             return FrameStats::default();
         }
-        let Some(mode) = self.choose_output(settings) else {
+        let Some(mode) = self.ready_mode(scene, settings) else {
             return FrameStats::default();
         };
         let quality = effective_quality(settings);
         let filter = filter_of(quality);
-        let tried = quality == QualityPreset::Ultra && self.supersampling.is_measuring();
-        let timed = self.measure_gpu || tried;
+        let timed = self.measure_gpu || self.needs_gpu_for_pace();
         let mut missing = Vec::new();
         let Some(renderer) = self.renderer.as_mut() else {
             return FrameStats::default();
@@ -242,7 +257,7 @@ impl Display {
             (Window::Secondary, overlays.secondary),
         ]
         .map(|(window, overlay)| {
-            let drawing = (settings.display, mode, filter);
+            let drawing = ((settings.display, settings.format), mode, filter);
             let stats = self.draw_window(&mut encoded, scene, drawing, window, overlay);
             (window, stats)
         });
@@ -270,37 +285,8 @@ impl Display {
         [self.main.size(), self.secondary.size()]
     }
 
-    fn fits_supersampling(&self) -> bool {
-        let Some(limits) = self.renderer.as_ref().map(Renderer::limits) else {
-            return false;
-        };
-        let mut sizes = self.sizes().into_iter().flatten();
-        sizes.all(|size| limits.allows_supersampling(size))
-    }
-
-    fn choose_output(&mut self, settings: Settings) -> Option<OutputMode> {
-        let renderer = self.renderer.as_ref()?;
-        let limits = renderer.limits();
-        let quality = effective_quality(settings);
-        if quality == QualityPreset::Ultra && self.fits_supersampling() {
-            let timer = renderer.timer();
-            let load = self.load();
-            self.supersampling
-                .observe(load, timer.readings(), timer.last_ms());
-        } else if quality == QualityPreset::Ultra {
-            self.supersampling.stop();
-        }
-        if quality == QualityPreset::Ultra && !limits.multisampling && !self.multisampling_reported
-        {
-            self.multisampling_reported = true;
-            let format = renderer.format();
-            self.events.push(format!(
-                "ultra: no 4x multisampling on {format:?}, one sample per pixel"
-            ));
-        }
-        let mode = output_mode(quality, limits, self.supersampling.is_on());
-        self.output = Some(mode);
-        Some(mode)
+    fn limits(&self) -> Option<OutputLimits> {
+        self.renderer.as_ref().map(Renderer::limits)
     }
 
     fn report_missing(&mut self, missing: Vec<ModelId>) {
@@ -318,7 +304,7 @@ impl Display {
         &mut self,
         encoded: &mut EncodedFrame,
         scene: &Scene,
-        (display, mode, filter): (DisplayMode, OutputMode, FilterMode),
+        (screens, mode, filter): ((DisplayMode, PictureFormat), OutputMode, FilterMode),
         window: Window,
         overlay: &[OverlayQuad],
     ) -> Option<FrameStats> {
@@ -332,7 +318,7 @@ impl Display {
             window,
             size: (width, height),
             scene,
-            layout: screen_layout(display, window, width, height),
+            layout: screen_layout(screens, window, (width, height)),
             mode,
             filter,
             overlay,

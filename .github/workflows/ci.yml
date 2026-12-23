@@ -119,9 +119,9 @@ jobs:
           digest=b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db
           printf '%s  %s\n' "$digest" "$tmp/binaryen.tgz" | sha256sum --check -
           tar -xzf "$tmp/binaryen.tgz" -C "$tmp" "$binaryen/bin/wasm-opt"
-          cargo build -p playdqmj1-wasm -p playdqmj1-worklet --target wasm32-unknown-unknown --release --locked
+          cargo build -p playdqmj1-wasm -p playdqmj1-worklet --target wasm32-unknown-unknown --profile web --locked
           for module in playdqmj1_wasm playdqmj1_worklet; do
-            "$tmp/$package/wasm-bindgen" --target web --out-dir "$tmp" "target/wasm32-unknown-unknown/release/$module.wasm"
+            "$tmp/$package/wasm-bindgen" --target web --out-dir "$tmp" "target/wasm32-unknown-unknown/web/$module.wasm"
           done
           check_budget() {
             local module=$1 limit=$2 size

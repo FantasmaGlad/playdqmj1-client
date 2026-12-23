@@ -4,11 +4,12 @@ use playdqmj1_engine::diagnostics::{
     DebugSnapshot, EventLog, FpsStats, Measure, ONE_PERCENT_SAMPLES, POINT_ONE_PERCENT_SAMPLES,
     Reading, Shown, Words, kilobits, mebibytes,
 };
+use playdqmj1_engine::{FrameRate, Scale};
 
 use crate::figures::Hundredths;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{MUTED, PANEL, TEXT};
-use crate::text_flow::TextFlow;
+use crate::text_flow::{TextFlow, wrapped};
 
 pub const MARGIN: i32 = 6;
 const LOG_LINES: usize = 6;
@@ -26,22 +27,72 @@ pub fn draw_panel(
     let space = (count(width, advance), count(height, line_height));
     let background = painter.quads().len();
     painter.rect(Rect::default(), PANEL);
-    let mut flow = TextFlow::new(painter, scratch, (margin, margin), space);
-    timing(&mut flow, snapshot);
-    rendering(&mut flow, snapshot);
-    content(&mut flow, snapshot);
-    audio(&mut flow, snapshot);
-    refused(&mut flow, snapshot);
-    for line in log.lines().skip(log.len().saturating_sub(LOG_LINES)) {
-        flow.line().item(MUTED, format_args!("{line}"));
-    }
+    let (columns, rows) = space;
+    let mut write = |part: Part, line: usize, room: usize| {
+        let origin = (margin, margin + pixels(line) * line_height);
+        let mut flow = TextFlow::new(painter, scratch, origin, (columns, room));
+        match part {
+            Part::Measures => measures(&mut flow, snapshot),
+            Part::Cut(lines) => cut(&mut flow, lines),
+            Part::Events => events(&mut flow, snapshot, (log, columns)),
+        }
+        flow.needed()
+    };
+    let last = write(Part::Events, 0, 0).min(rows);
+    let (needed, room) = (write(Part::Measures, 0, 0), rows - last);
+    let first = if needed <= room {
+        write(Part::Measures, 0, needed)
+    } else {
+        let kept = room.saturating_sub(1);
+        write(Part::Measures, 0, kept);
+        write(Part::Cut(needed - kept), kept, room - kept);
+        room
+    };
+    write(Part::Events, first, last);
     let panel = Rect {
         x: 0,
         y: 0,
         width,
-        height: pixels(flow.lines()) * line_height + margin * 2,
+        height: pixels(first + last) * line_height + margin * 2,
     };
     painter.place(background, panel);
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Part {
+    Measures,
+    Cut(usize),
+    Events,
+}
+
+fn measures(flow: &mut TextFlow<'_>, snapshot: &DebugSnapshot) {
+    timing(flow, snapshot);
+    rendering(flow, snapshot);
+    content(flow, snapshot);
+    audio(flow, snapshot);
+}
+
+fn cut(flow: &mut TextFlow<'_>, lines: usize) {
+    flow.line()
+        .item(TEXT, format_args!("{lines} more lines in a larger window"));
+}
+
+fn events(flow: &mut TextFlow<'_>, snapshot: &DebugSnapshot, (log, columns): (&EventLog, usize)) {
+    refused(flow, snapshot);
+    let rows = |line: &str| wrapped(line, columns).count();
+    let mut room = LOG_LINES;
+    let fitting = log.lines().rev().take_while(|line| {
+        let left = room.checked_sub(rows(line));
+        room = left.unwrap_or(0);
+        left.is_some()
+    });
+    let shown = fitting.count().max(1);
+    let first = log.len().saturating_sub(shown);
+    for line in log.lines().skip(first) {
+        for row in wrapped(line, columns).take(LOG_LINES) {
+            flow.line().item(MUTED, format_args!("{row}"));
+        }
+    }
 }
 
 fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
@@ -75,7 +126,7 @@ fn timing(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
 }
 
 fn frame_rate(flow: &mut TextFlow<'_>, fps: &FpsStats) {
-    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&fps.instant)))
+    flow.item(TEXT, format_args!("FPS {:.0}", Shown(&fps.mean)))
         .item(TEXT, format_args!("min {:.0}", fps.min));
     tail_low(flow, "1%", fps.one_percent_low, ONE_PERCENT_SAMPLES);
     tail_low(
@@ -128,13 +179,33 @@ fn rendering(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
     .item(TEXT, format_args!("refresh {}", Quantity(refresh, " Hz")))
     .item(TEXT, format_args!("skipped {}", Shown(&skipped)))
     .item(TEXT, format_args!("reconfigured {}", Shown(&reconfigured)));
+    chosen(flow, s);
+}
+
+fn chosen(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
+    let stable = s.resolution.stable.map(FrameRate::per_second);
     flow.line()
         .item(
             TEXT,
             format_args!("Display {}", Words(s.settings.display.id())),
         )
         .item(TEXT, format_args!("quality {}", s.settings.quality.id()))
+        .item(
+            TEXT,
+            format_args!(
+                "render {} ({})",
+                s.settings.resolution.id(),
+                Percent(s.resolution.scale)
+            ),
+        )
+        .item(
+            TEXT,
+            format_args!("auto target {}", time(s.resolution.target_ms)),
+        )
         .item(TEXT, format_args!("vsync {}", s.settings.vsync.id()))
+        .item(TEXT, format_args!("limit {}", s.settings.limit.id()))
+        .item(TEXT, format_args!("stable {}", Shown(&stable)))
+        .item(TEXT, format_args!("format {}", s.settings.format.id()))
         .item(TEXT, format_args!("filter {}", s.texture_filter));
 }
 
@@ -235,6 +306,17 @@ fn refused(flow: &mut TextFlow<'_>, s: &DebugSnapshot) {
             .item(TEXT, format_args!("missing waves {}", audio.missing_waves))
             .item(TEXT, format_args!("lost notes {}", audio.lost_notes))
             .item(TEXT, format_args!("stolen voices {}", audio.stolen_voices));
+    }
+}
+
+struct Percent(Measure<Scale>);
+
+impl fmt::Display for Percent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Ok(scale) => f.write_str(scale.label()),
+            Err(cause) => write!(f, "{}", Words(cause)),
+        }
     }
 }
 

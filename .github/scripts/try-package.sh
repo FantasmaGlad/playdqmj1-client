@@ -24,21 +24,16 @@ case "$distribution" in
   *) echo "ERROR: unknown distribution $distribution" >&2 && exit 2 ;;
 esac
 
-check_libraries() {
-  local known library
-  known=$(ldconfig -p)
-  while read -r library; do
-    grep -qF "$library " <<< "$known" || { echo "ERROR: the package does not bring $library" >&2; exit 1; }
-  done < <(grep -aoE 'lib[A-Za-z0-9_+-]+\.so\.[0-9]+' "$prefix/bin/playdqmj1" | sort -u | grep -vxF libdbus-1.so.3)
-}
-
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
   [ -s "$prefix/$file" ] || { echo "ERROR: $prefix/$file is absent" >&2; exit 1; }
 done
 "$scripts/try-client.sh" "$client" "$2" "$3"
 case "$distribution" in
   arch-arm | archive) ;;
-  *) check_libraries ;;
+  *)
+    "$scripts/check-libraries.sh" "$prefix/bin/playdqmj1"
+    "$scripts/check-window.sh" "$client" /tmp/.X11-unix
+    ;;
 esac
 "${remove[@]}"
 left=(/{etc,home,opt,root,srv,usr,var}/**/*dqmj1*)

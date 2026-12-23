@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use playdqmj1_audio::AudioCommand;
-use playdqmj1_engine::{CatalogScan, ModelCatalog, RomSource, RomStore, Session};
+use playdqmj1_engine::{CatalogScan, ModelCatalog, RomSource, RomStage, RomStore, Session};
 use playdqmj1_gfx::MAX_MODEL_TEXELS;
 
 fn rom() -> Result<Vec<u8>, String> {
@@ -83,6 +83,21 @@ fn real_eur_rom_catalog_loads_every_model_with_its_textures() -> Result<(), Stri
     assert_eq!(bound, 8_659);
     assert_eq!(most_texels, 196_608);
     assert!(most_texels < MAX_MODEL_TEXELS);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a EUR ROM in PLAYDQMJ1_ROM_EUR"]
+fn a_real_rom_is_ready_after_three_frames() -> Result<(), String> {
+    let mut session = Session::new(0);
+    let loaded = session.load_rom(Box::new(rom()?));
+    loaded.map_err(|err| err.to_string())?;
+    let mut frames = 0;
+    while session.rom_stage() != RomStage::Ready {
+        session.advance(16.0, 1.0);
+        frames += 1;
+        assert!(frames <= 3, "{:?}", session.rom_stage());
+    }
     Ok(())
 }
 

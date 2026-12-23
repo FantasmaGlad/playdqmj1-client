@@ -1,10 +1,10 @@
-use playdqmj1_gfx::{Camera, Mat4, ModelId, OverlayQuad, Vec3};
+use playdqmj1_gfx::{Camera, Joint, Mat4, ModelId, OverlayQuad, Vec3};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {
     pub model: ModelId,
     pub transform: Mat4,
-    pub pose: Option<Vec<Mat4>>,
+    pub pose: Option<Vec<Joint>>,
 }
 
 impl Instance {

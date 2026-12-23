@@ -20,6 +20,8 @@ struct Palette {
     matrices: array<mat4x4<f32>, 256>,
 }
 
+const WIDEST_EDGE: f32 = 0.75;
+
 @group(0) @binding(0)
 var<uniform> view: View;
 
@@ -34,6 +36,9 @@ var<uniform> material: Material;
 
 @group(2) @binding(0)
 var<uniform> palette: Palette;
+
+@group(2) @binding(1)
+var<uniform> normal_palette: Palette;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -71,7 +76,7 @@ fn vs_main(input: VertexIn) -> VertexOut {
     out.uv = input.uv;
     out.color = input.color;
     if input.flags.x != 0u {
-        let direction = (matrix * vec4<f32>(input.normal, 0.0)).xyz;
+        let direction = (normal_palette.matrices[input.flags.y] * vec4<f32>(input.normal, 0.0)).xyz;
         let normal = direction / max(length(direction), 0.0001);
         out.color = vec4<f32>(ds_lighting(normal), input.color.a);
     }
@@ -99,7 +104,7 @@ fn fs_opaque(input: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_opaque_covered(input: VertexOut) -> @location(0) vec4<f32> {
     let texel = textureSample(material_texture, material_sampler, input.uv);
-    let coverage = clamp((texel.a - 0.5) / max(fwidth(texel.a), 0.0001) + 0.5, 0.0, 1.0);
+    let coverage = clamp((texel.a - 0.5) / clamp(fwidth(texel.a), 0.0001, WIDEST_EDGE) + 0.5, 0.0, 1.0);
     if coverage <= 0.0 {
         discard;
     }

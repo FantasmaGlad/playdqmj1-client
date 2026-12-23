@@ -86,7 +86,13 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
     Delete "$INSTDIR\rust-standard-library.html"
     Delete "$INSTDIR\uninstall.exe"
     Delete "$SMPROGRAMS\PlayDQMJ1.lnk"
+    !insertmacro FailOnErrors "The removal"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
+    ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "UninstallString"
+    ClearErrors
+    ${If} $0 != ""
+      SetErrors
+    ${EndIf}
     !insertmacro FailOnErrors "The removal"
     RMDir "$INSTDIR"
     ClearErrors

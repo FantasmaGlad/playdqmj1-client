@@ -5,7 +5,8 @@ use playdqmj1_engine::diagnostics::{
     ModelStats, RomStats, SurfaceStats, SynthesisLoad, cause,
 };
 use playdqmj1_engine::{
-    DrawnPicture, PlatformReport, Session, SettingChange, Settings, VsyncMode, timing_id,
+    DrawnPicture, FrameRate, PlatformReport, ResolutionReport, Scale, Session, SettingChange,
+    Settings, VsyncMode, timing_id,
 };
 use playdqmj1_gfx::{
     SurfaceCounters, TimingState, backend_id, present_mode_id, select_present_mode, wgpu,
@@ -68,6 +69,12 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
             samples: 4,
             shown: (1_280, 720),
         }),
+        resolution: ResolutionReport {
+            scale: Ok(Scale::Double),
+            target_ms: Ok(16.68),
+            stable: FrameRate::new(480).ok_or(cause::OTHER_LIMIT),
+            ..ResolutionReport::default()
+        },
         draw_calls: Ok(1),
         triangles: Ok(4_096),
         overlay_triangles: Ok(640),
@@ -121,6 +128,7 @@ fn measured_snapshot(fps: Measure<FpsStats>) -> DebugSnapshot {
 }
 
 const FULL_FPS: FpsStats = FpsStats {
+    mean: Ok(48.0),
     instant: Ok(50.0),
     min: 20.0,
     one_percent_low: Some(40.0),
@@ -175,6 +183,11 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
         "\"drawn_samples\":4",
         "\"shown_width\":1280",
         "\"shown_height\":720",
+        "\"render_percent\":200",
+        "\"stable_fps\":480",
+        "\"fps_mean\":48.00",
+        "\"auto_target_ms\":16.680",
+        "\"render_resolution\":\"auto\"",
         "\"draw_calls\":1",
         "\"gpu_allocated_bytes\":3686512",
         "\"audio_underruns\":2",
@@ -210,12 +223,42 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
 }
 
 #[test]
+fn every_scale_and_every_rate_the_engine_holds_fits_the_schema() -> Result<(), String> {
+    let check = |scale, rate| {
+        let mut snapshot = measured_snapshot(Ok(FULL_FPS));
+        snapshot.resolution.scale = Ok(scale);
+        snapshot.resolution.stable = FrameRate::new(rate).ok_or(cause::OTHER_LIMIT);
+        assert_valid("debug_snapshot", &snapshot.to_json())
+    };
+    for scale in Scale::ALL {
+        check(scale, 60)?;
+    }
+    for rate in [30, 59, 9_999] {
+        check(Scale::Whole, rate)?;
+    }
+    let json = measured_snapshot(Ok(FULL_FPS)).to_json();
+    for (field, value) in [
+        ("\"stable_fps\":480", "\"stable_fps\":29"),
+        ("\"stable_fps\":480", "\"stable_fps\":10000"),
+        ("\"render_percent\":200", "\"render_percent\":125"),
+    ] {
+        assert!(json.contains(field), "{json}");
+        let wrong = json.replace(field, value);
+        assert!(assert_valid("debug_snapshot", &wrong).is_err(), "{value}");
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), String> {
     let mut snap = measured_snapshot(Err(cause::NO_FRAME));
     if let Some(gpu) = snap.platform.gpu.as_mut() {
         (gpu.gpu_ms, gpu.timing) = (None, cause::UNSUPPORTED);
     }
     snap.draw_calls = Err(cause::NO_MODEL);
+    snap.resolution.scale = Err(cause::CONSOLE_PICTURE);
+    snap.resolution.stable = Err(cause::FOLLOWS_SCREEN);
+    snap.resolution.target_ms = Err(cause::FIXED_RESOLUTION);
     snap.triangles = Err(cause::NO_MODEL);
     snap.platform.surface = None;
     if let Ok(audio) = snap.audio.as_mut() {
@@ -238,6 +281,10 @@ fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), Strin
         "\"wasm_memory_bytes\":null",
         "\"camera_target\":null",
         "{\"field\":\"gpu_ms\",\"cause\":\"unsupported\"}",
+        "{\"field\":\"stable_fps\",\"cause\":\"follows_screen\"}",
+        "\"fps_mean\":null",
+        "{\"field\":\"render_percent\",\"cause\":\"console_picture\"}",
+        "{\"field\":\"auto_target_ms\",\"cause\":\"fixed_resolution\"}",
         "{\"field\":\"cpu_ms\",\"cause\":\"not_finite\"}",
         "{\"field\":\"wasm_memory_bytes\",\"cause\":\"native_target\"}",
     ] {

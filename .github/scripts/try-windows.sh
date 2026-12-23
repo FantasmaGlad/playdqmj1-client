@@ -97,6 +97,15 @@ check_foreign_file() {
   check_installed
 }
 
+check_absent_entry() {
+  cp "$folder/uninstall.exe" "$work/uninstall.exe"
+  check_exit "the loss of the uninstall entry" 0 reg delete "$key" /f
+  check_exit "a removal without its uninstall entry" 0 "$work/uninstall.exe" /S "_?=$(native "$folder")"
+  check_removed
+  check_exit "an installation without a former entry" 0 "$setup" /S
+  check_installed
+}
+
 [ ! -e "$folder" ] || fail "$folder exists before the test"
 mkdir -p "$(dirname "$settings")"
 printf kept > "$settings"
@@ -107,6 +116,7 @@ create_client
 check_exit "an installation over the same version" 0 "$setup" /S
 check_running
 check_foreign_file
+check_absent_entry
 check_exit "a silent removal" 0 "$folder/uninstall.exe" /S
 check_removed
 rm -r "$(dirname "$settings")"

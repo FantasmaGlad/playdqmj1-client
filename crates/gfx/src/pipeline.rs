@@ -145,9 +145,9 @@ pub struct DsPipeline {
 
 impl DsPipeline {
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let view_layout = uniform_layout(device, "ds_view_layout", false);
+        let view_layout = uniform_layout(device, "ds_view_layout", &[false]);
         let material_layout = material_layout(device);
-        let palette_layout = uniform_layout(device, "ds_palette_layout", true);
+        let palette_layout = uniform_layout(device, "ds_palette_layout", &[true; 2]);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ds_shader"),
             source: wgpu::ShaderSource::Wgsl(DS_SHADER_WGSL.into()),
@@ -274,10 +274,14 @@ fn uniform_entry(binding: u32, has_dynamic_offset: bool) -> wgpu::BindGroupLayou
     }
 }
 
-fn uniform_layout(device: &wgpu::Device, label: &str, dynamic: bool) -> wgpu::BindGroupLayout {
+fn uniform_layout(device: &wgpu::Device, label: &str, dynamic: &[bool]) -> wgpu::BindGroupLayout {
+    let entries: Vec<wgpu::BindGroupLayoutEntry> = (0..)
+        .zip(dynamic)
+        .map(|(binding, dynamic)| uniform_entry(binding, *dynamic))
+        .collect();
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
-        entries: &[uniform_entry(0, dynamic)],
+        entries: &entries,
     })
 }
 
@@ -364,7 +368,7 @@ impl DsPipeline {
                     format: self.format,
                     blend: (key.phase == Phase::Blended)
                         .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: wgpu::ColorWrites::COLOR,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),

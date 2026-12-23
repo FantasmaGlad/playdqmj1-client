@@ -3,7 +3,7 @@ pub const PRESENT_SHADER_WGSL: &str = include_str!("present.wgsl");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scaling {
     Nearest,
-    Average,
+    Linear,
 }
 
 #[derive(Debug)]
@@ -11,7 +11,7 @@ pub struct PresentPipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     nearest: wgpu::Sampler,
-    average: wgpu::Sampler,
+    linear: wgpu::Sampler,
 }
 
 impl PresentPipeline {
@@ -53,7 +53,7 @@ impl PresentPipeline {
             pipeline: render_pipeline(device, &layout, format, shader),
             layout,
             nearest: sampler("present_nearest", wgpu::FilterMode::Nearest),
-            average: sampler("present_average", wgpu::FilterMode::Linear),
+            linear: sampler("present_linear", wgpu::FilterMode::Linear),
         }
     }
 
@@ -65,7 +65,7 @@ impl PresentPipeline {
     ) -> wgpu::BindGroup {
         let sampler = match scaling {
             Scaling::Nearest => &self.nearest,
-            Scaling::Average => &self.average,
+            Scaling::Linear => &self.linear,
         };
         self.bind_sampled(device, picture, sampler)
     }

@@ -30,10 +30,6 @@ impl Recovery {
         self.attempts > MAX_ATTEMPTS
     }
 
-    pub const fn attempts(&self) -> u32 {
-        self.attempts
-    }
-
     pub fn reset(&mut self) {
         *self = Self::default();
     }

@@ -13,7 +13,7 @@ use playdqmj1_core::formats::g3d::model::FX_ONE;
 use playdqmj1_core::formats::g3d::nsbmd::ModelInfo;
 
 pub use material::{AddressMode, CullMode, MaterialState, OPAQUE_ALPHA};
-pub use skeleton::{Skeleton, SkeletonBuilder};
+pub use skeleton::{Joint, Palette, Skeleton, SkeletonBuilder};
 pub use textures::{
     MaterialTexture, MaterialTextures, TextureId, TextureSource, decode_material_textures,
 };

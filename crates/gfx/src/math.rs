@@ -162,11 +162,6 @@ impl Mat4 {
         let m = self.0;
         [0, 1, 2].map(|row| m[0][row] * p[0] + m[1][row] * p[1] + m[2][row] * p[2] + m[3][row])
     }
-
-    pub fn transform_vector(self, v: [f32; 3]) -> [f32; 3] {
-        let m = self.0;
-        [0, 1, 2].map(|row| m[0][row] * v[0] + m[1][row] * v[1] + m[2][row] * v[2])
-    }
 }
 
 impl core::ops::Mul for Mat4 {

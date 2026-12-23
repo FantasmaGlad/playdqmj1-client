@@ -164,8 +164,8 @@ impl Charts {
         layout: &ChartsLayout,
     ) {
         painter.scale = layout.scale;
-        for (index, chart) in CHARTS.iter().enumerate() {
-            let area = layout.charts[index];
+        for (index, (chart, area)) in CHARTS.iter().zip(layout.charts()).enumerate() {
+            let area = *area;
             let shown = usize::try_from(area.plot.width / layout.scale).unwrap_or(0);
             let group = HISTORY_BUCKETS.div_ceil(shown.max(1));
             self.columns.clear();

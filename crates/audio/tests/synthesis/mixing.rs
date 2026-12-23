@@ -32,6 +32,11 @@ pub fn channel(pcm: &[f32], side: usize) -> Vec<f32> {
     pcm.iter().skip(side).step_by(2).copied().collect()
 }
 
+pub fn peak(samples: &[f32]) -> f32 {
+    let levels = samples.iter().map(|level| level.abs());
+    levels.fold(0.0, f32::max)
+}
+
 fn rising_edges(samples: &[f32]) -> usize {
     samples
         .windows(2)
@@ -331,9 +336,15 @@ fn the_sound_does_not_depend_on_the_block_size() {
                 }
                 _ => {}
             }
-            pcm.extend(render(&mut player, frames).iter().map(|s| s.to_bits()));
+            pcm.extend(render(&mut player, frames));
         }
-        pcm
+        for side in 0..2 {
+            for part in [2_048..8_192, 10_240..16_384] {
+                let loudest = peak(&channel(&pcm, side)[part]);
+                assert!(loudest > 0.05, "{first:?} {second:?} {side}: {loudest}");
+            }
+        }
+        pcm.into_iter().map(f32::to_bits).collect()
     };
     for first in QUALITIES {
         for second in QUALITIES {

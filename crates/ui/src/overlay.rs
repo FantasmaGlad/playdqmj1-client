@@ -11,7 +11,8 @@ use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
 use crate::home::{self, HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuView};
-use crate::menu_layout::MenuLayout;
+use crate::menu_layout::{LEAST_TARGET, MenuLayout};
+use crate::menu_pointer::MenuTarget;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{PANEL, TEXT};
 use crate::panel_grid::{PanelGrid, ROWS_PER_SCALE};
@@ -20,22 +21,25 @@ pub const REFRESH_MS: f32 = 200.0;
 pub const BANNER_MS: f32 = 5_000.0;
 const CHART_STEP_BUCKETS: u64 = 2;
 const SCALE_WIDTH: u32 = 500;
+const LARGEST_DPI_SCALE: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy)]
 struct SurfaceLayout {
     size: (u32, u32),
+    target: i32,
     charts: ChartsLayout,
     menu: MenuLayout,
     home: PanelGrid,
 }
 
 impl SurfaceLayout {
-    fn for_surface(size: (u32, u32)) -> Self {
+    fn for_surface(size: (u32, u32), target: i32) -> Self {
         let scale = (size.1 / ROWS_PER_SCALE).min(size.0 / SCALE_WIDTH);
         Self {
             size,
+            target,
             charts: ChartsLayout::for_surface(size, pixels(scale).max(1)),
-            menu: MenuLayout::for_surface(size),
+            menu: MenuLayout::with_targets(size, target),
             home: home::layout(size),
         }
     }
@@ -46,7 +50,9 @@ pub struct OverlayState<'a> {
     pub flags: DebugFlags,
     pub menu: &'a EscMenu,
     pub host: HomeHost,
+    pub takes_drops: bool,
     pub size: (u32, u32),
+    pub dpi_scale: f32,
     pub elapsed_ms: f32,
 }
 
@@ -112,12 +118,13 @@ impl Overlay {
         if !open {
             forget_platform(session);
         }
-        if !open && !banner && !home {
+        let is_empty = state.size.0 == 0 || state.size.1 == 0;
+        if is_empty || !(open || banner || home) {
             self.painter.truncate(0);
             self.stale = true;
             return;
         }
-        let layout = self.layout_for(state.size);
+        let layout = self.layout_for(state.size, state.dpi_scale);
         self.since_refresh_ms += state.elapsed_ms;
         let refresh = self.stale || self.since_refresh_ms >= REFRESH_MS;
         let graphs = state.flags.visible && state.flags.show_graphs;
@@ -126,7 +133,7 @@ impl Overlay {
             self.since_refresh_ms = 0.0;
             self.painter.truncate(0);
             if home {
-                HomeView::of(session).draw(&mut self.painter, &layout.home);
+                HomeView::of(session, state.takes_drops).draw(&mut self.painter, &layout.home);
             }
             if banner {
                 self.draw_banner(session, &layout);
@@ -169,6 +176,8 @@ impl Overlay {
             settings: *session.settings(),
             costs: &session.costs,
             periods: &session.periods,
+            resolution: &session.resolution,
+            rate: session.frame_times.mean_rate(),
             picture: session.drawn_picture().ok(),
             unlocked_gap: self.unlocked_gap,
             rom: session.rom_title(),
@@ -249,11 +258,27 @@ impl Overlay {
         }
     }
 
-    fn layout_for(&mut self, size: (u32, u32)) -> SurfaceLayout {
+    pub fn menu_target(&self, session: &Session, menu: &EscMenu) -> Option<MenuTarget> {
+        let layout = self.menu_layout().filter(|_| menu.open)?;
+        let (target, _) = menu.aimed(self.menu_view(session), layout)?;
+        Some(target)
+    }
+
+    pub fn menu_layout(&self) -> Option<&MenuLayout> {
+        self.layout.as_ref().map(|layout| &layout.menu)
+    }
+
+    fn layout_for(&mut self, size: (u32, u32), dpi_scale: f32) -> SurfaceLayout {
+        let scale = if dpi_scale.is_finite() {
+            dpi_scale.clamp(1.0, LARGEST_DPI_SCALE)
+        } else {
+            1.0
+        };
+        let target = (LEAST_TARGET as f32 * scale).ceil() as i32;
         match self.layout {
-            Some(layout) if layout.size == size => layout,
+            Some(layout) if (layout.size, layout.target) == (size, target) => layout,
             _ => {
-                let layout = SurfaceLayout::for_surface(size);
+                let layout = SurfaceLayout::for_surface(size, target);
                 self.layout = Some(layout);
                 self.stale = true;
                 layout

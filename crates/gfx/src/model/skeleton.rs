@@ -11,26 +11,82 @@ pub fn fx(value: i32) -> f32 {
     value as f32 / FX
 }
 
-pub fn node_matrix(node: &Node<'_>) -> Mat4 {
-    let r = node.rotation.map(|v| f32::from(v) / FX);
-    let s = node.scale.map(fx);
-    let t = node.translation.map(fx);
-    Mat4([
-        [r[0] * s[0], r[3] * s[0], r[6] * s[0], 0.0],
-        [r[1] * s[1], r[4] * s[1], r[7] * s[1], 0.0],
-        [r[2] * s[2], r[5] * s[2], r[8] * s[2], 0.0],
-        [t[0], t[1], t[2], 1.0],
-    ])
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Joint {
+    pub position: Mat4,
+    pub normal: Mat4,
 }
 
-pub fn inverse_bind_matrix(bind: &InverseBind) -> Mat4 {
-    let v = bind.position.map(fx);
-    Mat4([
-        [v[0], v[1], v[2], 0.0],
-        [v[3], v[4], v[5], 0.0],
-        [v[6], v[7], v[8], 0.0],
-        [v[9], v[10], v[11], 1.0],
-    ])
+impl Joint {
+    pub const IDENTITY: Self = Self {
+        position: Mat4::IDENTITY,
+        normal: Mat4::IDENTITY,
+    };
+
+    fn then(self, next: Self) -> Self {
+        Self {
+            position: self.position * next.position,
+            normal: self.normal * next.normal,
+        }
+    }
+
+    fn scaled(self, [x, y, z]: [f32; 3]) -> Self {
+        Self {
+            position: self.position * Mat4::axis_scale(x, y, z),
+            ..self
+        }
+    }
+
+    pub fn of_node(node: &Node<'_>) -> Self {
+        let r = node.rotation.map(|v| f32::from(v) / FX);
+        let t = node.translation.map(fx);
+        let turned = Mat4([
+            [r[0], r[3], r[6], 0.0],
+            [r[1], r[4], r[7], 0.0],
+            [r[2], r[5], r[8], 0.0],
+            [t[0], t[1], t[2], 1.0],
+        ]);
+        Self {
+            position: turned,
+            normal: turned,
+        }
+        .scaled(node.scale.map(fx))
+    }
+
+    pub fn of_bind(bind: &InverseBind) -> Self {
+        let columns = |v: [f32; 9], [x, y, z]: [f32; 3]| {
+            Mat4([
+                [v[0], v[1], v[2], 0.0],
+                [v[3], v[4], v[5], 0.0],
+                [v[6], v[7], v[8], 0.0],
+                [x, y, z, 1.0],
+            ])
+        };
+        let p = bind.position.map(fx);
+        let turned = [p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]];
+        Self {
+            position: columns(turned, [p[9], p[10], p[11]]),
+            normal: columns(bind.normal.map(fx), [0.0; 3]),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Palette {
+    pub positions: Vec<Mat4>,
+    pub normals: Vec<Mat4>,
+}
+
+impl Palette {
+    pub fn clear(&mut self) {
+        self.positions.clear();
+        self.normals.clear();
+    }
+
+    fn push(&mut self, joint: Joint) {
+        self.positions.push(joint.position);
+        self.normals.push(joint.normal);
+    }
 }
 
 const fn address(slot: u8) -> usize {
@@ -40,7 +96,7 @@ const fn address(slot: u8) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct WeightedBone {
     slot: usize,
-    inverse_bind: Mat4,
+    inverse_bind: Joint,
     weight: f32,
 }
 
@@ -125,7 +181,7 @@ fn useful(mut steps: Vec<Step>) -> Vec<Step> {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Skeleton {
-    rest: Vec<Mat4>,
+    rest: Vec<Joint>,
     steps: Vec<Step>,
     matrices: usize,
 }
@@ -139,30 +195,37 @@ impl Skeleton {
         self.steps.iter().map(Step::operations).sum()
     }
 
-    pub fn palette(&self, nodes: &[Mat4], root: Mat4, out: &mut Vec<Mat4>) {
-        let mut stack = [Mat4::IDENTITY; MATRIX_STACK_SLOTS];
-        let mut current = Mat4::IDENTITY;
-        let mut shape = Mat4::IDENTITY;
+    pub fn palette(&self, nodes: &[Joint], root: Mat4, out: &mut Palette) {
+        let mut stack = [Joint::IDENTITY; MATRIX_STACK_SLOTS];
+        let mut current = Joint::IDENTITY;
+        let mut shape = Joint::IDENTITY;
+        let root = Joint {
+            position: root,
+            normal: root,
+        };
         for step in &self.steps {
             match step {
                 Step::Load(slot) => current = stack[*slot],
                 Step::Store(slot) => stack[*slot] = current,
                 Step::Node(node) => {
                     let local = nodes.get(*node).unwrap_or(&self.rest[*node]);
-                    current = current * *local;
+                    current = current.then(*local);
                 }
                 Step::Blend(bones) => {
-                    current = Mat4::weighted_sum(
-                        bones
-                            .iter()
-                            .map(|bone| (stack[bone.slot] * bone.inverse_bind, bone.weight)),
-                    );
+                    let bones = || {
+                        let bones = bones.iter();
+                        bones.map(|bone| (stack[bone.slot].then(bone.inverse_bind), bone.weight))
+                    };
+                    current = Joint {
+                        position: Mat4::weighted_sum(bones().map(|(j, w)| (j.position, w))),
+                        normal: Mat4::weighted_sum(bones().map(|(j, w)| (j.normal, w))),
+                    };
                 }
-                Step::Scale([x, y, z]) => current = current * Mat4::axis_scale(*x, *y, *z),
+                Step::Scale(factors) => current = current.scaled(*factors),
                 Step::BeginShape => shape = current,
                 Step::ShapeLoad(slot) => shape = stack[*slot],
-                Step::ShapeScale([x, y, z]) => shape = shape * Mat4::axis_scale(*x, *y, *z),
-                Step::Emit => out.push(root * shape),
+                Step::ShapeScale(factors) => shape = shape.scaled(*factors),
+                Step::Emit => out.push(root.then(shape)),
             }
         }
     }
@@ -177,7 +240,7 @@ struct Origin {
 #[derive(Debug)]
 pub struct SkeletonBuilder {
     skeleton: Skeleton,
-    inverse_binds: Vec<Mat4>,
+    inverse_binds: Vec<Joint>,
     emitted: Vec<(Origin, u8)>,
     current_slot: Option<usize>,
     origin: Option<Origin>,
@@ -185,7 +248,7 @@ pub struct SkeletonBuilder {
 }
 
 impl SkeletonBuilder {
-    pub fn new(rest: Vec<Mat4>, inverse_binds: Vec<Mat4>) -> Self {
+    pub fn new(rest: Vec<Joint>, inverse_binds: Vec<Joint>) -> Self {
         Self {
             skeleton: Skeleton {
                 rest,

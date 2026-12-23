@@ -7,7 +7,7 @@ use super::material::{MaterialState, OPAQUE_ALPHA, expand5};
 use super::primitive::PrimitiveAssembler;
 use crate::math::Mat4;
 
-use super::skeleton::{SkeletonBuilder, fx, inverse_bind_matrix, node_matrix};
+use super::skeleton::{Joint, Palette, SkeletonBuilder, fx};
 use super::{
     Bounds, Draw, FARTHEST_POSITION, MAX_MODEL_COMMANDS, MAX_MODEL_VERTICES, MeshError, ModelMesh,
     Vertex,
@@ -39,11 +39,8 @@ pub fn run(info: &ModelInfo<'_>) -> Result<ModelMesh, MeshError> {
         materials: MaterialState::collect(&info.materials()?),
         pos_scale: fx(info.pos_scale()?),
         skeleton: SkeletonBuilder::new(
-            info.nodes()?.iter().map(node_matrix).collect(),
-            info.inverse_binds()?
-                .iter()
-                .map(inverse_bind_matrix)
-                .collect(),
+            info.nodes()?.iter().map(Joint::of_node).collect(),
+            info.inverse_binds()?.iter().map(Joint::of_bind).collect(),
         ),
         material: None,
         vertices: Vec::new(),
@@ -299,11 +296,11 @@ impl ShapeState {
 }
 
 fn drawn_bounds(mesh: &ModelMesh) -> Result<Option<Bounds>, MeshError> {
-    let mut palette = Vec::with_capacity(mesh.skeleton.matrix_count());
+    let mut palette = Palette::default();
     mesh.skeleton.palette(&[], Mat4::IDENTITY, &mut palette);
     let drawn = mesh.draws.iter().filter(|draw| mesh.is_drawn(draw));
-    match bounds_of(mesh, &palette, drawn)? {
-        None => bounds_of(mesh, &palette, mesh.draws.iter()),
+    match bounds_of(mesh, &palette.positions, drawn)? {
+        None => bounds_of(mesh, &palette.positions, mesh.draws.iter()),
         bounds => Ok(bounds),
     }
 }
@@ -336,4 +333,142 @@ fn bounds_of<'a>(
         }
     }
     Ok(Some(bounds))
+}
+
+#[cfg(test)]
+mod tests {
+    use playdqmj1_core::formats::g3d::gx::Primitive;
+
+    use super::*;
+    use crate::model::{AddressMode, CullMode, Joint, Palette};
+
+    fn material(alpha: u8) -> MaterialState {
+        MaterialState {
+            name: String::from("material"),
+            texture: None,
+            palette: None,
+            width: 32,
+            height: 64,
+            address_s: AddressMode::Clamp,
+            address_t: AddressMode::Clamp,
+            cull: CullMode::None,
+            alpha,
+            lights: 0,
+            fog: false,
+            diffuse: [1, 2, 3],
+            ambient: [0; 3],
+            specular: [0; 3],
+            emission: [0; 3],
+            diffuse_is_vertex_color: true,
+        }
+    }
+
+    #[test]
+    fn each_command_of_a_shape_sets_its_own_part_of_a_vertex() -> Result<(), MeshError> {
+        let material = material(16);
+        let mut skeleton = SkeletonBuilder::new(vec![Joint::IDENTITY], Vec::new());
+        skeleton.begin_shape();
+        let mut shape = ShapeState::new(Some(&material));
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        let one = 4_096i16;
+        let scale = [2, 3, 5].map(|v| (v * i32::from(one)).to_le_bytes());
+        for command in [
+            GxCommand::Begin(Primitive::Triangles),
+            GxCommand::Vertex {
+                x: one,
+                y: 2 * one,
+                z: -3 * one,
+            },
+            GxCommand::Normal {
+                x: 256,
+                y: -128,
+                z: 64,
+            },
+            GxCommand::TexCoord { s: 256, t: -512 },
+            GxCommand::VertexXy {
+                x: 4 * one,
+                y: 5 * one,
+            },
+            GxCommand::Color { r: 31, g: 0, b: 16 },
+            GxCommand::VertexXz {
+                x: 6 * one,
+                z: 7 * one,
+            },
+            GxCommand::Other {
+                opcode: GX_MTX_SCALE,
+                params: scale.as_flattened(),
+            },
+            GxCommand::VertexYz {
+                y: -one,
+                z: one / 2,
+            },
+            GxCommand::VertexDiff {
+                x: one / 8,
+                y: one / 4,
+                z: -one / 2,
+            },
+        ] {
+            shape.apply(command, &mut skeleton, &mut vertices, &mut indices)?;
+        }
+        let (tilted, alpha) = ([0.5, -0.25, 0.125], 132);
+        let plain = |position, normal, uv, lit, matrix| Vertex {
+            position,
+            normal,
+            uv,
+            color: [8, 16, 24, alpha],
+            flags: [u8::from(lit), matrix, 0, 0],
+        };
+        let painted = |position, matrix| Vertex {
+            color: [255, 0, 132, alpha],
+            ..plain(position, tilted, [0.5, -0.5], false, matrix)
+        };
+        let expected = [
+            plain([1.0, 2.0, -3.0], [0.0, 1.0, 0.0], [0.0; 2], false, 0),
+            plain([4.0, 5.0, -3.0], tilted, [0.5, -0.5], true, 0),
+            painted([6.0, 5.0, 7.0], 0),
+            painted([6.0, -1.0, 0.5], 1),
+            painted([6.125, -0.75, 0.0], 1),
+        ];
+        assert_eq!(vertices, expected);
+        let mut palette = Palette::default();
+        skeleton
+            .finish()?
+            .palette(&[], Mat4::IDENTITY, &mut palette);
+        let scaled = Mat4::axis_scale(2.0, 3.0, 5.0);
+        assert_eq!(palette.positions, [Mat4::IDENTITY, scaled]);
+        assert_eq!(palette.normals, [Mat4::IDENTITY; 2]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hidden_shape_does_not_move_the_camera_away() -> Result<(), MeshError> {
+        let mut skeleton = SkeletonBuilder::new(vec![Joint::IDENTITY], Vec::new());
+        skeleton.begin_shape();
+        skeleton.shape_matrix()?;
+        let at = |x: f32| Vertex {
+            position: [x, 0.0, 0.0],
+            normal: [0.0; 3],
+            uv: [0.0; 2],
+            color: [255; 4],
+            flags: [0; 4],
+        };
+        let draw = |material, indices| Draw {
+            material: Some(material),
+            indices,
+        };
+        let mut mesh = ModelMesh {
+            vertices: vec![at(1.0), at(100.0)],
+            indices: vec![0, 1],
+            draws: vec![draw(0, 0..1), draw(1, 1..2)],
+            materials: vec![material(31), material(0)],
+            bounds: None,
+            skeleton: skeleton.finish()?,
+            ignored_commands: 0,
+        };
+        let far = |mesh: &ModelMesh| drawn_bounds(mesh).map(|b| b.map(|b| b.max[0]));
+        assert_eq!(far(&mesh)?, Some(1.0));
+        mesh.materials[0].alpha = 0;
+        assert_eq!(far(&mesh)?, Some(100.0));
+        Ok(())
+    }
 }

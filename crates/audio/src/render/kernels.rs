@@ -64,6 +64,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_kernel_reads_past_the_samples_that_guard_a_wave() {
+        let kernels = Kernels::new();
+        for class in 0..CLASSES {
+            let taps = kernels.class(class).taps();
+            assert!((SHORTEST..=TAIL).contains(&taps), "{class}: {taps}");
+        }
+    }
+
+    #[test]
     fn a_pitch_that_wavers_around_a_limit_keeps_its_kernel() {
         let limit = fastest_step(0);
         assert_eq!(class_for(limit, 0), 0);

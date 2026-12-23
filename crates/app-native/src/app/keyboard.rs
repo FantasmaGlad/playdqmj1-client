@@ -1,9 +1,8 @@
-use playdqmj1_engine::KeyPress;
 use playdqmj1_ui::UiEvent;
 use winit::event::{ElementState, KeyEvent};
 
 use super::NativeApp;
-use crate::keys::map_key;
+use crate::keys::{map_key, press_of};
 use crate::window::{is_fullscreen_key, toggle_fullscreen};
 
 impl NativeApp {
@@ -25,11 +24,8 @@ impl NativeApp {
         if self.modifiers.alt_key() {
             return;
         }
-        let event = self.frontend.key_down(KeyPress {
-            key,
-            repeat: event.repeat,
-            command: self.modifiers.control_key() || self.modifiers.super_key(),
-        });
+        let press = press_of(key, event.repeat, self.modifiers);
+        let event = self.frontend.key_down(press);
         self.act(event);
     }
 

@@ -146,6 +146,7 @@ fn report_words_carry_wide_counters_and_the_volume() {
     render(&mut player, 1_024);
     let mut report = player.report();
     report.master_volume = MasterVolume::from_step(7);
+    report.applied_commands = 14;
     if let Some(metrics) = report.metrics.as_mut() {
         metrics.frames_rendered = (3 << 32) | 5;
         metrics.source_bits = u64::MAX;
@@ -155,9 +156,13 @@ fn report_words_carry_wide_counters_and_the_volume() {
         metrics.sequence_players = 0x8000_0009;
         assert_eq!(metrics.stream_players, 0);
         metrics.stream_players = 13;
+        metrics.sequence_priorities = core::array::from_fn(|player| player as u8);
+        metrics.stream_priorities = [40, 41, 42, 43];
     }
     let words = report.to_words();
-    assert_eq!(words[25..], [11, 12, 0x8000_0009, 13]);
+    assert_eq!(words[25..30], [11, 12, 0x8000_0009, 13, 14]);
+    assert_eq!((words[30], words[37]), (0x0302_0100, 0x1F1E_1D1C));
+    assert_eq!(words[38..], [0x2B2A_2928]);
     assert_eq!(PlayerReport::from_words(&words), Some(report));
     let mut invalid = words;
     invalid[15] = 21;

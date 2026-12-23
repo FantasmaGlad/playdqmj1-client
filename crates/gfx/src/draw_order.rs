@@ -96,3 +96,65 @@ fn gpu_draw(mesh: &ModelMesh, draw: &Draw, phase: Phase, material: usize) -> Gpu
         indices: draw.indices.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AddressMode, MaterialState, Skeleton};
+
+    const fn material(address_t: AddressMode, alpha: u8, cull: CullMode) -> MaterialState {
+        MaterialState {
+            name: String::new(),
+            texture: None,
+            palette: None,
+            width: 8,
+            height: 8,
+            address_s: AddressMode::Clamp,
+            address_t,
+            cull,
+            alpha,
+            lights: 0,
+            fog: false,
+            diffuse: [0; 3],
+            ambient: [0; 3],
+            specular: [0; 3],
+            emission: [0; 3],
+            diffuse_is_vertex_color: false,
+        }
+    }
+
+    fn sorted(materials: Vec<MaterialState>) -> SortedDraws {
+        let draws = (0..).zip(&materials).map(|(index, _)| Draw {
+            material: Some(index),
+            indices: u32::from(index) * 3..u32::from(index) * 3 + 3,
+        });
+        let mesh = ModelMesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            draws: draws.collect(),
+            materials,
+            bounds: None,
+            skeleton: Skeleton::default(),
+            ignored_commands: 0,
+        };
+        SortedDraws::new(&mesh, &[])
+    }
+
+    #[test]
+    fn materials_share_a_group_only_when_they_repeat_alike() {
+        let [clamp, repeat] = [AddressMode::Clamp, AddressMode::Repeat]
+            .map(|mode| material(mode, OPAQUE_ALPHA, CullMode::None));
+        let draws = sorted(vec![clamp.clone(), repeat, clamp]).opaque;
+        let used: Vec<usize> = draws.iter().map(|draw| draw.material).collect();
+        assert_eq!(used, [0, 0, 1]);
+    }
+
+    #[test]
+    fn what_shines_through_keeps_the_order_of_the_model() {
+        let materials = [CullMode::Front, CullMode::None, CullMode::Back]
+            .map(|cull| material(AddressMode::Clamp, 16, cull));
+        let draws = sorted(materials.to_vec()).translucent;
+        let first: Vec<u32> = draws.iter().map(|draw| draw.indices.start).collect();
+        assert_eq!(first, [0, 3, 6]);
+    }
+}

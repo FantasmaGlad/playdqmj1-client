@@ -69,6 +69,7 @@ impl Game {
             volume: number(words)?,
             voices: number(words)?,
             voice_priority: number(words)?,
+            ..Place::default()
         };
         let sequence = self.piece.sequence(words, place)?;
         self.piece.bench.request(&mut self.control, sequence);

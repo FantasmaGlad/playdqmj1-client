@@ -35,12 +35,8 @@ impl<'a> TextFlow<'a> {
         }
     }
 
-    pub const fn lines(&self) -> usize {
-        if self.lines < self.max_lines {
-            self.lines
-        } else {
-            self.max_lines
-        }
+    pub const fn needed(&self) -> usize {
+        self.lines
     }
 
     pub const fn line(&mut self) -> &mut Self {
@@ -86,6 +82,7 @@ pub fn first_line(text: &str, columns: usize) -> &str {
 
 pub fn wrapped(text: &str, columns: usize) -> impl Iterator<Item = &str> {
     let mut rest = text.trim();
+    let columns = columns.max(1);
     core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;

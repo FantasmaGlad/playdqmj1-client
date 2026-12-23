@@ -12,6 +12,7 @@ pub struct AudioPlayer {
     synth: Synth,
     volume: VolumeRamp,
     started: bool,
+    applied: u32,
     refused: u32,
 }
 
@@ -22,6 +23,7 @@ impl AudioPlayer {
             volume: VolumeRamp::new(synth.sample_rate()),
             synth,
             started: false,
+            applied: 0,
             refused: 0,
         }
     }
@@ -31,6 +33,7 @@ impl AudioPlayer {
     }
 
     pub fn apply(&mut self, command: AudioCommand) -> Option<Arc<PreparedSequence>> {
+        self.applied = self.applied.wrapping_add(1);
         if !command.is_in_range() {
             self.refused = self.refused.saturating_add(1);
             return None;
@@ -90,6 +93,7 @@ impl AudioPlayer {
         PlayerReport {
             metrics: Some(self.synth.metrics()),
             master_volume: Some(self.volume.volume()),
+            applied_commands: self.applied,
             rejected_commands: self.refused.saturating_add(self.synth.halted_sequences()),
             output: OutputReport::default(),
         }

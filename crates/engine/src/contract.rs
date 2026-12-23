@@ -5,7 +5,7 @@ pub fn settings_json(settings: &Settings) -> String {
     SettingKind::ALL
         .into_iter()
         .fold(JsonObject::new(), |json, kind| {
-            json.string(kind.id(), settings.value_id(kind))
+            json.string(kind.id(), &settings.value_id(kind).to_string())
         })
         .finish()
 }
@@ -14,7 +14,7 @@ pub fn setting_changed_json(change: SettingChange) -> String {
     JsonObject::new()
         .string("event", "setting_changed")
         .string("setting", change.kind().id())
-        .string("value", change.value_id())
+        .string("value", &change.value_id().to_string())
         .finish()
 }
 
