@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use playdqmj1_engine::{DisplayState, VsyncMode};
+use playdqmj1_engine::VsyncMode;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use super::NativeApp;
@@ -9,7 +9,6 @@ use crate::window::is_wayland;
 
 const COARSE_WAIT: Duration = Duration::from_millis(2);
 const WAKE_MARGIN: Duration = Duration::from_micros(200);
-const NO_PICTURE: &str = "the graphics device was lost and did not come back";
 
 fn wait_until(instant: Instant) {
     let left = instant.saturating_duration_since(Instant::now());
@@ -18,13 +17,6 @@ fn wait_until(instant: Instant) {
     }
     while Instant::now() < instant {
         core::hint::spin_loop();
-    }
-}
-
-const fn end_of_picture(state: DisplayState) -> Option<&'static str> {
-    match state {
-        DisplayState::NeedsSurface | DisplayState::DeviceAbandoned => Some(NO_PICTURE),
-        DisplayState::Ready | DisplayState::DeviceRecovering => None,
     }
 }
 
@@ -65,9 +57,9 @@ impl NativeApp {
     }
 
     pub(super) fn stop_without_picture(&mut self, event_loop: &ActiveEventLoop) {
-        let state = self.windows.as_ref().map(|windows| windows.display.state());
-        if let Some(failure) = state.and_then(end_of_picture) {
-            self.failed = Some(failure.to_owned());
+        let windows = self.windows.as_ref();
+        if let Some(cause) = windows.and_then(|windows| windows.display.failure()) {
+            self.failed = Some(format!("the picture did not come back, {cause}"));
             event_loop.exit();
         }
     }
@@ -98,23 +90,6 @@ impl NativeApp {
         });
         if next == Next::Draw {
             self.draw_frame();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_picture_that_does_not_come_back_stops_the_client() {
-        for (state, expected) in [
-            (DisplayState::Ready, None),
-            (DisplayState::DeviceRecovering, None),
-            (DisplayState::NeedsSurface, Some(NO_PICTURE)),
-            (DisplayState::DeviceAbandoned, Some(NO_PICTURE)),
-        ] {
-            assert_eq!(end_of_picture(state), expected, "{state:?}");
         }
     }
 }

@@ -59,6 +59,8 @@ fn a_device_that_dies_after_each_image_is_abandoned() -> Result<(), String> {
     });
     assert!((26_000.0..32_000.0).contains(&elapsed_ms), "{elapsed_ms}");
     assert_eq!(screen.openings.get(), 13);
+    let last = display.take_events().pop();
+    assert_eq!(last.as_deref(), Some("gpu device: lost, abandoned"));
     for _ in 0..100 {
         frame(&mut display, &session);
     }
@@ -138,6 +140,88 @@ fn a_main_window_without_a_surface_is_not_ready() -> Result<(), String> {
         assert_eq!(display.window_state(Window::Main), WindowState::Abandoned);
         assert_eq!(display.state(), end);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn five_seconds_count_the_whole_time_of_images_acquired_in_two_steps() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (64, 48))?;
+    let session = Session::new(0);
+    for loss in 1..=20 {
+        for _ in 0..310 {
+            display.acquire(1.0);
+            display.acquire(15.6);
+            draw(&mut display, &session);
+        }
+        display.lose_device("the test");
+        display.acquire(0.0);
+        assert_ne!(display.state(), DisplayState::DeviceAbandoned, "{loss}");
+        wait_ready(&mut display, &session);
+    }
+    assert_eq!(display.failure(), None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_surface_lost_after_each_image_is_abandoned_with_its_cause() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = display(&screen, (64, 48))?;
+    let session = Session::new(0);
+    for _ in 0..LONGEST_FRAMES {
+        display.acquire(FRAME_MS);
+        if draw(&mut display, &session).overlay_triangles.is_some() {
+            screen.faults.borrow_mut().push_back(Fault::Lost);
+        }
+    }
+    assert_eq!(display.state(), DisplayState::DeviceAbandoned);
+    assert_eq!(screen.openings.get(), 13);
+    assert_eq!(display.failure(), Some("main window: surface lost"));
+    let last = display.take_events().pop();
+    assert_eq!(
+        last.as_deref(),
+        Some("main window: surface lost, abandoned")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_replaceable_surface_keeps_its_own_limit_after_steady_images() -> Result<(), String> {
+    let screen = Rc::new(Screen::default());
+    let mut display = replaceable(&screen)?;
+    let session = Session::new(0);
+    for _ in 0..400 {
+        frame(&mut display, &session);
+    }
+    let elapsed_ms = lose_after_each_image(&mut display, &session, |state| {
+        state == DisplayState::NeedsSurface
+    });
+    assert!((1_500.0..3_000.0).contains(&elapsed_ms), "{elapsed_ms}");
+    assert_eq!(display.failure(), Some("gpu device: lost"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn another_surface_starts_with_all_its_attempts() -> Result<(), String> {
+    let (first, second) = (Rc::new(Screen::default()), Rc::new(Screen::default()));
+    let mut display = replaceable(&first)?;
+    let session = Session::new(0);
+    first.faults.borrow_mut().push_back(Fault::Lost);
+    first.refused_openings.set(u32::MAX);
+    for _ in 0..LONGEST_FRAMES {
+        frame(&mut display, &session);
+    }
+    assert_eq!(display.state(), DisplayState::NeedsSurface);
+    display.replace_main(source(&second));
+    wait_ready(&mut display, &session);
+    second.faults.borrow_mut().push_back(Fault::Lost);
+    display.acquire(FRAME_MS);
+    assert_eq!(display.state(), DisplayState::DeviceRecovering);
+    wait_ready(&mut display, &session);
     Ok(())
 }
 

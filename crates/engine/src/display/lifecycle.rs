@@ -48,6 +48,16 @@ impl Display {
             .push(String::from("main window: surface replaced"));
     }
 
+    pub fn failure(&self) -> Option<&str> {
+        match self.state() {
+            DisplayState::Ready | DisplayState::DeviceRecovering => None,
+            DisplayState::NeedsSurface | DisplayState::DeviceAbandoned => match self.renderer {
+                Some(_) => self.main.failure(),
+                None => Some(&self.device_failure),
+            },
+        }
+    }
+
     fn drop_device(&mut self) {
         self.close_device();
         self.fail_device("lost");
@@ -84,10 +94,11 @@ impl Display {
         self.device.fail();
         let next = match self.state() {
             DisplayState::NeedsSurface => "waiting for another surface",
-            DisplayState::DeviceAbandoned => "abandoned until a window is resized or restored",
+            DisplayState::DeviceAbandoned => "abandoned",
             DisplayState::Ready | DisplayState::DeviceRecovering => "retrying",
         };
-        self.events.push(format!("gpu device: {cause}, {next}"));
+        self.device_failure = format!("gpu device: {cause}");
+        self.events.push(format!("{}, {next}", self.device_failure));
     }
 
     fn install(&mut self, opened: OpenedDevice) -> Result<(), DisplayError> {

@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Waker};
 use playdqmj1_engine::{
     Display, DisplayConfig, DisplayMode, FrameLimit, FrameRate, Key, PictureFormat, PlatformReport,
     QualityPreset, Resolution, Scale, Session, SettingChange, Stopwatch, SurfaceSource, VsyncMode,
-    Window,
+    Window, WindowState,
 };
 use playdqmj1_gfx::{Acquired, AdapterChoice, Swapchain, SwapchainFrame, TimingState, wgpu};
 use playdqmj1_ui::{FrameWaits, Frontend};
@@ -272,5 +272,45 @@ fn the_gpu_is_timed_while_a_panel_shows_it_and_the_scale_drawn_is_reported() -> 
         assert_eq!(bench.display.gpu_timing(), Some(expected), "{is_open}");
         assert_eq!(bench.ui.session.resolution.scale, Ok(Scale::Half));
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn a_bottom_window_that_never_comes_back_leaves_the_game_in_one_window() -> Result<(), String> {
+    let mut ui = Frontend::new(Session::new(0));
+    let mut display = opened(&ui, &Rc::default(), (64, 48))?;
+    let is_closed = Rc::new(Cell::new(false));
+    let closed = Rc::clone(&is_closed);
+    let source = SurfaceSource::new(move |_| {
+        if closed.get() {
+            return Err(String::from("refused by the test"));
+        }
+        Ok(Box::new(Slow::default()))
+    });
+    let attached = display.attach(Window::Secondary, source, (32, 24));
+    attached.map_err(|err| err.to_string())?;
+    let dual = SettingChange::Display(DisplayMode::DualWindow);
+    ui.session.apply(dual);
+    is_closed.set(true);
+    display.lose_device("the test");
+    let mut steps = 0;
+    while ui.session.settings().display == DisplayMode::DualWindow {
+        display.acquire(500.0);
+        let report = |_: &Display| PlatformReport::new("native", "tick_frame");
+        ui.frame(&mut display, 500.0, FrameWaits::default(), report);
+        steps += 1;
+        assert!(steps < 100);
+    }
+    assert!(steps > 40, "{steps}");
+    assert_eq!(ui.session.settings().display, DisplayMode::Adaptive);
+    let report = |_: &Display| PlatformReport::new("native", "tick_frame");
+    ui.frame(&mut display, 16.0, FrameWaits::default(), report);
+    assert_eq!(
+        display.window_state(Window::Secondary),
+        WindowState::Detached
+    );
+    let abandoned = "secondary window: surface creation failed: refused by the test, abandoned";
+    assert!(ui.session.log.lines().any(|line| line == abandoned));
     Ok(())
 }

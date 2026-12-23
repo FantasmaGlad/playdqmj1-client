@@ -36,6 +36,7 @@ use crate::windows::{SurfaceSource, WindowSlot, WindowState};
 pub struct Display {
     renderer: Option<Renderer>,
     device: DeviceRecovery,
+    device_failure: String,
     atlas: MaskImage,
     config: DisplayConfig,
     main: WindowSlot,
@@ -80,6 +81,7 @@ impl Display {
         Self {
             renderer: None,
             device: DeviceRecovery::default(),
+            device_failure: String::new(),
             atlas: atlas.clone(),
             config,
             main: WindowSlot::default(),

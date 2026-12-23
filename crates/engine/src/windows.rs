@@ -104,6 +104,7 @@ struct Attached {
     size: (u32, u32),
     surface: Option<WindowSurface>,
     recovery: Recovery,
+    failure: String,
 }
 
 #[derive(Debug, Default)]
@@ -116,12 +117,12 @@ impl WindowSlot {
             source,
             size,
             surface: Some(surface),
+            failure: String::new(),
         });
     }
 
     pub fn replace(&mut self, source: SurfaceSource) {
         if let Some(attached) = self.0.as_mut() {
-            attached.surface = None;
             attached.recovery = source.recovery();
             attached.source = source;
         }
@@ -158,6 +159,10 @@ impl WindowSlot {
             Some(attached) if attached.recovery.is_exhausted() => WindowState::Abandoned,
             Some(_) => WindowState::Recovering,
         }
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        self.0.as_ref().map(|attached| attached.failure.as_str())
     }
 
     pub const fn size(&self) -> Option<(u32, u32)> {
@@ -209,6 +214,7 @@ impl WindowSlot {
         let Some(attached) = self.0.as_mut() else {
             return;
         };
+        attached.recovery.last(elapsed_ms);
         if let Some(surface) = attached.surface.as_mut()
             && let Err(err) = surface.acquire(ctx, elapsed_ms)
         {
@@ -219,7 +225,7 @@ impl WindowSlot {
 
     pub fn presented(&mut self) {
         if let Some(attached) = self.0.as_mut() {
-            attached.recovery.reset();
+            attached.recovery.show();
         }
     }
 
@@ -249,12 +255,12 @@ impl WindowSlot {
 impl Attached {
     fn fail(&mut self, window: Window, cause: &str, events: &mut Vec<String>) {
         self.recovery.fail();
-        let name = window.id();
+        self.failure = format!("{} window: {cause}", window.id());
         let next = if self.recovery.is_exhausted() {
-            "abandoned until it is resized"
+            "abandoned"
         } else {
             "retrying"
         };
-        events.push(format!("{name} window: {cause}, {next}"));
+        events.push(format!("{}, {next}", self.failure));
     }
 }

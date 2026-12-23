@@ -3,8 +3,9 @@ mod pointer;
 use playdqmj1_engine::diagnostics::{PeriodConditions, cause, measured_ms};
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
-    Display, FrameStats, Key, KeyPress, Overlays, Pace, PlatformReport, RenderedFrame, Resolution,
-    ResolutionReport, Session, SettingChange, SettingKind, ToolScene, Window,
+    Display, DisplayMode, FrameStats, Key, KeyPress, Overlays, Pace, PlatformReport, RenderedFrame,
+    Resolution, ResolutionReport, Session, SettingChange, SettingKind, ToolScene, Window,
+    WindowState,
 };
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -255,6 +256,7 @@ impl Frontend {
             self.overlay.invalidate();
         }
         self.follow_resolution(display.resolution(), display.take_reverted());
+        self.leave_dual_window(display.window_state(Window::Secondary));
         for event in display.take_events() {
             self.session.log.push(event);
         }
@@ -273,6 +275,14 @@ impl Frontend {
         self.session.resolution = report;
         if let Some(previous) = reverted {
             self.session.apply(SettingChange::Resolution(previous));
+            self.overlay.invalidate();
+        }
+    }
+
+    fn leave_dual_window(&mut self, secondary: WindowState) {
+        if secondary == WindowState::Abandoned {
+            self.session
+                .apply(SettingChange::Display(DisplayMode::Adaptive));
             self.overlay.invalidate();
         }
     }

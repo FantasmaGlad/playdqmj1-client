@@ -4,6 +4,8 @@ mod music;
 mod pacing;
 mod pointer;
 mod storage;
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
