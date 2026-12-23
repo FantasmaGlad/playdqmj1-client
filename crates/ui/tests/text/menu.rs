@@ -67,6 +67,16 @@ fn drawn_in(
     painter.quads().to_vec()
 }
 
+const TIMING: FrameTiming = FrameTiming {
+    dt_ms: 20.0,
+    cpu_ms: 1.0,
+    acquire_ms: None,
+};
+
+const fn report_of_the_platform() -> PlatformReport {
+    PlatformReport::new("native", "tick_frame")
+}
+
 fn drawn(costs: &Costs) -> Vec<OverlayQuad> {
     drawn_with(costs, &FramePeriods::default(), 0)
 }
@@ -302,6 +312,81 @@ fn auto_shows_its_step_and_its_target_or_why_it_does_not_move() {
     let (row, shown) = auto(Err("console_picture"), Err("console_picture"));
     assert_eq!(row, "> Render  < Auto  >");
     assert!(shown.contains("Classic keeps console pixels"), "{shown}");
+}
+
+#[test]
+fn auto_without_a_target_shows_no_time_as_its_own() {
+    let mut report = ResolutionReport {
+        scale: Ok(Scale::Whole),
+        target_ms: Ok(16.0),
+        ..ResolutionReport::default()
+    };
+    report.gpu_ms[Scale::Whole.index()] = Some(1.25);
+    let auto = |report: &ResolutionReport| {
+        let quads = resolutions(Settings::default(), report);
+        line(&quads, "* Auto")
+    };
+    assert_eq!(auto(&report), "* Auto  1.25");
+    report.target_ms = Err("not_reported");
+    assert_eq!(auto(&report), "* Auto  not measured");
+}
+
+#[test]
+fn a_refused_resolution_gives_the_previous_one_back_to_the_menu() {
+    let mut ui = Frontend::new(Session::new(0));
+    let resolution = |scale| SettingChange::Resolution(Resolution::Fixed(scale));
+    ui.session.apply(resolution(Scale::Double));
+    ui.key_down(Key::Escape);
+    for _ in 0..3 {
+        ui.key_down(Key::Down);
+    }
+    let mut report = ResolutionReport::default();
+    report.gaps[Scale::Double.index()] = Some("out_of_memory");
+    ui.follow_resolution(report, Some(Resolution::Fixed(Scale::Whole)));
+    ui.begin_frame(TIMING, (1_280, 720), report_of_the_platform);
+    assert_eq!(line(ui.overlay(), "> Render"), "> Render  < 100%  >");
+    let refused = "200% n/a (out of memory)";
+    assert_eq!(line(ui.overlay(), "200%"), refused);
+    ui.follow_resolution(report, None);
+    let kept = Resolution::Fixed(Scale::Whole);
+    assert_eq!(ui.session.settings().resolution, kept);
+}
+
+#[test]
+fn the_rate_reached_is_the_one_of_the_images_presented() {
+    let mut ui = Frontend::new(Session::new(0));
+    ui.key_down(Key::Escape);
+    for _ in 0..5 {
+        ui.key_down(Key::Down);
+    }
+    for _ in 0..100 {
+        ui.begin_frame(TIMING, (1_280, 720), report_of_the_platform);
+        let mut frame = RenderedFrame::default();
+        frame.stats.overlay_triangles = Some(1);
+        ui.end_frame((1_280, 720), frame);
+    }
+    assert_eq!(line(ui.overlay(), "Reached"), "Reached: 50.00 FPS");
+}
+
+#[test]
+fn the_period_of_another_resolution_is_measured_again() {
+    let mut ui = Frontend::new(Session::new(0));
+    ui.key_down(Key::Escape);
+    for _ in 0..4 {
+        ui.key_down(Key::Down);
+    }
+    let mut run = |scale, frames| {
+        let change = SettingChange::Resolution(Resolution::Fixed(scale));
+        ui.session.apply(change);
+        for _ in 0..frames {
+            ui.begin_frame(TIMING, (1_280, 720), report_of_the_platform);
+            ui.end_frame((1_280, 720), RenderedFrame::default());
+        }
+        ui.session.periods.get(VsyncMode::Auto)
+    };
+    assert_eq!(run(Scale::Half, 40), Some(20.0));
+    assert_eq!(run(Scale::Double, 1), None);
+    assert_eq!(run(Scale::Double, 40), Some(20.0));
 }
 
 #[test]

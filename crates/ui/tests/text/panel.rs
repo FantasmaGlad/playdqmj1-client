@@ -475,6 +475,29 @@ fn the_panel_ends_in_the_narrowest_windows_and_an_empty_one_has_none() {
 }
 
 #[test]
+fn a_panel_cut_short_counts_the_lines_it_leaves_out() {
+    let lines = |height| {
+        let mut painter = Painter::new(FontAtlas::embedded());
+        let space = (320, height);
+        let log = EventLog::default();
+        draw_panel(&mut painter, &mut String::new(), &full(), &log, space);
+        let shown = text(painter.quads());
+        let cut = shown.lines().position(|line| line.contains("more lines"));
+        let cut = cut.and_then(|at| {
+            let number = shown.lines().nth(at)?.split(' ').next()?;
+            Some((at, number.parse::<usize>().ok()?))
+        });
+        (shown.lines().count(), cut)
+    };
+    let (whole, none) = lines(2_000);
+    assert_eq!(none, None);
+    let (kept, cut) = lines(240);
+    let events = kept - 1 - cut.map_or(0, |(at, _)| at);
+    let left_out = cut.map(|(at, number)| at + number + events);
+    assert_eq!(left_out, Some(whole));
+}
+
+#[test]
 fn a_message_longer_than_the_log_keeps_its_first_lines() {
     let mut log = EventLog::default();
     log.push("older");

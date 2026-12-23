@@ -2,7 +2,7 @@ use playdqmj1_engine::diagnostics::{PeriodConditions, cause, measured_ms};
 use playdqmj1_engine::session::PAUSE_MS;
 use playdqmj1_engine::{
     Display, FrameStats, Key, KeyPress, Overlays, Pace, PlatformReport, RenderedFrame, Resolution,
-    Session, SettingChange, SettingKind, ToolScene, Window,
+    ResolutionReport, Session, SettingChange, SettingKind, ToolScene, Window,
 };
 use playdqmj1_gfx::MaskImage;
 use playdqmj1_gfx::overlay::OverlayQuad;
@@ -235,7 +235,7 @@ impl Frontend {
             self.session.costs = *display.costs();
             self.overlay.invalidate();
         }
-        self.follow_resolution(display);
+        self.follow_resolution(display.resolution(), display.take_reverted());
         for event in display.take_events() {
             self.session.log.push(event);
         }
@@ -250,9 +250,9 @@ impl Frontend {
         stats
     }
 
-    fn follow_resolution(&mut self, display: &mut Display) {
-        self.session.resolution = display.resolution();
-        if let Some(previous) = display.take_reverted() {
+    pub fn follow_resolution(&mut self, report: ResolutionReport, reverted: Option<Resolution>) {
+        self.session.resolution = report;
+        if let Some(previous) = reverted {
             self.session.apply(SettingChange::Resolution(previous));
             self.overlay.invalidate();
         }
@@ -291,6 +291,7 @@ impl Frontend {
             display: settings.display,
             format: settings.format,
             quality: settings.quality,
+            resolution: settings.resolution,
             limit: settings.limit,
             debug_text: self.flags.visible,
             debug_graphs: self.flags.show_graphs,

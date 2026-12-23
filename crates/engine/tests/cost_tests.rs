@@ -133,6 +133,7 @@ const SAME: PeriodConditions = PeriodConditions {
     display: playdqmj1_engine::DisplayMode::Adaptive,
     format: playdqmj1_engine::PictureFormat::Auto,
     quality: QualityPreset::High,
+    resolution: playdqmj1_engine::Resolution::Auto,
     limit: playdqmj1_engine::FrameLimit::Unlimited,
     debug_text: false,
     debug_graphs: false,

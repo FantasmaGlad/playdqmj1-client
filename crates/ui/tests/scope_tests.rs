@@ -5,10 +5,11 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use playdqmj1_engine::{
-    Display, DisplayConfig, DisplayMode, Key, PictureFormat, PlatformReport, QualityPreset,
-    Resolution, Scale, Session, SettingChange, Stopwatch, SurfaceSource, Window,
+    Display, DisplayConfig, DisplayMode, FrameLimit, FrameRate, Key, PictureFormat, PlatformReport,
+    QualityPreset, Resolution, Scale, Session, SettingChange, Stopwatch, SurfaceSource, VsyncMode,
+    Window,
 };
-use playdqmj1_gfx::{Acquired, AdapterChoice, Swapchain, SwapchainFrame, wgpu};
+use playdqmj1_gfx::{Acquired, AdapterChoice, Swapchain, SwapchainFrame, TimingState, wgpu};
 use playdqmj1_ui::{FrameWaits, Frontend};
 
 const ACQUISITION_MS: f64 = 100.0;
@@ -28,7 +29,7 @@ impl Swapchain for Slow {
     fn capabilities(&self, _: &wgpu::Adapter) -> wgpu::SurfaceCapabilities {
         wgpu::SurfaceCapabilities {
             formats: vec![wgpu::TextureFormat::Rgba8Unorm],
-            present_modes: vec![wgpu::PresentMode::Fifo],
+            present_modes: vec![wgpu::PresentMode::Fifo, wgpu::PresentMode::Immediate],
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
             ..wgpu::SurfaceCapabilities::default()
@@ -148,5 +149,128 @@ fn the_cpu_time_is_the_work_of_the_image_without_its_waits() -> Result<(), Strin
         display.present();
     }
     assert_eq!(ui.session.cpu_ms, Ok(WORK_MS as f32));
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct LoadMs {
+    work: f64,
+    idle: f32,
+    acquire: f32,
+    present: f64,
+}
+
+const FLOOR_HZ: u16 = 30;
+const FASTER_THAN_THE_FLOOR_MS: f32 = 5.0;
+const ENOUGH_TO_RISE: u32 = 1_000;
+const MOST_FRAMES: u32 = 50_000;
+
+struct Bench {
+    ui: Frontend,
+    display: Display,
+}
+
+impl Bench {
+    fn new(load: LoadMs, changes: &[SettingChange]) -> Result<Self, String> {
+        let mut ui = Frontend::new(Session::new(0));
+        for change in changes {
+            ui.session.apply(*change);
+        }
+        let mut display = opened(&ui, &Rc::default(), (64, 48))?;
+        display.set_refresh_hz(Ok(f32::from(FLOOR_HZ)));
+        let clock = Cell::new(0.0);
+        display.set_stopwatch(Stopwatch::new(move || {
+            clock.set(clock.get() + load.work);
+            clock.get()
+        }));
+        Ok(Self { ui, display })
+    }
+
+    fn frame(&mut self, load: LoadMs) -> Result<(), String> {
+        self.display.acquire(FASTER_THAN_THE_FLOOR_MS);
+        let waits = FrameWaits {
+            acquire_ms: Some(load.acquire),
+            idle_ms: Some(load.idle),
+        };
+        let report = |_: &Display| PlatformReport::new("native", "tick_frame");
+        let ui = &mut self.ui;
+        ui.frame(&mut self.display, FASTER_THAN_THE_FLOOR_MS, waits, report);
+        let clock = Cell::new(0.0);
+        self.display
+            .present_timed(|| clock.replace(clock.get() + load.present));
+        let ctx = self.display.context().ok_or("no gpu device")?;
+        let polled = ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        polled.map(drop).map_err(|err| err.to_string())
+    }
+}
+
+fn rises(load: LoadMs, frames: u32) -> Result<bool, String> {
+    let stable = [
+        SettingChange::Vsync(VsyncMode::Unlocked),
+        SettingChange::Limit(FrameLimit::Stable),
+        SettingChange::Resolution(Resolution::Fixed(Scale::Whole)),
+    ];
+    let mut bench = Bench::new(load, &stable)?;
+    bench.frame(load)?;
+    for _ in 0..frames {
+        bench.frame(load)?;
+        let stable = bench.ui.session.resolution.stable;
+        if stable.map(FrameRate::per_second) != Ok(FLOOR_HZ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_stable_rate_knows_the_work_and_each_wait_of_an_image() -> Result<(), String> {
+    let light = LoadMs {
+        work: 1.0,
+        ..LoadMs::default()
+    };
+    assert!(rises(light, MOST_FRAMES)?);
+    for held in [
+        LoadMs {
+            work: 30.0,
+            ..light
+        },
+        LoadMs {
+            idle: 60.0,
+            ..light
+        },
+        LoadMs {
+            acquire: 40.0,
+            ..light
+        },
+        LoadMs {
+            present: 40.0,
+            ..light
+        },
+    ] {
+        assert!(!rises(held, ENOUGH_TO_RISE)?, "{held:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+fn the_gpu_is_timed_while_a_panel_shows_it_and_the_scale_drawn_is_reported() -> Result<(), String> {
+    let half = SettingChange::Resolution(Resolution::Fixed(Scale::Half));
+    for (is_open, is_visible) in [(false, false), (true, false), (false, true)] {
+        let mut bench = Bench::new(LoadMs::default(), &[half])?;
+        bench.ui.menu.open = is_open;
+        bench.ui.flags.visible = is_visible;
+        for _ in 0..10 {
+            bench.frame(LoadMs::default())?;
+        }
+        let expected = if is_open || is_visible {
+            TimingState::Measured
+        } else {
+            TimingState::Idle
+        };
+        assert_eq!(bench.display.gpu_timing(), Some(expected), "{is_open}");
+        assert_eq!(bench.ui.session.resolution.scale, Ok(Scale::Half));
+    }
     Ok(())
 }

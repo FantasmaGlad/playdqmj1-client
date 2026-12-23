@@ -35,14 +35,6 @@ impl<'a> TextFlow<'a> {
         }
     }
 
-    pub const fn lines(&self) -> usize {
-        if self.lines < self.max_lines {
-            self.lines
-        } else {
-            self.max_lines
-        }
-    }
-
     pub const fn needed(&self) -> usize {
         self.lines
     }
