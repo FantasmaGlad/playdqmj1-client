@@ -1,0 +1,37 @@
+use core::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gap {
+    UnknownFighter { slot: u8 },
+    UnstagedEvent { rank: u16 },
+    UnstagedEffect { effect: u8 },
+    MissingMessage { section: u8, index: u16 },
+    MissingPosture { slot: u8, posture: u8 },
+    MissingEffectFile { file: u16 },
+    VitalsDrift { slot: u8 },
+    Crowded,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownFighter { slot } => write!(f, "no fighter stands in slot {slot}"),
+            Self::UnstagedEvent { rank } => write!(f, "event {rank} has no staging, only a line"),
+            Self::UnstagedEffect { effect } => write!(f, "effect {effect} has no staging"),
+            Self::MissingMessage { section, index } => {
+                write!(
+                    f,
+                    "section {section} of the messages holds no entry {index}"
+                )
+            }
+            Self::MissingPosture { slot, posture } => {
+                write!(f, "the fighter of slot {slot} has no posture {posture}")
+            }
+            Self::MissingEffectFile { file } => write!(f, "effect file {file} has no length"),
+            Self::VitalsDrift { slot } => {
+                write!(f, "the events of slot {slot} do not add up to its board")
+            }
+            Self::Crowded => f.write_str("a step holds more items than a moment carries"),
+        }
+    }
+}

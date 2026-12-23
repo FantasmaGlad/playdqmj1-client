@@ -1608,6 +1608,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "playdqmj1-stage"
+version = "0.1.0"
+dependencies = [
+ "playdqmj1-core",
+]
+
+[[package]]
 name = "playdqmj1-ui"
 version = "0.1.0"
 dependencies = [

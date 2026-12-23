@@ -4,6 +4,7 @@ members = [
     "crates/gfx",
     "crates/engine",
     "crates/audio",
+    "crates/stage",
     "crates/ui",
     "crates/app-native",
     "crates/app-wasm",
