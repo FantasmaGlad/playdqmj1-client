@@ -230,6 +230,25 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn settings_whose_folder_comes_back_later_are_still_kept() -> io::Result<()> {
+        let scratch = Scratch::new("storage-away")?;
+        let folder = scratch.path().join("folder");
+        fs::write(&folder, "")?;
+        let dir = ConfigDir::at(&folder);
+        let mut session = Session::new(0);
+        let mut storage = Storage::open_in(dir.clone(), &mut session);
+        let line = session.log.lines().next().unwrap_or_default();
+        assert!(line.starts_with("saved settings ignored: "), "{line}");
+        fs::remove_file(&folder)?;
+        session.apply(SettingChange::Volume(MasterVolume::MUTE));
+        storage.save_changes(&mut session);
+        assert_eq!(storage.finish(None), None);
+        assert_eq!(reopened(&dir).settings(), session.settings());
+        Ok(())
+    }
+
     #[test]
     fn a_change_is_sent_once_and_nothing_is_sent_without_one() -> io::Result<()> {
         let scratch = Scratch::new("storage-once")?;
