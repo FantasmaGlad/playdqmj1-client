@@ -15,7 +15,7 @@ detach() {
   local attempt
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     if hdiutil detach -quiet "$point"; then
-      return
+      return 0
     fi
     echo "hdiutil detach failed, attempt $attempt of $attempts" >&2
     [ "$attempt" -eq "$attempts" ] || sleep $((attempt * 2))
