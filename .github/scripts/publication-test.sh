@@ -87,8 +87,18 @@ check_verification() {
   refuses "an attestation of another tag" "is not attested by $identity" "${run[@]}"
 }
 
+notes_name_the_libraries() {
+  local library count=0
+  while read -r library; do
+    grep -qE "(^|[^A-Za-z0-9-])$library([^A-Za-z0-9-]|$)" "$1" || { echo "absent: $library" && return 1; }
+    count=$((count + 1))
+  done < <(sed -nE 's/^Requires: (lib(X|xkb)[A-Za-z0-9-]*)\.so.*/\1/p' "$scripts/../../packaging/linux/playdqmj1.spec")
+  echo "$count"
+}
+
 check_notes() {
   local notes="$scripts/../release/notes.md" fingerprint
+  accepts_with "the notes name the libraries of X11 that the packages require" "6" notes_name_the_libraries "$notes"
   fingerprint=$(gpg --batch --quiet --show-keys --with-colons "$scripts/../release/playdqmj1-release-key.asc" | awk -F: '$1 == "fpr" {print $10; exit}')
   accepts "the notes give the fingerprint of the release key" grep -qxF "\`$fingerprint\`" <(tr -d ' ' < "$notes")
   accepts "the notes accept a signature of this key only" grep -qF 'gpgv --keyring ./release.gpg SHA256SUMS.asc SHA256SUMS &&' "$notes"

@@ -158,6 +158,8 @@ check_trial() {
   accepts "trial: the expected client" "${run[@]}"
   create_client 1.0.1+0123456 2 1 eur
   refuses "trial: another version" "expected version 1.0.0" "${run[@]}"
+  create_client 1.0.0+ 2 1 eur
+  refuses "trial: a build with an empty revision" "prints revision , expected $commit" "${run[@]}"
   create_client 1.0.0+dev 2 1 eur
   refuses "trial: a build without revision" "prints revision dev" "${run[@]}"
   create_client 1.0.0+0123456 0 1 eur
@@ -166,6 +168,29 @@ check_trial() {
   refuses "trial: an accepted wrong image" "--probe zeros.nds ends with code 0, expected 1" "${run[@]}"
   create_client 1.0.0+0123456 2 1 usa
   refuses "trial: a cartridge that is not recognized" "--probe does not recognize the cartridge" "${run[@]}"
+}
+
+check_installed() {
+  local libraries=("$scripts/check-libraries.sh" "$work/installed") window=("$scripts/check-window.sh" "$work/shown" "$work/screen")
+  mkdir "$work/system" "$work/screen"
+  printf '#!/bin/sh\necho "libasound.so.2 (libc6,x86-64) => /lib/libasound.so.2"\necho "libX11.so.6 (libc6,x86-64) => /lib/libX11.so.6"\n' > "$work/system/ldconfig"
+  chmod +x "$work/system/ldconfig"
+  libraries=(env "PATH=$work/system:$PATH" "${libraries[@]}")
+  printf 'a\0libasound.so.2\0libX11.so.6\0libdbus-1.so.3\0' > "$work/installed"
+  accepts_with "installed: every library but the optional one" "holds its 3 libraries" "${libraries[@]}"
+  printf 'a\0libasound.so.2\0libXi.so.6\0' > "$work/installed"
+  refuses "installed: a library that the package does not bring" "does not bring libXi.so.6" "${libraries[@]}"
+  : > "$work/installed"
+  refuses "installed: a binary whose libraries are not read" "names no libasound.so.2" "${libraries[@]}"
+  touch "$work/screen/X0"
+  printf '#!/bin/sh\ntouch "%s"\n' "$work/screen/window" > "$work/shown"
+  chmod +x "$work/shown"
+  accepts "installed: a window that opens and closes" "${window[@]}"
+  rm "$work/screen/window"
+  printf '#!/bin/sh\necho nothing to show\n' > "$work/shown"
+  refuses "installed: a client that ends without a window" "has seen no window: nothing to show" "${window[@]}"
+  printf '#!/bin/sh\ntouch "%s"\necho no device\nexit 3\n' "$work/screen/window" > "$work/shown"
+  refuses "installed: a window that fails" "the window ends with code 3: no device" "${window[@]}"
 }
 
 create_installer() {
@@ -341,6 +366,7 @@ check_linux
 check_windows
 check_macos
 check_trial
+check_installed
 check_icon
 check_builds
 [ "$failures" -eq 0 ]
