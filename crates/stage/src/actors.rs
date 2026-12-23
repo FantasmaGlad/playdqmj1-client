@@ -23,6 +23,21 @@ const CENTER: i32 = 40_960;
 
 pub(crate) type Actors = [Option<Actor>; MAX_SLOTS];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Absences([bool; MAX_SLOTS]);
+
+impl Absences {
+    pub fn follow(&mut self, slot: u8, change: Change) {
+        if let Some(absent) = self.0.get_mut(usize::from(slot)) {
+            *absent = match change {
+                Change::Leave => true,
+                Change::Rise => false,
+                _ => *absent,
+            };
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Unseen,
@@ -55,7 +70,8 @@ impl Change {
         let (amount, kind) = match self {
             Self::Hurt(amount) => (amount, NumberKind::Damage),
             Self::Mend(amount) => (amount, NumberKind::Healing),
-            Self::Mana(delta) => (delta.unsigned_abs(), NumberKind::Mana),
+            Self::Mana(delta @ ..0) => (delta.unsigned_abs(), NumberKind::ManaLost),
+            Self::Mana(delta) => (delta.unsigned_abs(), NumberKind::ManaGained),
             Self::Unseen | Self::Fall | Self::Leave | Self::Rise => return None,
         };
         Some(Number {
@@ -166,7 +182,7 @@ pub(crate) fn enter(opening: &Opening) -> Actors {
     actors
 }
 
-pub(crate) fn settle(moment: &mut Moment, after: &Board) {
+pub(crate) fn settle(moment: &mut Moment, absences: Absences, after: &Board) {
     for (slot, seen) in (0u8..).zip(seen_on(after)) {
         let Some(seen) = seen else {
             continue;
@@ -174,8 +190,8 @@ pub(crate) fn settle(moment: &mut Moment, after: &Board) {
         let Some(actor) = &mut moment.actors[usize::from(slot)] else {
             continue;
         };
-        let has_left = actor.opacity == 0 && actor.vitals.is_some_and(|vitals| vitals.hp > 0);
-        let opacity = if has_left { 0 } else { seen.opacity };
+        let is_absent = absences.0[usize::from(slot)];
+        let opacity = if is_absent { 0 } else { seen.opacity };
         if (actor.opacity, actor.vitals) != (opacity, seen.vitals) {
             (actor.opacity, actor.vitals) = (opacity, seen.vitals);
             moment.note(Gap::VitalsDrift { slot });

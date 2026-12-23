@@ -8,7 +8,7 @@ use crate::gap::Gap;
 
 pub const MAX_EFFECTS: usize = 8;
 pub const MAX_SOUNDS: usize = 4;
-pub const MAX_GAPS: usize = 4;
+pub const MAX_GAPS: usize = 8;
 pub const OPAQUE: u8 = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct Moment {
     pub caption: Option<Caption>,
     pub sounds: Few<Sound, MAX_SOUNDS>,
     pub gaps: Few<Gap, MAX_GAPS>,
+    pub unstaged: u16,
 }
 
 impl Moment {
@@ -103,7 +104,8 @@ pub struct Number {
 pub enum NumberKind {
     Damage,
     Healing,
-    Mana,
+    ManaLost,
+    ManaGained,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

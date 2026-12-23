@@ -1,6 +1,6 @@
 use playdqmj1_core::proto::Board;
 use playdqmj1_core::sim::LogEvent;
-use playdqmj1_stage::{Few, Gap, LONGEST_SCRIPT, Moment, Pace, Phase, Sound, Stage, StageTables};
+use playdqmj1_stage::{Few, LONGEST_SCRIPT, Moment, Pace, Phase, Sound, Stage, StageTables};
 
 use crate::draws::Draws;
 use crate::events::EVERY;
@@ -10,7 +10,9 @@ use crate::fixture::{
 
 const SEEDS: u32 = 200;
 const ORDERED_AT: usize = 140;
-const ENTRANCE: [u8; 10] = [0xE7, 9, PAUSE, NEXT_PAGE, 0xE6, 40, 0xE5, 3, PAUSE, 0xFC];
+const ENTRANCE: [u8; 11] = [
+    0xE6, 39, 0xE7, 9, PAUSE, NEXT_PAGE, 0xE6, 40, 0xE5, 3, PAUSE,
+];
 
 fn viewed(seed: u32) -> Result<Board, Fault> {
     let foes = [0, 1, 4, 5, 6].map(|slot| foe(slot, true));
@@ -103,6 +105,7 @@ fn silent(moment: &Moment) -> Moment {
     Moment {
         sounds: Few::EMPTY,
         gaps: Few::EMPTY,
+        unstaged: 0,
         ..*moment
     }
 }
@@ -158,8 +161,7 @@ fn a_skip_stops_before_the_next_action() -> Result<(), Fault> {
     assert_eq!(first.step - entered.step, 1 + 19 + 19 + 29);
     let hp = first.actors[0].and_then(|actor| actor.vitals);
     assert_eq!(hp.map(|vitals| vitals.hp), Some(23));
-    let gaps: Vec<_> = first.gaps.iter().collect();
-    assert_eq!(gaps, [0, 1].map(|rank| Gap::UnstagedEvent { rank }));
+    assert_eq!((first.unstaged, first.gaps.iter().count()), (2, 0));
     let second = *stage.skip(&tables);
     assert_eq!(second.phase, Phase::Orders);
     assert_eq!(second.step - first.step, 1 + 19 + 19);

@@ -114,7 +114,7 @@ const fn kind_of(event: LogEvent) -> usize {
 }
 
 #[test]
-fn every_event_has_a_line_and_a_gap_for_every_viewer() -> Result<(), Fault> {
+fn every_event_has_a_line_and_is_counted_for_every_viewer() -> Result<(), Fault> {
     assert!(EVERY.map(kind_of).into_iter().eq(0..EVERY.len()));
     let (files, tables);
     files = Files::without_entrance();
@@ -130,7 +130,7 @@ fn every_event_has_a_line_and_a_gap_for_every_viewer() -> Result<(), Fault> {
         assert_eq!(shown.len(), if start.viewer() == 0 { 20 } else { 19 });
         let mut stage = stage_awaiting_orders(&start, 1, &tables)?;
         stage.play(script(&EVERY, &start)?)?;
-        let (mut lines, mut ranks, mut last) = (Vec::<ShownEvent>::new(), Vec::new(), None);
+        let (mut lines, mut unstaged, mut last) = (Vec::<ShownEvent>::new(), 0, None);
         for _ in 0..LONGEST_SCRIPT {
             let moment = *stage.step(&tables, false);
             let caption = moment.caption.filter(|one| Some(one.since) != last);
@@ -141,14 +141,13 @@ fn every_event_has_a_line_and_a_gap_for_every_viewer() -> Result<(), Fault> {
                     lines.push(event);
                 }
             }
-            ranks.extend(moment.gaps.iter().filter_map(|gap| match gap {
-                Gap::UnstagedEvent { rank } => Some(usize::from(rank)),
-                Gap::VitalsDrift { .. } => None,
-                other => Some(usize::MAX - usize::from(other == Gap::Crowded)),
-            }));
+            unstaged += usize::from(moment.unstaged);
+            for gap in moment.gaps.iter() {
+                assert!(matches!(gap, Gap::VitalsDrift { .. }), "{gap}");
+            }
         }
         assert_eq!(lines, shown);
-        assert!(ranks.into_iter().eq(0..shown.len()));
+        assert_eq!(unstaged, shown.len());
         assert_eq!(stage.moment().phase, Phase::Over);
     }
     Ok(())
@@ -207,9 +206,9 @@ fn a_change_shows_its_number_and_counts_after_the_window() -> Result<(), Fault> 
         (hurt(0, 999), 999, damage, 0, 9),
         (mended(4), 4, healing, 24, 9),
         (mended(999), 999, healing, 28, 9),
-        (mana(-4), 4, NumberKind::Mana, 20, 5),
-        (mana(-40), 40, NumberKind::Mana, 20, 0),
-        (mana(40), 40, NumberKind::Mana, 20, 12),
+        (mana(-4), 4, NumberKind::ManaLost, 20, 5),
+        (mana(-40), 40, NumberKind::ManaLost, 20, 0),
+        (mana(40), 40, NumberKind::ManaGained, 20, 12),
     ] {
         let (stage, number) = after_one(event, 20)?;
         let expected = number.map(|number| (number.amount, number.kind));

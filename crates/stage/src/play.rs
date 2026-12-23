@@ -1,7 +1,8 @@
 use playdqmj1_core::proto::ShownEvent;
-use playdqmj1_core::sim::{LogEvent, MAX_LOG_EVENTS, Outline};
+use playdqmj1_core::sim::{LogEvent, MAX_LOG_EVENTS};
 
-use crate::actors::{Change, settle, subject};
+use crate::action::follows_another;
+use crate::actors::{Absences, Change, settle, subject};
 use crate::gap::Gap;
 use crate::moment::{Line, Moment, Phase};
 use crate::script::Script;
@@ -41,7 +42,12 @@ impl Play {
         self.beat == Beat::Rest(1)
     }
 
-    pub fn step(&mut self, moment: &mut Moment, reader: Reader<'_, '_>) -> bool {
+    pub fn step(
+        &mut self,
+        moment: &mut Moment,
+        absences: &mut Absences,
+        reader: Reader<'_, '_>,
+    ) -> bool {
         match &mut self.beat {
             Beat::Rest(left @ 2..) => {
                 *left -= 1;
@@ -55,25 +61,25 @@ impl Play {
                 return true;
             }
             Beat::Closed => {
-                self.apply(moment);
+                self.apply(moment, absences);
                 self.rank += 1;
-                if self.next().is_some_and(opens_an_action) {
+                if follows_another(self.script.events(), self.rank) {
                     self.beat = Beat::Rest(BEFORE_ACTION);
                     return true;
                 }
             }
             Beat::Due | Beat::Rest(_) => {}
         }
-        self.say(moment)
+        self.say(moment, *absences)
     }
 
     fn next(&self) -> Option<ShownEvent> {
         self.script.events().get(self.rank).copied()
     }
 
-    fn say(&mut self, moment: &mut Moment) -> bool {
+    fn say(&mut self, moment: &mut Moment, absences: Absences) -> bool {
         let Some(event) = self.next() else {
-            settle(moment, self.script.after());
+            settle(moment, absences, self.script.after());
             moment.phase = if moment.phase == Phase::Closing {
                 Phase::Over
             } else {
@@ -90,40 +96,33 @@ impl Play {
         let window = Window::open(Line::Event(event), moment.step);
         window.show(moment);
         self.beat = Beat::Said(window);
-        self.report(event, moment);
+        moment.unstaged = 1;
+        report(event, moment);
         true
     }
 
-    fn report(&self, event: ShownEvent, moment: &mut Moment) {
-        let rank = self.rank.try_into().unwrap_or(u16::MAX);
-        moment.note(Gap::UnstagedEvent { rank });
-        let Some(slot) = subject(event) else {
-            return;
-        };
-        let number = Change::of(event).number(moment.step);
-        match moment.actor_mut(slot) {
-            Some(actor) => actor.number = number,
-            None => moment.note(Gap::UnknownFighter { slot }),
-        }
-    }
-
-    fn apply(&self, moment: &mut Moment) {
+    fn apply(&self, moment: &mut Moment, absences: &mut Absences) {
         let Some(event) = self.next() else {
             return;
         };
-        if let Some(actor) = subject(event).and_then(|slot| moment.actor_mut(slot)) {
-            Change::of(event).apply(actor);
+        let Some(slot) = subject(event) else {
+            return;
+        };
+        if let Some(actor) = moment.actor_mut(slot) {
+            let change = Change::of(event);
+            change.apply(actor);
+            absences.follow(slot, change);
         }
     }
 }
 
-const fn opens_an_action(event: ShownEvent) -> bool {
-    matches!(
-        event,
-        ShownEvent::Told(
-            LogEvent::ActionStarted { .. }
-                | LogEvent::ActionLost { .. }
-                | LogEvent::ItemUsed { .. }
-        ) | ShownEvent::Outlined(Outline::ItemUsed { .. })
-    )
+fn report(event: ShownEvent, moment: &mut Moment) {
+    let Some(slot) = subject(event) else {
+        return;
+    };
+    let number = Change::of(event).number(moment.step);
+    match moment.actor_mut(slot) {
+        Some(actor) => actor.number = number,
+        None => moment.note(Gap::UnknownFighter { slot }),
+    }
 }

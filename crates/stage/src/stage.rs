@@ -2,7 +2,7 @@ use core::fmt;
 
 use playdqmj1_core::sim::item_slot;
 
-use crate::actors::enter;
+use crate::actors::{Absences, enter};
 use crate::few::Few;
 use crate::fx::{Fx, Point};
 use crate::gap::Gap;
@@ -51,11 +51,33 @@ pub struct Stage {
     opening: Opening,
     entrance: Option<Window>,
     play: Option<Play>,
+    absences: Absences,
+    key_down: bool,
     moment: Moment,
 }
 
 impl Stage {
     pub fn open(opening: Opening, tables: &StageTables<'_>) -> Self {
+        let mut stage = Self::set(opening, tables);
+        stage.entrance = entrance(&stage.opening, tables, &mut stage.moment);
+        if let Some(window) = stage.entrance {
+            stage.moment.phase = Phase::Entrance;
+            window.show(&mut stage.moment);
+        }
+        stage
+    }
+
+    pub fn resume(opening: Opening, tables: &StageTables<'_>) -> Self {
+        let mut stage = Self::set(opening, tables);
+        for view in stage.opening.board().allies() {
+            if view.hp > 0 {
+                stage.moment.note(Gap::MaybeLeft { slot: view.slot });
+            }
+        }
+        stage
+    }
+
+    fn set(opening: Opening, tables: &StageTables<'_>) -> Self {
         let mut moment = Moment {
             step: 0,
             phase: Phase::Orders,
@@ -65,20 +87,18 @@ impl Stage {
             caption: None,
             sounds: Few::EMPTY,
             gaps: Few::EMPTY,
+            unstaged: 0,
         };
         if let Some(music) = opening.music {
             moment.hear(Sound::Music(music));
         }
         report_missing_models(&opening, tables, &mut moment);
-        let entrance = entrance(&opening, tables, &mut moment);
-        if let Some(window) = entrance {
-            moment.phase = Phase::Entrance;
-            window.show(&mut moment);
-        }
         Self {
             opening,
-            entrance,
+            entrance: None,
             play: None,
+            absences: Absences::default(),
+            key_down: false,
             moment,
         }
     }
@@ -98,11 +118,19 @@ impl Stage {
         Ok(())
     }
 
-    pub fn step(&mut self, tables: &StageTables<'_>, confirm: bool) -> &Moment {
+    pub fn step(&mut self, tables: &StageTables<'_>, key_down: bool) -> &Moment {
+        let confirm = key_down && !self.key_down;
+        self.key_down = key_down;
+        self.advance(tables, confirm);
+        &self.moment
+    }
+
+    fn advance(&mut self, tables: &StageTables<'_>, confirm: bool) {
         let moment = &mut self.moment;
         moment.step = moment.step.wrapping_add(1);
         moment.sounds = Few::EMPTY;
         moment.gaps = Few::EMPTY;
+        moment.unstaged = 0;
         let reader = Reader {
             messages: &tables.messages,
             speed: self.opening.message_speed,
@@ -114,17 +142,17 @@ impl Stage {
                 moment.phase = Phase::Orders;
             }
         } else if let Some(play) = &mut self.play
-            && !play.step(moment, reader)
+            && !play.step(moment, &mut self.absences, reader)
         {
             self.play = None;
         }
-        &self.moment
     }
 
     pub fn skip(&mut self, tables: &StageTables<'_>) -> &Moment {
-        let (mut music, mut gaps) = (Few::EMPTY, Few::EMPTY);
+        let (mut music, mut gaps, mut unstaged) = (Few::EMPTY, Few::EMPTY, 0u16);
         while self.entrance.is_some() || self.play.is_some() {
-            self.step(tables, true);
+            self.advance(tables, true);
+            unstaged = unstaged.saturating_add(self.moment.unstaged);
             for sound in self.moment.sounds.iter() {
                 if let Sound::Music(_) = sound {
                     music = Few::one(sound);
@@ -139,6 +167,7 @@ impl Stage {
         }
         self.moment.sounds = music;
         self.moment.gaps = gaps;
+        self.moment.unstaged = unstaged;
         &self.moment
     }
 }

@@ -12,7 +12,7 @@ use playdqmj1_core::sim::{
     FighterSpec, Inventory, ItemStack, PrngState, SkillList, TeamSpec, Traits, item_slot,
     resolve_turn, validate_order,
 };
-use playdqmj1_stage::{Gap, Phase, Script, Stage, StageTables};
+use playdqmj1_stage::{Phase, Script, Stage, StageTables};
 
 use crate::draws::Draws;
 use crate::fixture::{Fault, opening};
@@ -154,23 +154,33 @@ fn the_events_of_whole_battles_add_up_to_their_boards() -> Result<(), Fault> {
             assert_eq!(stage.skip(&tables).step, 26);
             stages.push(stage);
         }
-        for _ in 0..TURNS {
+        for turn in 0..TURNS {
             let orders = orders(&fight, &rules, &mut draws);
             let mut log = BattleLog::new();
             resolve_turn(&mut fight, &orders, &rules, &mut log)?;
             events += log.as_slice().len();
             for (viewer, stage) in viewers.into_iter().zip(&mut stages) {
                 let shown = Events::new(log.as_slice(), viewer)?;
+                let mut started = false;
                 stage.play(Script::new(&shown, board_of(&fight, viewer)?)?)?;
-                loop {
-                    let moment = stage.step(&tables, false);
-                    for gap in moment.gaps.iter() {
-                        let unstaged = matches!(gap, Gap::UnstagedEvent { .. });
-                        assert!(unstaged, "{seed}, {viewer}: {gap} in {:?}", log.as_slice());
-                    }
-                    if matches!(moment.phase, Phase::Orders | Phase::Over) {
-                        break;
-                    }
+                while matches!(stage.moment().phase, Phase::Action | Phase::Closing) || !started {
+                    let moment = if turn % 2 == 0 {
+                        stage.step(&tables, false)
+                    } else {
+                        stage.skip(&tables)
+                    };
+                    started = true;
+                    let gaps: Vec<_> = moment.gaps.iter().collect();
+                    assert!(
+                        gaps.is_empty(),
+                        "{seed}, {viewer}: {gaps:?} in {:?}",
+                        log.as_slice()
+                    );
+                }
+                for slot in SLOTS {
+                    let stands = fight.foe_view(slot).ok_or("slot")?.alive;
+                    let actor = stage.moment().actors[usize::from(slot)].ok_or("actor")?;
+                    assert_eq!(actor.opacity > 0, stands, "{seed}, {viewer}: {slot}");
                 }
             }
             if fight.winner().is_some() {

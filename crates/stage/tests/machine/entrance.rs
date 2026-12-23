@@ -1,8 +1,8 @@
-use playdqmj1_stage::{Fill, Gap, Line, MAX_WAITS, Moment, Phase, Sound, Stage, StageError};
+use playdqmj1_stage::{Fill, Gap, Line, MAX_WAITS, Moment, Pace, Phase, Sound, Stage, StageError};
 
 use crate::fixture::{
-    ASK, AWAIT_KEY, Fault, Files, GLYPH, MUSIC, NEXT_PAGE, PAUSE, WRITE, opening, script, steps,
-    usual_board,
+    ASK, AWAIT_KEY, Fault, Files, GLYPH, MUSIC, NEXT_PAGE, PAUSE, WRITE, ally, board, foe, opening,
+    script, steps, usual_board,
 };
 
 fn page(moment: &Moment) -> Option<u8> {
@@ -108,12 +108,96 @@ fn a_line_that_awaits_a_key_waits_for_it() -> Result<(), Fault> {
 }
 
 #[test]
+fn a_key_held_down_answers_one_wait_at_every_pace() -> Result<(), Fault> {
+    let files = Files::new(&[AWAIT_KEY; 4]);
+    let tables = files.tables()?;
+    for pace in [Pace::Original, Pace::Double, Pace::Quadruple] {
+        let mut stage = Stage::open(opening(&usual_board(28)?, 0)?, &tables);
+        let mut frame = |key_down| {
+            for _ in 0..pace.steps() {
+                stage.step(&tables, key_down);
+            }
+            stage.moment().phase
+        };
+        frame(false);
+        for _ in 0..3 {
+            assert_eq!(
+                [true, true, true, false].map(&mut frame),
+                [Phase::Entrance; 4]
+            );
+        }
+        frame(true);
+        assert_eq!(frame(true), Phase::Orders, "{pace:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_key_that_was_already_down_answers_nothing() -> Result<(), Fault> {
+    let files = Files::new(&[AWAIT_KEY]);
+    let tables = files.tables()?;
+    let mut stage = Stage::open(opening(&usual_board(28)?, 0)?, &tables);
+    for _ in 0..100 {
+        assert_eq!(stage.step(&tables, true).phase, Phase::Entrance);
+    }
+    stage.step(&tables, false);
+    stage.step(&tables, true);
+    assert_eq!(stage.step(&tables, true).phase, Phase::Orders);
+    Ok(())
+}
+
+#[test]
+fn the_master_across_from_the_viewer_appears() -> Result<(), Fault> {
+    let files = Files::new(&[PAUSE]);
+    let tables = files.tables()?;
+    let foes = [foe(0, true), foe(4, true)];
+    for (start, master) in [
+        (board(&[ally(0, 28)], &foes[1..])?, 7),
+        (board(&[ally(4, 28)], &foes[..1])?, 3),
+        (board(&[], &foes)?, 7),
+    ] {
+        let stage = Stage::open(opening(&start, 1)?, &tables);
+        let line = stage.moment().caption.map(|caption| caption.line);
+        let Some(Line::Message { fill, .. }) = line else {
+            return Err("no line".into());
+        };
+        assert_eq!(fill.actor, Some(master));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_resumed_battle_awaits_orders_and_doubts_who_left() -> Result<(), Fault> {
+    let files = Files::new(&[PAUSE]);
+    let tables = files.tables()?;
+    let team = [ally(0, 0), ally(1, 28), ally(2, 3)];
+    let start = board(&team, &[foe(4, true), foe(5, false)])?;
+    let mut stage = Stage::resume(opening(&start, 1)?, &tables);
+    let moment = *stage.moment();
+    assert_eq!((moment.phase, moment.caption), (Phase::Orders, None));
+    assert_eq!(
+        moment.sounds.iter().collect::<Vec<_>>(),
+        [Sound::Music(MUSIC)]
+    );
+    assert_eq!(gaps(&[moment]), [1, 2].map(|slot| Gap::MaybeLeft { slot }));
+    assert_eq!(stage.play(script(&[], &start)?), Ok(()));
+    let watched = board(&[], &[foe(0, true), foe(4, true)])?;
+    let stage = Stage::resume(opening(&watched, 1)?, &tables);
+    assert_eq!(gaps(&[*stage.moment()]), []);
+    Ok(())
+}
+
+#[test]
 fn a_key_does_not_shorten_a_pause() -> Result<(), Fault> {
     let files = Files::new(&[WRITE, PAUSE]);
     let tables = files.tables()?;
     let mut stage = Stage::open(opening(&usual_board(28)?, 0)?, &tables);
     for step in 1..18 {
-        assert_eq!(stage.step(&tables, true).phase, Phase::Entrance, "{step}");
+        assert_eq!(
+            stage.step(&tables, step % 2 == 0).phase,
+            Phase::Entrance,
+            "{step}"
+        );
     }
     assert_eq!(stage.step(&tables, true).phase, Phase::Orders);
     Ok(())
