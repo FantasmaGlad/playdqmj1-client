@@ -204,8 +204,12 @@ mod tests {
         display.acquire(16.0);
         assert!(display.has_frame());
         let scene = empty_scene();
-        for expected in [&["50%"][..], &[]] {
-            let mode = display.ready_mode(&scene, at(Scale::Whole));
+        for (chosen, expected) in [
+            (Scale::Whole, &["50%"][..]),
+            (Scale::Whole, &[]),
+            (Scale::Double, &["50%"]),
+        ] {
+            let mode = display.ready_mode(&scene, at(chosen));
             assert_eq!((mode, display.output()), (Some(OutputMode::Bare), mode));
             assert_eq!(refused(&mut display), expected);
         }
