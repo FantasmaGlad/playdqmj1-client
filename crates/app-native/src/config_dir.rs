@@ -6,6 +6,8 @@ use std::{env, process};
 
 use crate::window::APPLICATION_ID;
 
+const REFUSED_COPIES: usize = 9;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir(PathBuf);
 
@@ -63,9 +65,26 @@ impl ConfigDir {
     }
 
     pub fn set_aside(&self, name: &str) -> io::Result<PathBuf> {
-        let kept = self.file(&format!("{name}.refused"));
-        fs::rename(self.file(name), &kept)?;
-        Ok(kept)
+        for copy in 1..=REFUSED_COPIES {
+            let kept = self.file(&match copy {
+                1 => format!("{name}.refused"),
+                _ => format!("{name}.refused.{copy}"),
+            });
+            match File::create_new(&kept) {
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+            if let Err(err) = fs::rename(self.file(name), &kept) {
+                drop(fs::remove_file(&kept));
+                return Err(err);
+            }
+            return Ok(kept);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{REFUSED_COPIES} refused files are already kept"),
+        ))
     }
 
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
@@ -196,6 +215,39 @@ mod tests {
         assert_eq!(reason("folder"), Err(String::from("not a regular file")));
         assert!(dir.write("folder", "text").is_err());
         assert_eq!(fs::read_dir(scratch.path())?.count(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_file_never_replaces_one_already_kept() -> io::Result<()> {
+        let scratch = Scratch::new("config-aside")?;
+        let dir = ConfigDir::at(scratch.path());
+        for copy in 1..=REFUSED_COPIES {
+            dir.write("s.conf", &copy.to_string())?;
+            dir.set_aside("s.conf")?;
+        }
+        dir.write("s.conf", "last")?;
+        assert!(dir.set_aside("s.conf").is_err());
+        assert_eq!(dir.read("s.conf", 8)?.as_deref(), Some("last"));
+        assert_eq!(dir.read("s.conf.refused", 8)?.as_deref(), Some("1"));
+        for copy in 2..=REFUSED_COPIES {
+            let kept = dir.read(&format!("s.conf.refused.{copy}"), 8)?;
+            assert_eq!(kept, Some(copy.to_string()));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_never_sees_a_file_half_written() -> io::Result<()> {
+        let scratch = Scratch::new("config-atomic")?;
+        let dir = ConfigDir::at(scratch.path());
+        dir.write("s.conf", "one\n")?;
+        let mut opened = File::open(dir.file("s.conf"))?;
+        dir.write("s.conf", "two\n")?;
+        let mut text = String::new();
+        opened.read_to_string(&mut text)?;
+        assert_eq!(text, "one\n");
         Ok(())
     }
 }

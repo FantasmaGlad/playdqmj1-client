@@ -142,8 +142,12 @@ mod tests {
     fn a_refused_file_that_cannot_be_moved_is_never_replaced() -> io::Result<()> {
         let scratch = Scratch::new("storage-stuck")?;
         let dir = ConfigDir::at(scratch.path());
-        fs::write(dir.file(SETTINGS_FILE), REFUSED)?;
-        fs::create_dir_all(dir.file("settings.conf.refused").join("taken"))?;
+        for _ in 0..20 {
+            fs::write(dir.file(SETTINGS_FILE), REFUSED)?;
+            if dir.set_aside(SETTINGS_FILE).is_err() {
+                break;
+            }
+        }
         let changed = mute_and_close(&dir);
         assert_eq!(fs::read(dir.file(SETTINGS_FILE))?, REFUSED);
         assert!(
