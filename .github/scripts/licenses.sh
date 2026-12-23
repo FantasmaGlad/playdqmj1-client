@@ -58,7 +58,7 @@ common_text() {
 }
 
 record_crate() {
-  local name=$1 version=$2 license=$3 source=$4 directory=$5 authors=$6 file texts
+  local name=$1 version=$2 license=$3 source=$4 directory=$5 authors=$6 recorded=no file texts
   texts=("$directory"/licen[sc]e* "$directory"/copying* "$directory"/copyright* "$directory"/notice* "$directory"/unlicense*)
   if [ "${#texts[@]}" -eq 0 ]; then
     texts=("$(common_text "$license")")
@@ -66,8 +66,12 @@ record_crate() {
     license="$license, by ${authors:-its contributors}"
   fi
   for file in "${texts[@]}"; do
-    [ ! -f "$file" ] || printf '%s %s (%s)\t%s\n' "$name" "$version" "$license" "$file" >> "$work/entries"
+    if [ -f "$file" ]; then
+      printf '%s %s (%s)\t%s\n' "$name" "$version" "$license" "$file" >> "$work/entries"
+      recorded=yes
+    fi
   done
+  [ "$recorded" = yes ] || fail "$name $version: no license text in ${texts[*]}"
 }
 
 group_texts() {

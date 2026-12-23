@@ -245,7 +245,98 @@ check_builds() {
     "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" plan9-mips "$work/dist"
 }
 
+create_engine() {
+  mkdir "$work/engine"
+  cat > "$work/engine/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = run ] || { echo image && exit; }
+while [ "$1" != bash ]; do
+  if [ "$1" = --volume ] && [ -e "${2%%:*}/config.toml" ]; then
+    echo "the container reads ${2%%:*}/config.toml" >&2
+    exit 1
+  fi
+  shift
+done
+[ -z "${LINTED:-}" ] || exec "$@"
+STUB
+  chmod +x "$work/engine/docker"
+}
+
+check_container() {
+  local run=(env "PATH=$work/engine:$work/toolchain:$PATH" "CARGO_HOME=$work/cargo-home" "$scripts/debian.sh" "$scripts/../.." "$work/written" true)
+  mkdir "$work/cargo-home"
+  echo 'build.rustc-wrapper = "absent"' > "$work/cargo-home/config.toml"
+  accepts "container: the configuration of cargo stays outside" "${run[@]}"
+}
+
+create_linters() {
+  local tool
+  for tool in dpkg-deb desktop-file-validate appstreamcli lintian rpmlint pacman namcap; do
+    printf '#!/bin/sh\n' > "$work/engine/$tool"
+    chmod +x "$work/engine/$tool"
+  done
+}
+
+check_lint() {
+  local tool run=(env LINTED=yes "PATH=$work/engine:$PATH" "$scripts/lint-packages.sh" "$work")
+  create_linters
+  accepts "lint: packages without a fault" "${run[@]}"
+  for tool in dpkg-deb desktop-file-validate appstreamcli lintian rpmlint pacman namcap; do
+    printf '#!/bin/sh\necho "%s fails" >&2\nexit 1\n' "$tool" > "$work/engine/$tool"
+    refuses "lint: a failure of $tool" "a validator refuses a package" "${run[@]}"
+    create_linters
+  done
+  printf '#!/bin/sh\necho "Error: package.tar not package or PKGBUILD" >&2\n' > "$work/engine/namcap"
+  refuses "lint: a package that namcap cannot read" "a validator refuses a package" "${run[@]}"
+  printf '#!/bin/sh\necho "playdqmj1 E: a fault"\n' > "$work/engine/namcap"
+  refuses "lint: a fault found by namcap" "a validator refuses a package" "${run[@]}"
+  printf '#!/bin/sh\necho "playdqmj1 W: a remark"\n' > "$work/engine/namcap"
+  accepts "lint: a remark of namcap" "${run[@]}"
+}
+
+create_toolchain() {
+  local texts="$work/sysroot/share/doc/rust"
+  mkdir -p "$work/toolchain" "$texts/licenses" "$work/crates/bare" "$work/crates/whole"
+  echo notices > "$texts/COPYRIGHT-library.html"
+  echo "the MIT text" > "$texts/licenses/MIT.txt"
+  echo "the own text" > "$work/crates/whole/LICENSE"
+  printf '#!/bin/sh\necho "%s"\n' "$work/sysroot" > "$work/toolchain/rustc"
+  cat > "$work/toolchain/cargo" <<STUB
+#!/bin/sh
+case "\$1" in
+  tree) printf 'bare v1.0.0\nwhole v2.0.0\n' ;;
+  metadata) cat "$work/metadata" ;;
+esac
+STUB
+  chmod +x "$work/toolchain"/*
+  jq -n --arg crates "$work/crates" '{packages: [["bare", "1.0.0"], ["whole", "2.0.0"] | {name: .[0], version: .[1],
+    license: "MIT", source: "registry+index", manifest_path: "\($crates)/\(.[0])/Cargo.toml", authors: []}]}' > "$work/metadata"
+}
+
+check_licenses() {
+  local run=(env "PATH=$work/toolchain:$PATH" "$scripts/licenses.sh" "$work" x86_64-unknown-linux-gnu "$work/licenses")
+  accepts "licenses: the text of a crate and the common one" "${run[@]}"
+  accepts_with "licenses: the file holds both" 2 grep -cE '^the (MIT|own) text$' "$work/licenses/LICENSE.txt"
+  rm "$work/sysroot/share/doc/rust/licenses/MIT.txt"
+  refuses "licenses: a common text that is absent" "bare 1.0.0: no license text in" "${run[@]}"
+}
+
+check_trials() {
+  local run=("$scripts/try-build.sh" "$work/tried" plan9-mips)
+  mkdir "$work/tried"
+  echo client > "$work/tried/client"
+  refuses "builds: files tried once" "unknown target plan9-mips" "${run[@]}"
+  refuses "builds: the same files tried again" "unknown target plan9-mips" "${run[@]}"
+}
+
 check_declared_version
+create_engine
+create_toolchain
+check_container
+check_lint
+check_licenses
+check_trials
 check_linux
 check_windows
 check_macos

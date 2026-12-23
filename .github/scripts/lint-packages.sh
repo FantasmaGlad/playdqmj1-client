@@ -27,8 +27,11 @@ lint lintian '
 running=("$!")
 lint rpmlint 'rpmlint /packages/playdqmj1.x86_64.rpm' > "$work/rpmlint" 2>&1 &
 running+=("$!")
-lint namcap 'namcap /packages/playdqmj1-x86_64.pkg.tar.zst | tee /tmp/found
-  ! grep -F " E: " /tmp/found' > "$work/namcap" 2>&1 &
+# shellcheck disable=SC2016
+lint namcap 'pacman --query --file /packages/playdqmj1-x86_64.pkg.tar.zst
+  found=$(namcap /packages/playdqmj1-x86_64.pkg.tar.zst 2>&1)
+  echo "$found"
+  ! grep -qE "^Error: | E: " <<< "$found"' > "$work/namcap" 2>&1 &
 running+=("$!")
 
 failed=0

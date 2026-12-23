@@ -6,6 +6,7 @@ if [ "$#" -ne 3 ]; then
   exit 2
 fi
 
+scripts=$(dirname "$(realpath "$0")")
 client=$1
 version=$2
 revision=$3
@@ -32,15 +33,6 @@ empty_cartridge() {
   printf '\10\0\0\0\0\0\1\0\0'
 }
 
-check_version() {
-  local shown short
-  shown=$("$client" --version | tr -d '\r') || fail "--version failed"
-  short=${shown#"playdqmj1 $version+"}
-  [ "$short" != "$shown" ] || fail "--version prints \"$shown\", expected version $version"
-  [[ "${#short}" -ge 7 && "$revision" = "$short"* ]] || fail "--version prints revision $short, expected $revision"
-  echo "$shown"
-}
-
 check_exit() {
   local expected=$1 code=0
   shift
@@ -48,7 +40,7 @@ check_exit() {
   [ "$code" -eq "$expected" ] || fail "$* ends with code $code, expected $expected: $(cat "$work/output")"
 }
 
-check_version
+"$scripts/check-version.sh" "$client" "$version" "$revision"
 check_exit 2 --unknown
 empty_cartridge > "$work/cartridge.nds"
 check_exit 0 --probe cartridge.nds
