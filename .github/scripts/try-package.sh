@@ -13,7 +13,7 @@ prefix=/usr
 client=playdqmj1
 
 case "$distribution" in
-  debian | ubuntu) remove=(apt-get remove --yes playdqmj1) ;;
+  debian | ubuntu-*) remove=(apt-get remove --yes playdqmj1) ;;
   fedora | opensuse) remove=(rpm --erase playdqmj1) ;;
   arch | arch-arm) remove=(pacman --remove --noconfirm playdqmj1) ;;
   archive)
