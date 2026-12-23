@@ -74,6 +74,10 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
     ${EndIf}
     Sleep ${DELETE_PAUSE_MS}
   ${Loop}
+  ${If} ${FileExists} "${FILE}"
+    SetErrorLevel ${REFUSED}
+    Abort "The removal stopped: another program uses ${FILE}. Close it, then remove PlayDQMJ1 again."
+  ${EndIf}
 !macroend
 
 !ifdef UNINSTALLER
@@ -95,14 +99,11 @@ VIAddVersionKey "LegalCopyright" "FantasmaGlad, MIT license"
   SectionEnd
 
   Section "Uninstall"
-    ClearErrors
     !insertmacro DeleteWhenReleased "$INSTDIR\playdqmj1.exe"
-    !insertmacro FailOnErrors "The removal"
-    Delete "$INSTDIR\LICENSE.txt"
-    Delete "$INSTDIR\rust-standard-library.html"
+    !insertmacro DeleteWhenReleased "$INSTDIR\LICENSE.txt"
+    !insertmacro DeleteWhenReleased "$INSTDIR\rust-standard-library.html"
     !insertmacro DeleteWhenReleased "$INSTDIR\uninstall.exe"
-    Delete "$SMPROGRAMS\PlayDQMJ1.lnk"
-    !insertmacro FailOnErrors "The removal"
+    !insertmacro DeleteWhenReleased "$SMPROGRAMS\PlayDQMJ1.lnk"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "UninstallString"
     ClearErrors

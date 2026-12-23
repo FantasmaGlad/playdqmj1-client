@@ -24,6 +24,10 @@ case "$distribution" in
   *) echo "ERROR: unknown distribution $distribution" >&2 && exit 2 ;;
 esac
 
+if [[ "$distribution" = ubuntu-* ]]; then
+  installed=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+  [ "$installed" = "$distribution" ] || { echo "ERROR: $distribution is tried on $installed" >&2; exit 1; }
+fi
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
   [ -s "$prefix/$file" ] || { echo "ERROR: $prefix/$file is absent" >&2; exit 1; }
 done

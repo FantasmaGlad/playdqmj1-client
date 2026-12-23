@@ -106,14 +106,35 @@ check_absent_entry() {
   check_installed
 }
 
-check_held_uninstaller() {
-  printf '@ping -n 5 127.0.0.1 < "%s" > nul\r\n' "$(native "$folder/uninstall.exe")" > "$work/hold.bat"
+hold() {
+  local file
+  file=$(native "$folder/$1")
+  printf '@ping -n %d 127.0.0.1 < "%s" > nul\r\n' "$(($2 + 1))" "$file" > "$work/hold.bat"
+  printf '@del "%s" 2> nul\r\n' "$file" > "$work/delete.bat"
   windows cmd /c "$(native "$work/hold.bat")" &
   sleep 1
-  check_exit "a removal while another program reads the uninstaller" 0 "$folder/uninstall.exe" /S
+  windows cmd /c "$(native "$work/delete.bat")" > /dev/null || true
+  [ -e "$folder/$1" ] || fail "nothing holds $1, the trial proves nothing"
+}
+
+check_held_file() {
+  hold "$1" 5
+  check_exit "a removal while another program reads $1" 0 "$folder/uninstall.exe" /S
   check_removed
   wait
-  check_exit "an installation after a removal that waited" 0 "$setup" /S
+  check_exit "an installation after the removal that waited for $1" 0 "$setup" /S
+  check_installed
+}
+
+check_file_never_released() {
+  cp "$folder/uninstall.exe" "$work/uninstall.exe"
+  hold "$1" 15
+  check_exit "a removal while another program keeps $1" 2 "$work/uninstall.exe" /S "_?=$(native "$folder")"
+  windows reg query "$key" > /dev/null || fail "the uninstall entry is gone and $1 stays"
+  wait
+  check_exit "the same removal, once $1 is released" 0 "$work/uninstall.exe" /S "_?=$(native "$folder")"
+  check_removed
+  check_exit "an installation after the removal of $1" 0 "$setup" /S
   check_installed
 }
 
@@ -128,7 +149,9 @@ check_exit "an installation over the same version" 0 "$setup" /S
 check_running
 check_foreign_file
 check_absent_entry
-check_held_uninstaller
+check_held_file uninstall.exe
+check_held_file LICENSE.txt
+check_file_never_released LICENSE.txt
 check_exit "a silent removal" 0 "$folder/uninstall.exe" /S
 check_removed
 rm -r "$(dirname "$settings")"
