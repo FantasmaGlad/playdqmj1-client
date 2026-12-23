@@ -339,6 +339,38 @@ fn a_replay_leaves_out_the_sounds_that_a_stronger_one_refused() -> Result<(), St
 }
 
 #[test]
+fn a_replay_plays_the_sound_the_player_holds_and_not_the_stronger_one_that_ended()
+-> Result<(), String> {
+    let play = AudioCommand::PlayStream;
+    let [strong, weak, weaker] = [
+        sequence(9, 64, 0)?,
+        sequence(9, 10, 100)?,
+        sequence(9, 5, 100)?,
+    ];
+    let (voice, wind) = (stream(0, 64, false)?, stream(0, 63, true)?);
+    let mut line = Line::new();
+    line.send(&strong);
+    line.send(&play(voice));
+    line.player.render(&mut vec![0.0; 96_000 * 2]);
+    for command in [&weak, &weaker, &play(Arc::clone(&wind))] {
+        line.send(command);
+    }
+    assert_eq!(line.player.report().rejected_commands, 1);
+    line.play_for(1);
+    assert_eq!(line.reopen(), [weak, play(wind)]);
+
+    let mut line = Line::new();
+    for command in [&strong, &weaker] {
+        line.send(command);
+    }
+    line.play_for(0);
+    assert_eq!(line.reopen(), [strong]);
+    line.play_for(20);
+    assert_eq!(line.reopen(), []);
+    Ok(())
+}
+
+#[test]
 fn a_latency_that_is_absent_or_too_long_to_count_is_named_and_never_cut() {
     let mut output = OutputReport::worklet();
     assert_eq!(output.latency_us, Err(MeasureGap::NoTimestamp));

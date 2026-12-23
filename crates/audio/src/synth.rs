@@ -193,6 +193,8 @@ impl Synth {
             stolen_voices: now.stolen_voices - before.stolen_voices,
             sequence_players: self.control.playing(),
             stream_players: self.streams.playing(),
+            sequence_priorities: self.control.priorities(),
+            stream_priorities: self.streams.priorities(),
             frames_rendered: self.frames_rendered,
             source_bits: self.source_bits,
             output_channels: OUTPUT_CHANNELS,
