@@ -11,7 +11,8 @@ use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
 use crate::home::{self, HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuView};
-use crate::menu_layout::MenuLayout;
+use crate::menu_layout::{LEAST_TARGET, MenuLayout};
+use crate::menu_pointer::MenuTarget;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{PANEL, TEXT};
 use crate::panel_grid::{PanelGrid, ROWS_PER_SCALE};
@@ -24,18 +25,20 @@ const SCALE_WIDTH: u32 = 500;
 #[derive(Debug, Clone, Copy)]
 struct SurfaceLayout {
     size: (u32, u32),
+    target: i32,
     charts: ChartsLayout,
     menu: MenuLayout,
     home: PanelGrid,
 }
 
 impl SurfaceLayout {
-    fn for_surface(size: (u32, u32)) -> Self {
+    fn for_surface(size: (u32, u32), target: i32) -> Self {
         let scale = (size.1 / ROWS_PER_SCALE).min(size.0 / SCALE_WIDTH);
         Self {
             size,
+            target,
             charts: ChartsLayout::for_surface(size, pixels(scale).max(1)),
-            menu: MenuLayout::for_surface(size),
+            menu: MenuLayout::with_targets(size, target),
             home: home::layout(size),
         }
     }
@@ -48,6 +51,7 @@ pub struct OverlayState<'a> {
     pub host: HomeHost,
     pub takes_drops: bool,
     pub size: (u32, u32),
+    pub dpi_scale: f32,
     pub elapsed_ms: f32,
 }
 
@@ -119,7 +123,7 @@ impl Overlay {
             self.stale = true;
             return;
         }
-        let layout = self.layout_for(state.size);
+        let layout = self.layout_for(state.size, state.dpi_scale);
         self.since_refresh_ms += state.elapsed_ms;
         let refresh = self.stale || self.since_refresh_ms >= REFRESH_MS;
         let graphs = state.flags.visible && state.flags.show_graphs;
@@ -253,11 +257,18 @@ impl Overlay {
         }
     }
 
-    fn layout_for(&mut self, size: (u32, u32)) -> SurfaceLayout {
+    pub fn menu_target(&self, session: &Session, menu: &EscMenu) -> Option<MenuTarget> {
+        let layout = self.layout.as_ref().filter(|_| menu.open)?;
+        let (target, _) = menu.aimed(self.menu_view(session), &layout.menu)?;
+        Some(target)
+    }
+
+    fn layout_for(&mut self, size: (u32, u32), dpi_scale: f32) -> SurfaceLayout {
+        let target = (LEAST_TARGET as f32 * dpi_scale.max(1.0)).ceil() as i32;
         match self.layout {
-            Some(layout) if layout.size == size => layout,
+            Some(layout) if (layout.size, layout.target) == (size, target) => layout,
             _ => {
-                let layout = SurfaceLayout::for_surface(size);
+                let layout = SurfaceLayout::for_surface(size, target);
                 self.layout = Some(layout);
                 self.stale = true;
                 layout

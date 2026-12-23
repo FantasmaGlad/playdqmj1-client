@@ -8,9 +8,10 @@ use playdqmj1_engine::{
 
 use crate::menu_layout::{MIN_COLUMNS, MenuLayout, ROW_COUNT, SETTINGS_LINE, TITLE_LINE};
 use crate::menu_page::Page;
+use crate::menu_pointer::steps;
 use crate::menu_values::{adjust, reshape};
 use crate::painter::{Painter, Rgba};
-use crate::palette::{MUTED, TEXT};
+use crate::palette::{HOVER, MUTED, TEXT};
 
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xE0];
 const SELECT_HINT: &str = "Up/Down row  Left/Right value";
@@ -30,7 +31,7 @@ pub enum MenuRow {
     Music,
 }
 
-const ROWS: [MenuRow; ROW_COUNT] = [
+pub const ROWS: [MenuRow; ROW_COUNT] = [
     MenuRow::Setting(SettingKind::Display),
     MenuRow::Setting(SettingKind::Format),
     MenuRow::Setting(SettingKind::Quality),
@@ -98,10 +99,21 @@ impl MenuView<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EscMenu {
     pub open: bool,
+    pub pointer: Option<(i32, i32)>,
     selected: usize,
 }
 
 impl EscMenu {
+    pub const fn index(&self) -> usize {
+        self.selected
+    }
+
+    pub const fn select(&mut self, index: usize) {
+        if index < ROWS.len() {
+            self.selected = index;
+        }
+    }
+
     pub const fn selected(&self) -> MenuRow {
         ROWS[self.selected]
     }
@@ -148,6 +160,9 @@ impl EscMenu {
     pub fn draw(&self, painter: &mut Painter, view: MenuView<'_>, layout: &MenuLayout) {
         painter.scale = layout.grid.scale;
         painter.rect(layout.grid.panel, PANEL);
+        if let Some((_, zone)) = self.aimed(view, layout).filter(|(_, zone)| zone.width > 0) {
+            painter.rect(zone, HOVER);
+        }
         let mut page = Page::new(painter, layout);
         page.print(TITLE_LINE, 0, TEXT, format_args!("{TITLE}"));
         let first = layout.first_row(self.selected);
@@ -170,6 +185,9 @@ impl EscMenu {
             MenuRow::Setting(SettingKind::Vsync) => page.periods(view),
             MenuRow::Setting(SettingKind::Limit) => page.limit(view),
             _ => {}
+        }
+        if let Some(steps) = steps(self.selected()) {
+            page.steps(steps.map(|(_, label)| label));
         }
         let hint = match self.selected() {
             MenuRow::Rom => ROM_HINT,

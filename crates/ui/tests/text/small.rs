@@ -166,6 +166,8 @@ fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
     let aim = "Auto at 100%: not reported";
     assert_eq!(line(&quads, "Auto at"), aim, "{}", text(&quads));
     let (quads, _) = menu(3, settings, (320, 240));
+    assert_eq!(line(&quads, "Settings"), "Settings  rows 1-6 of 10");
+    let (quads, _) = menu(3, settings, (320, 480));
     assert_eq!(line(&quads, "Settings"), "Settings");
 }
 

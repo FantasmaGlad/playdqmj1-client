@@ -1,4 +1,5 @@
 mod redraws;
+mod report;
 mod rom_source;
 mod surfaces;
 
@@ -10,19 +11,17 @@ use playdqmj1_engine::contract;
 use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
-    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, PlatformReport, SequenceJob,
-    SequenceStep, Session, SettingChange, Stopwatch, VsyncMode, Window,
+    BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, SequenceJob, SequenceStep, Session,
+    SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameWaits, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::redraws::Redraws;
+use crate::report::{platform_report, platform_report_without_display};
 use crate::rom_source::JsRomSource;
 use crate::surfaces::{CONTEXT_LOST, WatchedCanvas};
-
-const TARGET: &str = "wasm32";
-const CPU_SCOPE: &str = "tick_frame";
 
 #[wasm_bindgen]
 #[derive(Debug)]
@@ -190,6 +189,7 @@ impl PlayDqmj1Session {
             self.redraws.forget_screen();
         }
         self.dpi_scale = dpi_scale;
+        self.frontend.dpi_scale = dpi_scale;
         if let Some(display) = self.display.as_mut() {
             display.resize(Window::Main, self.width, self.height);
         }
@@ -254,6 +254,19 @@ impl PlayDqmj1Session {
         if let Some(key) = Key::from_code(code) {
             self.frontend.key_up(key);
         }
+    }
+
+    pub fn pointer_move(&mut self, x: i32, y: i32) {
+        self.frontend.pointer_moved(Some((x, y)));
+    }
+
+    pub fn pointer_leave(&mut self) {
+        self.frontend.pointer_moved(None);
+    }
+
+    pub fn pointer_down(&mut self) -> Option<String> {
+        let event = self.frontend.pointer_down()?;
+        Some(self.event_json(event))
     }
 
     pub fn focus_lost(&mut self) {
@@ -374,17 +387,5 @@ impl PlayDqmj1Session {
             height: self.height,
             dpi_scale: self.dpi_scale,
         })
-    }
-}
-
-fn platform_report(display: &Display, surface: Option<SurfaceStats>) -> PlatformReport {
-    platform_report_without_display(surface).with_display(display)
-}
-
-fn platform_report_without_display(surface: Option<SurfaceStats>) -> PlatformReport {
-    PlatformReport {
-        surface,
-        memory_bytes: surfaces::module_memory_bytes(),
-        ..PlatformReport::new(TARGET, CPU_SCOPE)
     }
 }

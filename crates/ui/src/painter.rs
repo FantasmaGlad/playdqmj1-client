@@ -17,6 +17,12 @@ pub struct Rect {
     pub height: i32,
 }
 
+impl Rect {
+    pub const fn contains(self, (x, y): (i32, i32)) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Painter {
     atlas: FontAtlas,

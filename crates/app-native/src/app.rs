@@ -2,6 +2,7 @@ mod files;
 mod keyboard;
 mod music;
 mod pacing;
+mod pointer;
 mod storage;
 
 use std::path::{Path, PathBuf};
@@ -16,7 +17,8 @@ use playdqmj1_engine::{
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameWaits, Frontend};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
@@ -119,6 +121,7 @@ impl NativeApp {
                 .map_err(|err| format!("window creation failed: {err}"))?,
         );
         self.frontend.takes_drops = !is_wayland(event_loop);
+        self.frontend.dpi_scale = main.scale_factor() as f32;
         let size = main.inner_size();
         let config = DisplayConfig {
             adapter: AdapterChoice::Fastest,
@@ -236,6 +239,13 @@ impl NativeApp {
         self.frontend.session.snapshot(report).to_json()
     }
 
+    fn resized(&mut self, screen: Screen, size: PhysicalSize<u32>) {
+        if let Some(windows) = self.windows.as_mut() {
+            windows.display.resize(screen, size.width, size.height);
+        }
+        self.geometry_changed(screen);
+    }
+
     fn geometry_changed(&mut self, screen: Screen) {
         if let (Screen::Main, Some(windows)) = (screen, self.windows.as_ref()) {
             remember_geometry(&windows.main, &mut self.storage.preferences);
@@ -283,12 +293,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 .frontend
                 .session
                 .apply(SettingChange::Display(DisplayMode::Adaptive)),
-            WindowEvent::Resized(size) => {
-                if let Some(windows) = self.windows.as_mut() {
-                    windows.display.resize(screen, size.width, size.height);
-                }
-                self.geometry_changed(screen);
-            }
+            WindowEvent::Resized(size) => self.resized(screen, size),
             WindowEvent::Moved(_) => {
                 self.refresh_asked = None;
                 self.geometry_changed(screen);
@@ -299,11 +304,9 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 is_synthetic,
                 ..
             } if !is_synthetic || event.state == ElementState::Released => self.key(&event),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } if screen == Screen::Main => self.act(self.frontend.pointer_down()),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } if screen == Screen::Main => {
+                self.frontend.dpi_scale = scale_factor as f32;
+            }
             WindowEvent::DroppedFile(path) => self.open_rom(path),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
@@ -319,6 +322,10 @@ impl ApplicationHandler<AppEvent> for NativeApp {
                 if self.pacer.redraw_signaled(Instant::now(), unpaced) {
                     self.draw_frame();
                 }
+            }
+            event if screen == Screen::Main => {
+                let event = pointer::point(&mut self.frontend, &event);
+                self.act(event);
             }
             _ => {}
         }

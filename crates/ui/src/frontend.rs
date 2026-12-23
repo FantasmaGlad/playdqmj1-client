@@ -10,6 +10,7 @@ use playdqmj1_gfx::overlay::OverlayQuad;
 use crate::debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 use crate::home::{HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuAction};
+use crate::menu_pointer::MenuTarget;
 use crate::overlay::{Overlay, OverlayState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct Frontend {
     pub flags: DebugFlags,
     pub menu: EscMenu,
     pub takes_drops: bool,
+    pub dpi_scale: f32,
     host: HomeHost,
     chord: F3Chord,
     overlay: Overlay,
@@ -59,6 +61,7 @@ impl Frontend {
             flags: DebugFlags::default(),
             menu: EscMenu::default(),
             takes_drops: true,
+            dpi_scale: 1.0,
             host: HomeHost::Client,
             chord: F3Chord::default(),
             overlay: Overlay::new(),
@@ -113,8 +116,12 @@ impl Frontend {
             return None;
         }
         if !self.menu.open {
-            return (key == Key::Enter).then(|| self.pointer_down()).flatten();
+            return (key == Key::Enter).then(|| self.ask_rom()).flatten();
         }
+        self.choose(press)
+    }
+
+    fn choose(&mut self, press: KeyPress) -> Option<UiEvent> {
         match self.accepted(press)? {
             MenuAction::Setting(change) => {
                 self.session.apply(change);
@@ -174,7 +181,48 @@ impl Frontend {
         self.session.refuse_rom(reason);
     }
 
-    pub fn pointer_down(&self) -> Option<UiEvent> {
+    pub fn pointer_moved(&mut self, at: Option<(i32, i32)>) {
+        let before = self.menu_target();
+        self.menu.pointer = at;
+        if self.menu_target() != before {
+            self.overlay.invalidate();
+        }
+    }
+
+    pub fn pointer_down(&mut self) -> Option<UiEvent> {
+        if !self.menu.open {
+            return self.ask_rom();
+        }
+        let target = self.menu_target()?;
+        self.overlay.invalidate();
+        match target {
+            MenuTarget::Close => self.menu.open = false,
+            MenuTarget::Row(index) => self.menu.select(index),
+            MenuTarget::Press(index, key) => {
+                self.menu.select(index);
+                return self.choose(KeyPress::from(key));
+            }
+            MenuTarget::Step(key) => {
+                return self.choose(KeyPress {
+                    shift: true,
+                    ..KeyPress::from(key)
+                });
+            }
+            MenuTarget::Choice(change) => {
+                let settings = *self.session.settings();
+                self.session.apply(change);
+                let is_new = *self.session.settings() != settings;
+                return is_new.then_some(UiEvent::SettingChanged(change));
+            }
+        }
+        None
+    }
+
+    fn menu_target(&self) -> Option<MenuTarget> {
+        self.overlay.menu_target(&self.session, &self.menu)
+    }
+
+    fn ask_rom(&self) -> Option<UiEvent> {
         HomeView::is_shown(&self.session, &self.menu, self.host).then_some(UiEvent::OpenRom)
     }
 
@@ -271,6 +319,7 @@ impl Frontend {
             host: self.host,
             takes_drops: self.takes_drops,
             size,
+            dpi_scale: self.dpi_scale,
             elapsed_ms: self.session.elapsed_ms(),
         };
         self.overlay.prepare(&mut self.session, state, platform);

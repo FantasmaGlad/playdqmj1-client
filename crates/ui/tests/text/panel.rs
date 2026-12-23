@@ -530,7 +530,9 @@ fn a_refused_file_is_explained_with_the_panel_and_the_menu_open() {
         assert!(!home.contains("drop the file"), "{size:?} {home}");
         ui.key_down(Key::Escape);
         assert!(ui.menu.open);
-        let menu = shown(&mut ui);
+        shown(&mut ui);
+        let above = ui.overlay().iter().rposition(|quad| quad.texels[2] == 0);
+        let menu = text(&ui.overlay()[above.unwrap_or(0)..]);
         assert!(menu.contains("> Display"), "{size:?} {menu}");
     }
 }

@@ -9,10 +9,11 @@ use crate::figures::Hundredths;
 use crate::menu::{MenuRow, MenuView};
 use crate::menu_layout::{
     ARROW_COLUMNS, COST_LINES, CPU_COLUMNS, GPU_COLUMNS, LABEL_COLUMNS, MARKER_COLUMNS,
-    MIN_COLUMNS, MenuLayout, PICTURE_COLUMNS,
+    MIN_COLUMNS, MenuLayout, PICTURE_COLUMNS, STEPS,
 };
+use crate::menu_pointer::choices;
 use crate::menu_values::{RowValue, clipped, row_text};
-use crate::painter::{Painter, Rgba, columns_of};
+use crate::painter::{Painter, Rgba, columns_of, pixels};
 use crate::palette::{MUTED, TEXT};
 
 const SELECTED: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
@@ -64,8 +65,12 @@ impl<'a> Page<'a> {
 impl Page<'_> {
     pub fn print(&mut self, line: usize, column: usize, color: Rgba, text: fmt::Arguments<'_>) {
         let grid = &self.layout.grid;
-        self.painter
-            .print(grid.cell(line, column), grid.columns - column, color, text);
+        self.painter.print(
+            self.layout.cell(line, column),
+            grid.columns - column,
+            color,
+            text,
+        );
     }
 
     pub fn setting(&mut self, line: usize, row: MenuRow, view: MenuView<'_>, selected: bool) {
@@ -127,18 +132,28 @@ impl Page<'_> {
         line
     }
 
+    pub fn steps(&mut self, labels: [&str; STEPS]) {
+        let (_, y) = self.layout.cell(self.layout.step_line(), 0);
+        for (label, zone) in labels.into_iter().zip(self.layout.steps()) {
+            let columns = label.len() + 2;
+            let width = pixels(columns) * self.painter.advance();
+            let origin = (zone.x + (zone.width - width) / 2, y);
+            self.painter
+                .print(origin, columns, TEXT, format_args!("[{label}]"));
+        }
+    }
+
     pub fn resolutions(&mut self, view: MenuView<'_>) {
         let label = SettingKind::Resolution.label();
         let title = MARKER_COLUMNS + self.layout.cost_label_columns;
         let text = format_args!("{label:<title$}{:>COST_COLUMNS$}", "GPU ms");
         self.print(self.layout.cost_line(), 0, MUTED, text);
         let report = view.resolution;
-        let listed = Resolution::LISTED;
-        let chosen = listed.iter().position(|r| *r == view.settings.resolution);
-        let first = chosen.unwrap_or(0).saturating_sub(1);
-        let first = first.min(listed.len() - COST_LINES);
-        for (index, resolution) in listed.into_iter().skip(first).take(COST_LINES).enumerate() {
-            let change = SettingChange::Resolution(resolution);
+        let row = MenuRow::Setting(SettingKind::Resolution);
+        for (index, change) in choices(row, view.settings).iter().copied().enumerate() {
+            let SettingChange::Resolution(resolution) = change else {
+                continue;
+            };
             let line = self.option(index, change, view);
             let scale = match resolution {
                 Resolution::Auto => report.scale.ok().filter(|_| report.target_ms.is_ok()),
@@ -230,21 +245,17 @@ impl Page<'_> {
             Ok(rate) => self.print(line + 1, 0, MUTED, format_args!("Reached: {rate} FPS")),
             Err(_) => self.print(line + 1, 0, MUTED, format_args!("Reached: {NOT_MEASURED}")),
         }
-        self.stable(line + 2, view);
+        let note = self.layout.note_line();
         if view.settings.vsync == VsyncMode::Auto {
-            self.print(
-                self.layout.note_line(),
-                0,
-                MUTED,
-                format_args!("{SCREEN_NOTE}"),
-            );
+            self.print(note, 0, MUTED, format_args!("{SCREEN_NOTE}"));
         }
+        self.stable(note, view);
         self.picture(view);
     }
 
     fn stable(&mut self, line: usize, view: MenuView<'_>) {
         if view.gap(SettingChange::Limit(FrameLimit::Stable)).is_some() {
-            self.print(line, 0, REFUSED, format_args!("{STABLE_NOTE}"));
+            self.print(line + 1, 0, REFUSED, format_args!("{STABLE_NOTE}"));
         } else if let Ok(rate) = view.resolution.stable {
             let rate = rate.per_second();
             self.print(line, 0, MUTED, format_args!("Stable holds {rate} FPS"));

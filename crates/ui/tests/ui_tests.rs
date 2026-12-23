@@ -509,15 +509,16 @@ fn menu_panel_is_identical_for_every_selection_value_cost_and_name() {
 
 #[test]
 fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
-    const VOLUME_LINE: usize = 7;
+    const VOLUME_ROW: usize = 6;
     const VALUE_COLUMN: usize = 12;
     let costs = Costs::default();
     let periods = FramePeriods::default();
     for size in SURFACES {
         let layout = MenuLayout::for_surface(size);
-        let (arrow, top) = layout
-            .grid
-            .cell(VOLUME_LINE, VALUE_COLUMN + layout.value_columns + 1);
+        let mut menu = EscMenu::default();
+        menu.select(VOLUME_ROW);
+        let volume_line = 1 + VOLUME_ROW - layout.first_row(VOLUME_ROW);
+        let (arrow, top) = layout.cell(volume_line, VALUE_COLUMN + layout.value_columns + 1);
         let glyphs = |volume| {
             let mut painter = Painter::new(FontAtlas::embedded());
             let view = MenuView {
@@ -532,7 +533,7 @@ fn the_volume_bar_fills_with_the_volume_and_stops_before_the_arrow() {
                 model: None,
                 music: None,
             };
-            EscMenu::default().draw(&mut painter, view, &layout);
+            menu.draw(&mut painter, view, &layout);
             let row = painter.quads().iter().copied();
             row.filter(|quad| i32::from(quad.rect[1]) == top)
                 .collect::<Vec<OverlayQuad>>()
@@ -567,7 +568,9 @@ fn menu_keeps_the_end_of_long_names_and_every_label_whole() {
     };
     let glyphs = |model| {
         let mut painter = Painter::new(FontAtlas::embedded());
-        EscMenu::default().draw(&mut painter, view(model), &layout);
+        let mut menu = EscMenu::default();
+        menu.select(8);
+        menu.draw(&mut painter, view(model), &layout);
         painter.quads().to_vec()
     };
     let long = format!("{}/m000b.nsbmd", "directory".repeat(9));
