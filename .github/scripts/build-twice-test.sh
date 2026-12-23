@@ -50,6 +50,18 @@ check_differences() {
   printf '#!/bin/sh\nprintf "Load command 10\\n     cmd LC_UUID\\n cmdsize 24\\n    uuid 0A1B\\n"\n' > "$work/bin/otool"
   chmod +x "$work/bin/otool"
   accepts_with "difference: the identifier of macOS" "LC_UUID 0A1B" env "PATH=$work/bin:$PATH" "${run[@]:0:3}" macos-aarch64
+  printf 'RSDSa' >> "$work/first.exe"
+  accepts_with "difference: a longer first file" "offset 545 to 549: 5 bytes only in the longer file" "${run[@]}"
+  accepts_with "difference: the bytes of the longer file count" "10 bytes differ in 4 ranges" "${run[@]}"
+  printf 'RSDS' > "$work/second.exe"
+  printf 'RSDSa' > "$work/first.exe"
+  accepts_with "difference: one more byte" "offset 4: 1 byte only in the longer file" "${run[@]:0:3}" linux-x86_64
+  accepts_with "difference: a single byte" "1 byte differs in 1 range" "${run[@]:0:3}" linux-x86_64
+  refuses "difference: the bytes come before a format that is not read" "1 byte differs in 1 range" "${run[@]}"
+  create_linked_pe 7 RSDSa > "$work/first.exe"
+  truncate --size 530 "$work/first.exe"
+  cp "$work/first.exe" "$work/second.exe"
+  refuses "difference: a debug entry that is cut" "debug directory at offset 512" "${run[@]}"
   rm "$work/second.exe"
   refuses "difference: an absent file" "second.exe: No such file" "${run[@]}"
 }
@@ -141,7 +153,7 @@ check_builds() {
   # shellcheck disable=SC2016
   create_repository client.cdx.json '$(basename $1)' ""
   refuses "builds: two clients that differ" "in two directories differ on setup.exe" "${run[@]}"
-  refuses "builds: the difference of the clients" "offset 544 to 544: 1 bytes differ" "${run[@]}"
+  refuses "builds: the difference of the clients" "offset 544: 1 byte differs" "${run[@]}"
   accepts "builds: the clients that differ are kept" test -s "$work/clients-differs/first/playdqmj1.exe" \
     -a -s "$work/clients-differs/second/playdqmj1.exe" -a -s "$work/clients-differs/second/setup.exe"
   touch "$work/repository/extra"

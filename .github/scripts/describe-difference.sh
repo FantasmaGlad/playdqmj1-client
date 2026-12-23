@@ -14,6 +14,14 @@ number() {
   od -An -v -t "u$3" -j "$2" -N "$3" "$1" | tr -d ' \r\n'
 }
 
+bytes() {
+  if [ "$1" -eq 1 ]; then
+    echo "1 byte"
+  else
+    echo "$1 bytes"
+  fi
+}
+
 differing_bytes() {
   local code=0
   cmp -l "$1" "$2" || code=$?
@@ -21,9 +29,15 @@ differing_bytes() {
 }
 
 list_ranges() {
-  awk -v listed="$LISTED" -v gap="$GAP" '
+  awk -v listed="$LISTED" -v gap="$GAP" -v first="$1" -v second="$2" '
+    function plural(number, word) {
+      return sprintf("%d %s%s", number, word, number == 1 ? "" : "s")
+    }
+    function place(start, end) {
+      return start == end ? sprintf("offset %d", start) : sprintf("offset %d to %d", start, end)
+    }
     function show() {
-      if (ranges <= listed) printf "  offset %d to %d: %d bytes differ\n", start, end, count
+      if (ranges <= listed) print "  " place(start, end) ": " plural(count, "byte") (count == 1 ? " differs" : " differ")
     }
     {
       offset = $1 - 1
@@ -38,13 +52,18 @@ list_ranges() {
     }
     END {
       if (NR > 0) show()
-      if (ranges > listed) printf "  and %d more ranges\n", ranges - listed
-      printf "%d bytes differ in %d ranges\n", NR, ranges
+      if (ranges > listed) print "  and " plural(ranges - listed, "more range")
+      shorter = first < second ? first : second
+      longer = first < second ? second : first
+      extra = longer - shorter
+      if (extra > 0) print "  " place(shorter, longer - 1) ": " plural(extra, "byte") " only in the longer file"
+      total = NR + extra
+      print plural(total, "byte") (total == 1 ? " differs" : " differ") " in " plural(ranges + (extra > 0), "range")
     }'
 }
 
 file_offset() {
-  local binary=$1 address=$2 header count entry start size
+  local binary=$1 address=$2 header count entry start size raw
   header=$(number "$binary" 60 4)
   count=$(number "$binary" $((header + 6)) 2)
   entry=$((header + 24 + $(number "$binary" $((header + 20)) 2)))
@@ -52,7 +71,8 @@ file_offset() {
     start=$(number "$binary" $((entry + 12)) 4)
     size=$(number "$binary" $((entry + 16)) 4)
     if [ "$address" -ge "$start" ] && [ "$address" -lt $((start + size)) ]; then
-      echo $((address - start + $(number "$binary" $((entry + 20)) 4)))
+      raw=$(number "$binary" $((entry + 20)) 4)
+      echo $((address - start + raw))
       return
     fi
     entry=$((entry + 40))
@@ -62,10 +82,21 @@ file_offset() {
   return 1
 }
 
+describe_debug_entry() {
+  local binary=$1 entry=$2 stamp kind size offset
+  stamp=$(number "$binary" $((entry + 4)) 4)
+  kind=$(number "$binary" $((entry + 12)) 4)
+  size=$(number "$binary" $((entry + 16)) 4)
+  offset=$(number "$binary" $((entry + 24)) 4)
+  echo "  debug entry of type $kind at offset $offset, $(bytes "$size"), time stamp $stamp"
+}
+
 describe_pe() {
-  local binary=$1 header directory size entry
+  local binary=$1 header stamp checksum directory size entry
   header=$(number "$binary" 60 4)
-  echo "  header at offset $header, time stamp $(number "$binary" $((header + 8)) 4), checksum $(number "$binary" $((header + 88)) 4)"
+  stamp=$(number "$binary" $((header + 8)) 4)
+  checksum=$(number "$binary" $((header + 88)) 4)
+  echo "  header at offset $header, time stamp $stamp, checksum $checksum"
   directory=$(number "$binary" $((header + 184)) 4)
   size=$(number "$binary" $((header + 188)) 4)
   if [ "$size" -eq 0 ]; then
@@ -75,8 +106,7 @@ describe_pe() {
   entry=$(file_offset "$binary" "$directory")
   echo "  debug directory at offset $entry"
   while [ "$size" -ge 28 ]; do
-    echo "  debug entry of type $(number "$binary" $((entry + 12)) 4) at offset $(number "$binary" $((entry + 24)) 4)," \
-      "$(number "$binary" $((entry + 16)) 4) bytes, time stamp $(number "$binary" $((entry + 4)) 4)"
+    describe_debug_entry "$binary" "$entry"
     entry=$((entry + 28))
     size=$((size - 28))
   done
@@ -90,12 +120,14 @@ describe_macho() {
     END {if (!found) print "  no LC_UUID"}'
 }
 
+first_size=$(wc -c < "$1")
+second_size=$(wc -c < "$2")
+echo "$1: $(bytes $((first_size)))"
+echo "$2: $(bytes $((second_size)))"
+differing_bytes "$1" "$2" | list_ranges $((first_size)) $((second_size))
 for binary in "$1" "$2"; do
-  size=$(wc -c < "$binary")
-  echo "$binary: $((size)) bytes"
   case "$target" in
-    windows-*) describe_pe "$binary" ;;
-    macos-*) describe_macho "$binary" ;;
+    windows-*) echo "$binary:" && describe_pe "$binary" ;;
+    macos-*) echo "$binary:" && describe_macho "$binary" ;;
   esac
 done
-differing_bytes "$1" "$2" | list_ranges
