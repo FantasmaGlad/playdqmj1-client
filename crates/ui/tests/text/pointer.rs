@@ -1,7 +1,7 @@
 use playdqmj1_engine::diagnostics::{Costs, FramePeriods};
 use playdqmj1_engine::{
-    FIFO_ONLY, FrameLimit, Key, PictureFormat, PlatformReport, Resolution, ResolutionReport, Scale,
-    Session, SettingChange, SettingKind, Settings,
+    FIFO_ONLY, FrameLimit, Key, PictureFormat, PlatformReport, QualityPreset, Resolution,
+    ResolutionReport, Scale, Session, SettingChange, SettingKind, Settings,
 };
 use playdqmj1_ui::painter::pixels;
 use playdqmj1_ui::palette::HOVER;
@@ -217,7 +217,7 @@ fn the_arrows_of_a_row_give_every_value_the_keyboard_gives() {
 #[test]
 fn a_click_on_a_listed_value_sets_it_and_a_refused_one_cannot_be_clicked() {
     let mut mouse = Mouse::new(WINDOW);
-    for index in [0, 2, 3, 4] {
+    for index in [0, 3, 4, 2] {
         mouse.select(index);
         let MenuRow::Setting(kind) = mouse.ui.menu.selected() else {
             unreachable!("row {index}");
@@ -245,6 +245,8 @@ fn a_click_on_a_listed_value_sets_it_and_a_refused_one_cannot_be_clicked() {
             assert!(marked.starts_with(&format!("* {value}")), "{marked}");
         }
     }
+    let high = SettingChange::Quality(QualityPreset::High);
+    mouse.ui.session.apply(high);
     mouse.select(3);
     let settings = *mouse.ui.session.settings();
     mouse.ui.session.resolution.gaps[Scale::Half.index()] = Some("out_of_memory");
@@ -259,6 +261,23 @@ fn a_click_on_a_listed_value_sets_it_and_a_refused_one_cannot_be_clicked() {
         let open = zones.iter().filter(is_choice).count();
         assert_eq!(open, if index == 3 { 3 } else { 1 });
     }
+}
+
+#[test]
+fn a_console_picture_offers_no_resolution_to_click() {
+    let measures = (Costs::default(), FramePeriods::default());
+    let report = ResolutionReport::default();
+    let layout = MenuLayout::for_surface(WINDOW);
+    let mut menu = EscMenu::default();
+    menu.select(3);
+    let choices = |change| {
+        let settings = Settings::default().with(change);
+        let zones = menu.zones(view(settings, &report, &measures), &layout);
+        let is_choice = |(target, _): &&Zone| matches!(target, MenuTarget::Choice(_));
+        zones.iter().filter(is_choice).count()
+    };
+    assert_eq!(choices(SettingChange::Quality(QualityPreset::High)), 4);
+    assert_eq!(choices(SettingChange::Quality(QualityPreset::Classic)), 0);
 }
 
 #[test]

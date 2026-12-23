@@ -317,6 +317,9 @@ fn esc_menu_cycles_settings_and_reports_each_change() {
     );
     assert_eq!(ui.key_down(Key::Down), None);
     let half = SettingChange::Resolution(Resolution::Fixed(Scale::Half));
+    assert_eq!(ui.key_down(Key::Right), None);
+    let adaptive = SettingChange::Display(DisplayMode::Adaptive);
+    ui.session.apply(adaptive);
     assert_eq!(ui.key_down(Key::Right), Some(UiEvent::SettingChanged(half)));
     assert_eq!(ui.key_down(Key::Down), None);
     assert_eq!(

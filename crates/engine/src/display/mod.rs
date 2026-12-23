@@ -4,6 +4,7 @@ mod lifecycle;
 mod mode;
 mod presentation;
 mod resolution;
+mod scale_costs;
 #[cfg(test)]
 pub(crate) mod software;
 mod state;

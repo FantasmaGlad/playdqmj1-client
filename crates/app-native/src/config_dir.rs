@@ -93,10 +93,7 @@ impl ConfigDir {
         create_private_dir(&self.0)?;
         let file = File::create(self.file(&format!(".{name}.lock")))?;
         let missing = acquired(patience, || file.try_lock())?;
-        Ok(Lock {
-            _file: file,
-            missing,
-        })
+        Ok(Lock { file, missing })
     }
 
     pub fn write(&self, name: &str, text: &str) -> io::Result<PathBuf> {
@@ -115,8 +112,14 @@ impl ConfigDir {
 
 #[derive(Debug)]
 pub struct Lock {
-    _file: File,
+    file: File,
     pub missing: Option<io::Error>,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        drop(self.file.unlock());
+    }
 }
 
 fn acquired(
@@ -305,6 +308,20 @@ mod tests {
         let mut text = String::new();
         opened.read_to_string(&mut text)?;
         assert_eq!(text, "one\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_lock_ends_with_its_owner_although_a_child_process_still_shares_its_file() -> io::Result<()>
+    {
+        let scratch = Scratch::new("config-shared-lock")?;
+        let dir = ConfigDir::at(scratch.path());
+        let held = dir.lock("s.conf", Duration::ZERO)?;
+        let inherited = held.file.try_clone()?;
+        assert!(dir.lock("s.conf", Duration::ZERO).is_err());
+        drop(held);
+        assert!(dir.lock("s.conf", Duration::ZERO)?.missing.is_none());
+        drop(inherited);
         Ok(())
     }
 }
