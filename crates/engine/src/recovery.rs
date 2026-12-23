@@ -2,13 +2,28 @@ const MAX_ATTEMPTS: u32 = 12;
 const FIRST_DELAY_MS: f32 = 50.0;
 const MAX_DELAY_MS: f32 = 5_000.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Recovery {
     attempts: u32,
     delay_ms: f32,
+    limit: u32,
+}
+
+impl Default for Recovery {
+    fn default() -> Self {
+        Self::limited(MAX_ATTEMPTS)
+    }
 }
 
 impl Recovery {
+    pub const fn limited(limit: u32) -> Self {
+        Self {
+            attempts: 0,
+            delay_ms: 0.0,
+            limit,
+        }
+    }
+
     pub fn fail(&mut self) {
         self.attempts = self.attempts.saturating_add(1);
         self.delay_ms = match self.attempts {
@@ -27,10 +42,15 @@ impl Recovery {
     }
 
     pub const fn is_exhausted(&self) -> bool {
-        self.attempts > MAX_ATTEMPTS
+        self.attempts > self.limit
     }
 
-    pub fn reset(&mut self) {
-        *self = Self::default();
+    pub fn retry_now(&mut self) {
+        self.attempts = self.attempts.min(self.limit);
+        self.delay_ms = 0.0;
+    }
+
+    pub const fn reset(&mut self) {
+        *self = Self::limited(self.limit);
     }
 }

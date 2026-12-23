@@ -358,8 +358,9 @@ fn a_context_the_platform_restores_ends_the_wait_of_the_recovery() -> Result<(),
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
-fn a_loss_after_a_shown_image_never_counts_with_the_previous_ones() -> Result<(), String> {
+fn a_loss_after_steady_images_never_counts_with_the_previous_ones() -> Result<(), String> {
     const LOSSES: u32 = 20;
+    const STEADY_FRAMES: u32 = 60;
     let (mut display, session, screens) = dual_window()?;
     for loss in 1..=LOSSES {
         for screen in &screens {
@@ -372,6 +373,10 @@ fn a_loss_after_a_shown_image_never_counts_with_the_previous_ones() -> Result<()
         }
     }
     for loss in 1..=LOSSES {
+        for _ in 0..STEADY_FRAMES {
+            display.acquire(100.0);
+            draw(&mut display, &session);
+        }
         display.lose_device("the test");
         display.acquire(0.0);
         let mut frames = 0;

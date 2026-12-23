@@ -64,10 +64,12 @@ impl Display {
         let surface = configure(&opened.ctx, opened.swapchain, size, config.unlocked)?;
         let renderer = Renderer::new(opened.ctx, surface.format(), atlas);
         let events = surface.format_note().into_iter().collect();
+        let device = DeviceRecovery::new(source.recovery());
         let mut main = WindowSlot::default();
         main.attach(source, size, surface);
         Ok(Self {
             renderer: Some(renderer),
+            device,
             main,
             events,
             ..Self::closed(config, atlas)
@@ -96,13 +98,20 @@ impl Display {
         }
     }
 
-    pub const fn state(&self) -> DisplayState {
-        if self.renderer.is_some() {
-            DisplayState::Ready
-        } else if self.device.is_exhausted() {
-            DisplayState::DeviceAbandoned
-        } else {
-            DisplayState::DeviceRecovering
+    pub fn state(&self) -> DisplayState {
+        let window = self.main.state();
+        let (is_open, is_spent) = match self.renderer {
+            Some(_) => (
+                matches!(window, WindowState::Ready | WindowState::Detached),
+                window == WindowState::Abandoned,
+            ),
+            None => (false, self.device.is_exhausted()),
+        };
+        match (is_open, is_spent) {
+            (true, _) => DisplayState::Ready,
+            (false, false) => DisplayState::DeviceRecovering,
+            (false, true) if self.main.is_replaceable() => DisplayState::NeedsSurface,
+            (false, true) => DisplayState::DeviceAbandoned,
         }
     }
 
@@ -275,7 +284,7 @@ impl Display {
         for (window, drawn) in drawn {
             let Some(drawn) = drawn else { continue };
             self.slot_mut(window).presented();
-            self.device.reset();
+            self.device.show();
             self.drawn_triangles[window.index()] = drawn.scene.map(|scene| scene.triangles);
             stats = stats.merged(drawn);
         }

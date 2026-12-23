@@ -344,6 +344,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         self.sync_secondary(event_loop);
         self.storage.save_changes(&mut self.frontend.session);
         self.schedule_frame(event_loop);
+        self.stop_without_picture(event_loop);
     }
 }
 
