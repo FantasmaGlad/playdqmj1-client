@@ -124,6 +124,8 @@ check_draft() {
   accepts "the notes name the version" grep -qxF "tag=v1.0.0" "$work/notes"
   accepts_with "the notes name every file to install" "12" notes_name_the_files
   accepts_with "every language of the readme links every file to install" "36" readmes_link_the_files
+  accepts_with "each file is in the column of its processor" "18" readmes_sort_the_files
+  accepts "every image of a readme is in the repository" readmes_hold_their_images
   echo extra > "$work/dist/extra"
   refuses "a file added after verification" "the files to publish are not the verified ones" "${run[@]}"
   rm "$work/dist/extra"
@@ -155,6 +157,27 @@ readmes_link_the_files() {
     done
   done
   echo "$count"
+}
+
+readmes_sort_the_files() {
+  local root="$scripts/../.."
+  awk -F '|' '
+    !/\/releases\/latest\/download\// {next}
+    $3 !~ /(amd64|x86_64)/ || $3 ~ /(arm64|aarch64)/ || $4 !~ /(arm64|aarch64)/ || $4 ~ /(amd64|x86_64)/ {print FILENAME ": " $2; bad = 1}
+    {rows++}
+    END {if (!bad) print rows; exit bad}
+  ' "$root"/README.md "$root"/docs/README.{fr,ja}.md
+}
+
+readmes_hold_their_images() {
+  local root="$scripts/../.." page image images
+  for page in README.md docs/README.fr.md docs/README.ja.md; do
+    images=$(grep -oE '(src|srcset)="[^":]+"' "$root/$page" | cut -d '"' -f 2 | sort -u)
+    [ -n "$images" ] || { echo "no image: $page" && return 1; }
+    while read -r image; do
+      [ -f "$(dirname "$root/$page")/$image" ] || { echo "absent from $page: $image" && return 1; }
+    done <<< "$images"
+  done
 }
 
 runs() {
