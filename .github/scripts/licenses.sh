@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "ERROR: $0, line $LINENO: $BASH_COMMAND ends with code $?" >&2' ERR
 shopt -s nocaseglob nullglob
 
 if [ "$#" -ne 3 ]; then
