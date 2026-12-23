@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s dotglob nullglob
 
 if [ "$#" -ne 2 ]; then
   echo "usage: build-twice.sh <target> <output directory>" >&2
@@ -15,6 +16,10 @@ kept="$out-differs"
 client=playdqmj1
 if [[ "$target" = windows-* ]]; then
   client=playdqmj1.exe
+fi
+if [ -e "$kept" ]; then
+  echo "ERROR: $kept already exists, remove it first" >&2
+  exit 1
 fi
 temporary=${RUNNER_TEMP:-/tmp}
 if command -v cygpath > /dev/null; then
@@ -48,27 +53,46 @@ build() {
 
 same_contents() {
   local first second
-  first=$("$scripts/dmg-contents.sh" "$1") || exit 1
-  second=$("$scripts/dmg-contents.sh" "$2") || exit 1
+  first=$("$scripts/dmg-contents.sh" "$1") || return 2
+  second=$("$scripts/dmg-contents.sh" "$2") || return 2
   diff <(echo "$first") <(echo "$second")
 }
 
 compare() {
-  local name=$1 first="$work/first/$1" second="$work/second/$1"
-  if cmp "$first" "$second"; then
-    return
+  local name=$1 first="$work/first/$1" second="$work/second/$1" code=0 found="in two directories differ on"
+  cmp "$first" "$second" || code=$?
+  if [[ "$code" -eq 1 && "$name" = *.dmg ]]; then
+    code=0
+    found="hold different files in"
+    same_contents "$first" "$second" || code=$?
+    [ "$code" -ne 0 ] || echo "$name: same files, the disk image itself differs"
   fi
-  case "$name" in
-    *.dmg)
-      if same_contents "$first" "$second"; then
-        echo "$name: same files, the disk image itself differs"
-        return
-      fi
-      echo "ERROR: two builds of $revision hold different files in $name" >&2
-      ;;
-    *) echo "ERROR: two builds of $revision in two directories differ on $name" >&2 ;;
+  case "$code" in
+    0) return ;;
+    1) echo "ERROR: two builds of $revision $found $name" >&2 ;;
+    *) echo "ERROR: two builds of $revision cannot be compared on $name" >&2 ;;
   esac
   differing+=("$name")
+}
+
+compare_all() {
+  local file name
+  for file in "$work/first"/*; do
+    name=$(basename "$file")
+    if [ -e "$work/second/$name" ]; then
+      compare "$name"
+    else
+      echo "ERROR: only the first build of $revision holds $name" >&2
+      differing+=("$name")
+    fi
+  done
+  for file in "$work/second"/*; do
+    name=$(basename "$file")
+    if [ ! -e "$work/first/$name" ]; then
+      echo "ERROR: only the second build of $revision holds $name" >&2
+      differing+=("$name")
+    fi
+  done
 }
 
 keep_differences() {
@@ -76,7 +100,9 @@ keep_differences() {
   for side in first second; do
     mkdir -p "$kept/$side"
     for name in "${differing[@]}"; do
-      cp "$work/$side/$name" "$kept/$side/"
+      if [ -e "$work/$side/$name" ]; then
+        cp "$work/$side/$name" "$kept/$side/"
+      fi
     done
     if [ "$target" != materials ]; then
       cp "$work/$side-client/$client" "$kept/$side/"
@@ -89,16 +115,18 @@ keep_differences() {
 
 build "$work/a" "$work/first"
 build "$work/another/directory/b" "$work/second"
-diff <(ls "$work/first") <(ls "$work/second")
 
+files=("$work/first"/* "$work/second"/*)
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "ERROR: the builds of $revision hold no file" >&2
+  exit 1
+fi
 differing=()
-for file in "$work/first"/*; do
-  compare "$(basename "$file")"
-done
+compare_all
 if [ "${#differing[@]}" -gt 0 ]; then
   keep_differences
   exit 1
 fi
 mkdir -p "$out"
 cp "$work/first"/* "$out/"
-ls -l "$out"
+ls -lA "$out"

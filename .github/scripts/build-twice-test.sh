@@ -112,7 +112,7 @@ check_disk_images() {
 
 create_repository() {
   local repository="$work/repository/.github/scripts"
-  rm -rf "$work/repository"
+  rm -rf "$work/repository" "$work/dist-differs" "$work/clients-differs"
   mkdir -p "$repository"
   cp "$scripts/build-twice.sh" "$scripts/build-release.sh" "$scripts/client-version.sh" \
     "$scripts/describe-difference.sh" "$repository/"
@@ -145,26 +145,90 @@ check_builds() {
   accepts_with "builds: two disk images with the same contents" "same files, the disk image itself differs" "${run[@]}"
   create_repository client.dmg "$checkout" "$contents"
   refuses "builds: two disk images with other contents" "hold different files in client.dmg" "${run[@]}"
+  # shellcheck disable=SC2016
+  create_repository client.dmg "$checkout" '"; case $1 in */first/*) echo unreadable >&2; exit 1 ;; esac #'
+  refuses "builds: a first disk image that cannot be read" "cannot be compared on client.dmg" "${run[@]}"
+  # shellcheck disable=SC2016
+  create_repository client.dmg "$checkout" '"; case $1 in */second/*) echo unreadable >&2; exit 1 ;; esac #'
+  refuses "builds: a second disk image that cannot be read" "cannot be compared on client.dmg" "${run[@]}"
+  accepts "builds: the disk images that are not compared are kept" test -s "$work/dist-differs/first/client.dmg" \
+    -a -s "$work/dist-differs/second/client.dmg"
   create_repository client.dmg "$checkout" 'unreadable" >&2; exit 1 #'
-  refuses "builds: two disk images that cannot be read" "unreadable" "${run[@]}"
-  run=("${run[0]}" windows-x86_64 "$work/clients")
+  refuses "builds: two disk images that cannot be read" "cannot be compared on client.dmg" "${run[@]}"
+}
+
+check_file_lists() {
+  local run=("$work/repository/.github/scripts/build-twice.sh" materials "$work/dist")
+  rm -rf "$work/dist"
+  # shellcheck disable=SC2016
+  create_repository common 'same"; [ "$(basename $1)" = b ] || echo "x" > "$2/alone"; echo "same' ""
+  refuses "files: one that the first build alone holds" "only the first build of" "${run[@]}"
+  accepts "files: the one of the first build is kept" test -s "$work/dist-differs/first/alone" -a ! -e "$work/dist-differs/second/alone"
+  # shellcheck disable=SC2016
+  create_repository common 'same"; [ "$(basename $1)" = a ] || echo "x" > "$2/.alone"; echo "same' ""
+  refuses "files: a hidden one that the second build alone holds" "holds .alone" "${run[@]}"
+  accepts "files: the hidden one is kept" test -s "$work/dist-differs/second/.alone"
+  refuses "files: a former difference" "dist-differs already exists" "${run[@]}"
+  accepts "files: no output after a difference" test ! -e "$work/dist"
+  create_repository .hidden same ""
+  accepts "files: a hidden one on both sides" "${run[@]}"
+  accepts "files: the hidden one is part of the output" test -s "$work/dist/.hidden"
+  create_repository common same ""
+  mkdir "$work/broken"
+  printf '#!/bin/sh\nexit 2\n' > "$work/broken/cmp"
+  chmod +x "$work/broken/cmp"
+  refuses "files: a comparison that fails" "cannot be compared on common" env "PATH=$work/broken:$PATH" "${run[@]}"
+  create_repository common same ""
+  printf '#!/bin/sh\n' > "$work/repository/.github/scripts/client-sbom.sh"
+  git -C "$work/repository" -c user.name=Test -c user.email=test@example.invalid commit --quiet --all -m empty
+  refuses "files: two builds without a file" "hold no file" "${run[@]}"
+}
+
+check_clients() {
+  local run=("$work/repository/.github/scripts/build-twice.sh" windows-x86_64 "$work/clients")
   create_repository client.cdx.json same ""
-  accepts "builds: two identical clients" "${run[@]}"
+  accepts "clients: two identical ones" "${run[@]}"
+  accepts "clients: the output" test -s "$work/clients/setup.exe" -a ! -e "$work/clients-differs"
+  rm -r "$work/clients"
   # shellcheck disable=SC2016
   create_repository client.cdx.json '$(basename $1)' ""
-  refuses "builds: two clients that differ" "in two directories differ on setup.exe" "${run[@]}"
-  refuses "builds: the difference of the clients" "offset 544: 1 byte differs" "${run[@]}"
-  accepts "builds: the clients that differ are kept" test -s "$work/clients-differs/first/playdqmj1.exe" \
+  refuses "clients: two that differ" "in two directories differ on setup.exe" "${run[@]}"
+  accepts "clients: those that differ are kept" test -s "$work/clients-differs/first/playdqmj1.exe" \
     -a -s "$work/clients-differs/second/playdqmj1.exe" -a -s "$work/clients-differs/second/setup.exe"
+  accepts "clients: no output after a difference" test ! -e "$work/clients"
+  rm -r "$work/clients-differs"
+  refuses "clients: their difference" "offset 544: 1 byte differs" "${run[@]}"
+}
+
+check_release() {
+  local run=("$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target")
+  create_repository client.cdx.json same ""
   touch "$work/repository/extra"
-  refuses "builds: a checkout with an untracked file" "differs from its commit" \
-    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" materials "$work/dist"
+  refuses "release: a checkout with an untracked file" "differs from its commit" "${run[@]}" materials "$work/dist"
   rm "$work/repository/extra"
-  refuses "builds: an unknown target" "unknown target plan9-mips" \
-    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" plan9-mips "$work/dist"
+  refuses "release: an unknown target" "unknown target plan9-mips" "${run[@]}" plan9-mips "$work/dist"
+}
+
+check_flags() {
+  local run=(env "PATH=$work/toolchain:$PATH" "$scripts/build-client.sh" "$(realpath "$scripts/../..")" "$work/target")
+  mkdir "$work/toolchain"
+  printf '#!/bin/sh\necho /sysroot\n' > "$work/toolchain/rustc"
+  cat > "$work/toolchain/cargo" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' '\n' | grep -v '^--remap-path-prefix=' | paste -s -d ' ' - | sed 's/.*/flags [&]/'
+STUB
+  chmod +x "$work/toolchain"/*
+  accepts_with "flags: macOS" "flags [-Clink-arg=-Wl,-S]" "${run[@]}" aarch64-apple-darwin
+  accepts_with "flags: Windows" "flags [-Ctarget-feature=+crt-static -Ccontrol-flow-guard=yes -Clink-arg=-Brepro]" \
+    "${run[@]}" x86_64-pc-windows-msvc
+  accepts_with "flags: Linux" "flags []" "${run[@]}" x86_64-unknown-linux-gnu
 }
 
 check_differences
 check_disk_images
 check_builds
+check_file_lists
+check_clients
+check_release
+check_flags
 [ "$failures" -eq 0 ]
