@@ -21,6 +21,7 @@ const HINT_LINES: usize = 2;
 const STEP_LINES: usize = 3;
 pub const STEPS: usize = 4;
 pub const LEAST_TARGET: i32 = 24;
+const LARGEST_DPI_SCALE: f32 = 8.0;
 const FEWEST_AIMED_ROWS: usize = 3;
 pub const SCROLL_COLUMNS: usize = "[^] 2-10 of 10 [v]".len();
 const _: () = assert!(TITLE.len() + SCROLL_COLUMNS <= MIN_COLUMNS);
@@ -32,6 +33,15 @@ const COST_FIXED_COLUMNS: usize = MARKER_COLUMNS + CPU_COLUMNS + GPU_COLUMNS;
 const SHORT_LABEL_COLUMNS: usize = "Split Screen".len();
 const COST_LABEL_COLUMNS: usize = "Classic DS 256x192 ".len();
 const MAX_VALUE_COLUMNS: usize = 48;
+
+pub fn least_target(dpi_scale: f32) -> i32 {
+    let scale = if dpi_scale.is_finite() {
+        dpi_scale.clamp(1.0, LARGEST_DPI_SCALE)
+    } else {
+        1.0
+    };
+    (LEAST_TARGET as f32 * scale).ceil() as i32
+}
 
 const fn size_of_rows(rows: usize) -> GridSize {
     GridSize {

@@ -5,3 +5,4 @@ mod pointer;
 mod reader;
 mod reference;
 mod small;
+mod word;

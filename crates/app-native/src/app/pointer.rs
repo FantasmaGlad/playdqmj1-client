@@ -42,6 +42,11 @@ mod tests {
     fn opened() -> Frontend {
         let mut frontend = Frontend::new(Session::new(0));
         frontend.key_down(Key::Escape);
+        draw(&mut frontend);
+        frontend
+    }
+
+    fn draw(frontend: &mut Frontend) {
         let timing = FrameTiming {
             dt_ms: 20.0,
             cpu_ms: 1.0,
@@ -49,7 +54,6 @@ mod tests {
         };
         let report = || PlatformReport::new("native", "test");
         frontend.begin_frame(timing, WINDOW, report);
-        frontend
     }
 
     fn middle(row: usize, part: usize) -> PhysicalPosition<f64> {
@@ -92,6 +96,42 @@ mod tests {
         };
         point(&mut frontend, &left);
         assert_eq!(point(&mut frontend, &click), None);
+    }
+
+    #[test]
+    fn a_click_or_a_finger_on_the_word_opens_the_menu() {
+        let at = PhysicalPosition::new(1_250.0, 15.0);
+        let device_id = DeviceId::dummy();
+        let moved = WindowEvent::CursorMoved {
+            device_id,
+            position: at,
+        };
+        let touch = |phase| {
+            WindowEvent::Touch(Touch {
+                device_id,
+                phase,
+                location: at,
+                force: None,
+                id: 0,
+            })
+        };
+        let click = press(MouseButton::Left, ElementState::Pressed);
+        for (calls, press) in [
+            ([moved.clone(), moved], click),
+            (
+                [touch(TouchPhase::Started), touch(TouchPhase::Ended)],
+                touch(TouchPhase::Started),
+            ),
+        ] {
+            let mut frontend = Frontend::in_page(Session::new(0));
+            for call in calls {
+                assert_eq!(point(&mut frontend, &call), None);
+            }
+            assert!(!frontend.menu.open);
+            draw(&mut frontend);
+            assert_eq!(point(&mut frontend, &press), None);
+            assert!(frontend.menu.open);
+        }
     }
 
     #[test]

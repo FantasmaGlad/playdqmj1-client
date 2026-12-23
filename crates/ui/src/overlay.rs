@@ -11,8 +11,9 @@ use crate::f3_panel::{MARGIN, draw_panel};
 use crate::font::FontAtlas;
 use crate::home::{self, HomeHost, HomeView};
 use crate::menu::{EscMenu, MenuView};
-use crate::menu_layout::{LEAST_TARGET, MenuLayout};
+use crate::menu_layout::{MenuLayout, least_target};
 use crate::menu_pointer::MenuTarget;
+use crate::menu_word::MenuWord;
 use crate::painter::{Painter, Rect, pixels};
 use crate::palette::{PANEL, TEXT};
 use crate::panel_grid::{PanelGrid, ROWS_PER_SCALE};
@@ -21,7 +22,6 @@ pub const REFRESH_MS: f32 = 200.0;
 pub const BANNER_MS: f32 = 5_000.0;
 const CHART_STEP_BUCKETS: u64 = 2;
 const SCALE_WIDTH: u32 = 500;
-const LARGEST_DPI_SCALE: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy)]
 struct SurfaceLayout {
@@ -30,18 +30,39 @@ struct SurfaceLayout {
     charts: ChartsLayout,
     menu: MenuLayout,
     home: PanelGrid,
+    word: MenuWord,
 }
 
 impl SurfaceLayout {
     fn for_surface(size: (u32, u32), target: i32) -> Self {
         let scale = (size.1 / ROWS_PER_SCALE).min(size.0 / SCALE_WIDTH);
+        let scale = pixels(scale).max(1);
+        let charts = ChartsLayout::for_surface(size, scale);
         Self {
             size,
             target,
-            charts: ChartsLayout::for_surface(size, pixels(scale).max(1)),
+            charts,
             menu: MenuLayout::with_targets(size, target),
             home: home::layout(size),
+            word: MenuWord::for_surface(size, target, charts.width, scale),
         }
+    }
+
+    fn panel_height(&self, graphs: bool) -> i32 {
+        if graphs {
+            self.charts.top
+        } else {
+            pixels(self.size.1)
+        }
+    }
+
+    fn word_zone(&self, graphs: bool, home: bool) -> Rect {
+        let floor = self.panel_height(graphs);
+        let panel = self.home.panel;
+        if home && !self.word.is_clear_of(panel, floor) {
+            return self.word.above(floor.min(panel.y));
+        }
+        self.word.above(floor)
     }
 }
 
@@ -54,6 +75,7 @@ pub struct OverlayState<'a> {
     pub size: (u32, u32),
     pub dpi_scale: f32,
     pub elapsed_ms: f32,
+    pub shows_word: bool,
 }
 
 #[derive(Debug)]
@@ -71,6 +93,7 @@ pub struct Overlay {
     log_revision: u64,
     banner_ms: f32,
     home: bool,
+    word: Option<Rect>,
 }
 
 impl Overlay {
@@ -89,6 +112,7 @@ impl Overlay {
             log_revision: 0,
             banner_ms: 0.0,
             home: false,
+            word: None,
         }
     }
 
@@ -119,19 +143,22 @@ impl Overlay {
             forget_platform(session);
         }
         let is_empty = state.size.0 == 0 || state.size.1 == 0;
-        if is_empty || !(open || banner || home) {
+        if is_empty || !(open || banner || home || state.shows_word) {
             self.painter.truncate(0);
             self.stale = true;
+            self.word = None;
             return;
         }
         let layout = self.layout_for(state.size, state.dpi_scale);
+        let graphs = state.flags.visible && state.flags.show_graphs;
+        self.stale |= state.shows_word != self.word.is_some();
         self.since_refresh_ms += state.elapsed_ms;
         let refresh = self.stale || self.since_refresh_ms >= REFRESH_MS;
-        let graphs = state.flags.visible && state.flags.show_graphs;
         if refresh {
             self.stale = false;
             self.since_refresh_ms = 0.0;
             self.painter.truncate(0);
+            self.word = state.shows_word.then(|| layout.word_zone(graphs, home));
             if home {
                 HomeView::of(session, state.takes_drops).draw(&mut self.painter, &layout.home);
             }
@@ -140,6 +167,9 @@ impl Overlay {
             }
             if open {
                 self.refresh_text(session, state.flags, &layout, platform());
+            }
+            if let Some(zone) = self.word {
+                layout.word.draw(&mut self.painter, zone);
             }
             self.text_quads = self.painter.quads().len();
         } else if !graphs || session.history.head() - self.charts_head < CHART_STEP_BUCKETS {
@@ -243,11 +273,10 @@ impl Overlay {
             let snapshot = session.snapshot(report);
             self.period = FrameReference::of(&snapshot);
             self.painter.scale = layout.charts.scale;
-            let height = if flags.show_graphs {
-                layout.charts.top
-            } else {
-                pixels(layout.size.1)
-            };
+            let height = layout.panel_height(flags.show_graphs);
+            let height = self
+                .word
+                .map_or(height, |zone| layout.word.text_height(zone, height));
             draw_panel(
                 &mut self.painter,
                 &mut self.scratch,
@@ -256,6 +285,10 @@ impl Overlay {
                 (layout.charts.width, height),
             );
         }
+    }
+
+    pub const fn word(&self) -> Option<Rect> {
+        self.word
     }
 
     pub fn menu_target(&self, session: &Session, menu: &EscMenu) -> Option<MenuTarget> {
@@ -269,12 +302,7 @@ impl Overlay {
     }
 
     fn layout_for(&mut self, size: (u32, u32), dpi_scale: f32) -> SurfaceLayout {
-        let scale = if dpi_scale.is_finite() {
-            dpi_scale.clamp(1.0, LARGEST_DPI_SCALE)
-        } else {
-            1.0
-        };
-        let target = (LEAST_TARGET as f32 * scale).ceil() as i32;
+        let target = least_target(dpi_scale);
         match self.layout {
             Some(layout) if (layout.size, layout.target) == (size, target) => layout,
             _ => {

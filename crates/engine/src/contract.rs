@@ -1,6 +1,25 @@
 use crate::diagnostics::JsonObject;
 use crate::settings::{SettingChange, SettingKind, Settings};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerTarget {
+    Game,
+    MenuWord,
+    Menu,
+}
+
+impl PointerTarget {
+    pub const ALL: [Self; 3] = [Self::Game, Self::MenuWord, Self::Menu];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Game => "game",
+            Self::MenuWord => "menu_word",
+            Self::Menu => "menu",
+        }
+    }
+}
+
 pub fn settings_json(settings: &Settings) -> String {
     SettingKind::ALL
         .into_iter()
