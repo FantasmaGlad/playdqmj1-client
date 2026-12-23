@@ -21,7 +21,7 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/stage"
 
 if command -v cygpath > /dev/null; then
-  windows() { "$@"; }
+  windows() { MSYS_NO_PATHCONV=1 "$@"; }
   native() { cygpath --windows "$1"; }
 else
   windows() { wine "$@"; }
