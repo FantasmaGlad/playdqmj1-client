@@ -11,22 +11,7 @@
 
 `*.cdx.json` is the CycloneDX bill of materials of each target, `*.sigstore.json` the provenance attestation of each file. `SHA256SUMS` holds the checksums and `SHA256SUMS.asc` their signature by the release key.
 
-No game data is part of the release. On Linux, the client needs glibc 2.36 or later and a Vulkan or OpenGL driver. The packages of a distribution bring the libraries of the client; the archive for any Linux expects them on the system: ALSA (`libasound.so.2`), libxkbcommon, and those of Wayland or of X11 (`libX11`, `libX11-xcb`, `libxcb`, `libXcursor`, `libXi`, `libxkbcommon-x11`).
-
-## Install
-
-```bash
-sudo apt install ./playdqmj1_amd64.deb
-sudo dnf install ./playdqmj1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./playdqmj1.x86_64.rpm
-sudo pacman -U ./playdqmj1-x86_64.pkg.tar.zst
-tar -xzf playdqmj1-linux-x86_64.tar.gz
-playdqmj1-linux-x86_64/bin/playdqmj1
-```
-
-On Windows, the installer needs no administrator rights and installs into `%LOCALAPPDATA%\Programs\PlayDQMJ1`. `/S` installs without a window and ends with code 2 when it is refused, for example while the client runs. `uninstall.exe /S` in that folder removes the client without a window, or changes nothing while it runs. Both keep the settings in `%APPDATA%\PlayDQMJ1`.
-
-On macOS, open the disk image and move the application to Applications.
+No game data is part of the release. On Linux, the client needs glibc 2.34 or later and a Vulkan or OpenGL driver. The packages of a distribution bring the libraries of the client; the archive for any Linux expects them on the system: ALSA (`libasound.so.2`), libxkbcommon, and those of Wayland or of X11 (`libX11`, `libX11-xcb`, `libxcb`, `libXcursor`, `libXi`, `libxkbcommon-x11`).
 
 The Windows and macOS files carry no publisher signature, so the first launch asks for a confirmation: [More info, then Run anyway](https://learn.microsoft.com/windows/apps/package-and-deploy/publish-first-app) on Windows, [Privacy & Security, then Open Anyway](https://support.apple.com/102445) on macOS. A computer whose policy refuses unsigned applications can run the [browser version](https://play.dqmj1.wiki).
 

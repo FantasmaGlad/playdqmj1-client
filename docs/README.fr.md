@@ -28,24 +28,21 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="Licence : MIT"></a>
 </p>
 
-## Installer
+Le client montre les modèles, la musique et les réglages du jeu. Aucun combat n'est encore jouable. Aucune donnée du jeu n'est incluse : apportez la ROM de votre propre exemplaire, elle reste sur votre appareil.
 
-Jouez dans le navigateur sur [play.dqmj1.wiki](https://play.dqmj1.wiki), ou construisez le client pour ordinateur avec [Rust](https://rustup.rs) :
+## Télécharger
 
-```sh
-cargo install --locked --git \
-  https://github.com/FantasmaGlad/playdqmj1-client \
-  playdqmj1-native
-playdqmj1 game.nds
-```
+| Système | x86_64 | ARM64 |
+| :--- | :--- | :--- |
+| <img src="icons/debian.svg" width="20" height="20" valign="middle" alt="Debian">&nbsp;**Debian,&nbsp;Ubuntu** | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_amd64.deb) | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_arm64.deb) |
+| <img src="icons/fedora.svg" width="20" height="20" valign="middle" alt="Fedora">&nbsp;**Fedora,&nbsp;openSUSE** | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.x86_64.rpm) | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.aarch64.rpm) |
+| <img src="icons/arch.svg" width="20" height="20" valign="middle" alt="Arch Linux">&nbsp;**Arch** | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-x86_64.pkg.tar.zst) | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-aarch64.pkg.tar.zst) |
+| <img src="icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;**Tout&nbsp;Linux** | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz) | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz) |
+| <img src="icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;**Windows** | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe) | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe) |
+| <img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
+| **Navigateur** | [Jouer](https://play.dqmj1.wiki/fr/) | [Jouer](https://play.dqmj1.wiki/fr/) |
 
-Sous Debian et Ubuntu, installez d'abord `libasound2-dev` et `pkg-config`.
-
-Aucune donnée du jeu n'est incluse. Apportez la ROM de votre propre exemplaire : elle reste sur votre appareil.
-
-## Sécurité
-
-Signaler une faille en privé : [page de signalement](https://security.dqmj1.wiki/fr/).
+Linux demande glibc&nbsp;2.34 ou plus récente et un pilote Vulkan ou OpenGL, Windows demande Windows&nbsp;10 ou plus récent, macOS demande macOS&nbsp;14.2 ou plus récent. Les notes de chaque [version](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest) donnent les commandes qui contrôlent un fichier avec la [clé des versions](https://security.dqmj1.wiki/fr/).
 
 ## Contribuer
 
@@ -59,6 +56,7 @@ Lisez d'abord le [guide de contribution](CONTRIBUTING.md) et le [code de conduit
 | [playdqmj1-server](https://github.com/FantasmaGlad/playdqmj1-server) | Serveur PvP et API publique |
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, combats et protocole |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | Outils pour la ROM et vérification |
+| [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Signalement des failles et clés des versions |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki) |
 
