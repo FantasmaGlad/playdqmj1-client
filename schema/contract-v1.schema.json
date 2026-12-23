@@ -73,6 +73,14 @@
         "100"
       ]
     },
+    "pointer_target": {
+      "type": "string",
+      "enum": [
+        "game",
+        "menu_word",
+        "menu"
+      ]
+    },
     "unavailable_field": {
       "type": "object",
       "properties": {

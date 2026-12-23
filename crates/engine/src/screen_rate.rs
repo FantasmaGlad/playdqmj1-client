@@ -72,7 +72,6 @@ impl ScreenRate {
         match slowness {
             Slowness::Unmeasured => {}
             Slowness::Work => self.slower = None,
-            Slowness::Screen if self.known_ms.is_none() => self.known_ms = Some(interval_ms),
             Slowness::Screen => self.count(interval_ms),
         }
     }

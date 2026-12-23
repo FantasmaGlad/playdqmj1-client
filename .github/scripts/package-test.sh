@@ -183,6 +183,9 @@ check_installed() {
   : > "$work/installed"
   refuses "installed: a binary whose libraries are not read" "names no libasound.so.2" "${libraries[@]}"
   touch "$work/screen/X0"
+  printf '#!/bin/sh\nexit 124\n' > "$work/system/timeout"
+  chmod +x "$work/system/timeout"
+  refuses "installed: a screen that is never ready" "the screen is not ready after 60 seconds" env "PATH=$work/system:$PATH" "${window[@]}"
   (sleep 0.5 && touch "$work/screen/ready") &
   printf '#!/bin/sh\n[ -e "%s" ] && touch "%s"\n' "$work/screen/ready" "$work/screen/window" > "$work/shown"
   chmod +x "$work/shown"
@@ -346,6 +349,10 @@ check_licenses() {
   accepts_with "licenses: the file holds both" 2 grep -cE '^the (MIT|own) text$' "$work/licenses/LICENSE.txt"
   rm "$work/sysroot/share/doc/rust/licenses/MIT.txt"
   refuses "licenses: a common text that is absent" "bare 1.0.0: no license text in" "${run[@]}"
+  mkdir "$work/failing"
+  printf '#!/bin/sh\nexit 9\n' > "$work/failing/rustc"
+  chmod +x "$work/failing/rustc"
+  refuses "licenses: the command that fails is named" "rustc --print sysroot ends with code 9" env "PATH=$work/failing:$PATH" "${run[@]:2}"
 }
 
 check_trials() {

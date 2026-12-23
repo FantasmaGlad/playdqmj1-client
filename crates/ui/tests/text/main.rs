@@ -1,7 +1,10 @@
 mod charts;
+mod lines;
 mod menu;
+mod mouse;
 mod panel;
 mod pointer;
 mod reader;
 mod reference;
 mod small;
+mod word;

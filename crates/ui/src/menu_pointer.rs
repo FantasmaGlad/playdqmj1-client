@@ -1,6 +1,6 @@
 use playdqmj1_engine::{Key, SettingChange, SettingKind, Settings};
 
-use crate::menu::{EscMenu, MenuRow, MenuView, ROWS, keeps_console_size};
+use crate::menu::{EscMenu, MenuRow, MenuView, ROWS};
 use crate::menu_layout::{COST_LINES, MenuLayout, STEPS};
 use crate::painter::Rect;
 
@@ -51,7 +51,6 @@ impl EscMenu {
         };
         match kind {
             SettingKind::Display | SettingKind::Quality | SettingKind::Vsync => kind.changes(),
-            SettingKind::Resolution if keeps_console_size(settings) => &[],
             SettingKind::Resolution => {
                 let first = self.first_choice(kind, settings);
                 &kind.changes()[first..first + COST_LINES]

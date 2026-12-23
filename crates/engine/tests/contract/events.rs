@@ -1,6 +1,8 @@
 use serde_json::Value;
 
-use playdqmj1_engine::contract::{open_rom_json, setting_changed_json, settings_json};
+use playdqmj1_engine::contract::{
+    PointerTarget, open_rom_json, setting_changed_json, settings_json,
+};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
     DisplayMode, FrameLimit, MasterVolume, ModelSummary, PictureFormat, QualityPreset, Resolution,
@@ -22,6 +24,8 @@ fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
             .collect();
         assert_eq!(enum_ids(&root, kind.id())?, engine, "{}", kind.id());
     }
+    let targets = PointerTarget::ALL.map(PointerTarget::id);
+    assert_eq!(enum_ids(&root, "pointer_target")?, targets);
     Ok(())
 }
 

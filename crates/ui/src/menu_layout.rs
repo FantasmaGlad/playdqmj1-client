@@ -21,9 +21,11 @@ const HINT_LINES: usize = 2;
 const STEP_LINES: usize = 3;
 pub const STEPS: usize = 4;
 pub const LEAST_TARGET: i32 = 24;
+const LARGEST_DPI_SCALE: f32 = 8.0;
 const FEWEST_AIMED_ROWS: usize = 3;
 pub const SCROLL_COLUMNS: usize = "[^] 2-10 of 10 [v]".len();
 const _: () = assert!(TITLE.len() + SCROLL_COLUMNS <= MIN_COLUMNS);
+const NARROWEST_ZONE: i32 = SCROLL_COLUMNS.cast_signed() as i32 * GLYPH_ADVANCE / 2;
 const PREVIOUS_COLUMN: usize = MARKER_COLUMNS + LABEL_COLUMNS - 1;
 const PREVIOUS_COLUMNS: usize = 1 + ARROW_COLUMNS;
 
@@ -33,13 +35,22 @@ const SHORT_LABEL_COLUMNS: usize = "Split Screen".len();
 const COST_LABEL_COLUMNS: usize = "Classic DS 256x192 ".len();
 const MAX_VALUE_COLUMNS: usize = 48;
 
-const fn size_of_rows(rows: usize) -> GridSize {
+pub fn least_target(dpi_scale: f32) -> i32 {
+    let scale = if dpi_scale.is_finite() {
+        dpi_scale.clamp(1.0, LARGEST_DPI_SCALE)
+    } else {
+        1.0
+    };
+    (LEAST_TARGET as f32 * scale).ceil() as i32
+}
+
+fn size_of_rows(rows: usize, height: u32, least_scale: i32) -> GridSize {
     GridSize {
         min_columns: MIN_COLUMNS,
         columns: COST_FIXED_COLUMNS + COST_LABEL_COLUMNS,
         max_columns: FIXED_COLUMNS + MAX_VALUE_COLUMNS,
         lines: SETTINGS_LINE + rows + LINES_BELOW_ROWS,
-        rows_per_scale: ROWS_PER_SCALE,
+        rows_per_scale: (height / least_scale.unsigned_abs()).clamp(1, ROWS_PER_SCALE),
     }
 }
 
@@ -70,6 +81,12 @@ impl Heights {
             option: part_of(target, STEP_LINES),
             ..Self::whole(target)
         }
+    }
+
+    fn aimed(target: i32) -> impl Iterator<Item = Self> {
+        let dense = (FEWEST_AIMED_ROWS..=ROW_COUNT).rev();
+        let dense = dense.map(move |rows| Self::dense(target, rows));
+        [Self::whole(target)].into_iter().chain(dense)
     }
 
     fn unaimed(height: i32) -> Self {
@@ -123,13 +140,18 @@ impl MenuLayout {
 
     pub fn with_targets(size: (u32, u32), target: i32) -> Self {
         let height = pixels(size.1);
-        let dense = (FEWEST_AIMED_ROWS..=ROW_COUNT).rev();
-        let dense = dense.map(|rows| Heights::dense(target, rows));
-        let mut aimed = [Heights::whole(target)].into_iter().chain(dense);
-        let aimed = aimed.find(|heights| heights.least() <= height);
-        let heights = aimed.unwrap_or_else(|| Heights::unaimed(height));
+        let least_scale = (target + NARROWEST_ZONE - 1) / NARROWEST_ZONE;
+        let grid_of = |heights: Heights| {
+            let grid = size_of_rows(heights.rows, size.1, least_scale.max(1));
+            PanelGrid::with_targets(size, grid, heights.targets())
+        };
+        let aimed = || Heights::aimed(target).filter(|heights| heights.least() <= height);
+        let wide = aimed().find(|heights| grid_of(*heights).scale >= least_scale);
+        let heights = wide
+            .or_else(|| aimed().next())
+            .unwrap_or_else(|| Heights::unaimed(height));
         let rows = heights.rows;
-        let grid = PanelGrid::with_targets(size, size_of_rows(rows), heights.targets());
+        let grid = grid_of(heights);
         Self {
             grid,
             rows,

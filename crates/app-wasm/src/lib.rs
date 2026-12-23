@@ -267,6 +267,10 @@ impl PlayDqmj1Session {
         self.frontend.pointer_moved(None);
     }
 
+    pub fn pointer_target(&self) -> String {
+        self.frontend.pointer_target().id().to_owned()
+    }
+
     pub fn pointer_down(&mut self) -> Option<String> {
         let event = self.frontend.pointer_down()?;
         Some(self.event_json(event))

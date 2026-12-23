@@ -140,7 +140,7 @@ fn a_page_opened_under_a_heavy_load_lowers_the_resolution_then_knows_its_screen(
 fn a_screen_of_30_hertz_is_learned_whatever_the_card_can_do() {
     for whole_gpu_ms in [2.0, 18.0, 24.0] {
         let mut page = Page::new(1_000.0 / 30.0);
-        page.run(30.0, 3.0, whole_gpu_ms);
+        page.run(60.0, 3.0, whole_gpu_ms);
         assert_eq!(page.hertz(), Ok(30.0), "{whole_gpu_ms}");
         assert_eq!(page.auto.scale(), Scale::Whole, "{whole_gpu_ms}");
     }
@@ -159,7 +159,7 @@ fn nothing_is_concluded_without_the_time_of_the_card() {
     page.run(120.0, 3.0, 2.0);
     assert_eq!(page.hertz(), Err(cause::PENDING));
     page.is_gpu_read = true;
-    page.run(3.0, 3.0, 2.0);
+    page.run(60.0, 3.0, 2.0);
     assert_eq!(page.hertz(), Ok(30.0));
     page.is_gpu_read = false;
     page.refresh_ms = 1_000.0 / 60.0;
@@ -168,4 +168,60 @@ fn nothing_is_concluded_without_the_time_of_the_card() {
     page.refresh_ms = 1_000.0 / 30.0;
     page.run(120.0, 3.0, 2.0);
     assert_eq!(page.hertz(), Ok(60.0));
+}
+
+#[test]
+fn a_slow_opening_whose_cause_is_not_measured_teaches_no_slow_screen() {
+    let mut rate = ScreenRate::default();
+    let mut follow = |ms: f32, seconds: f32| {
+        for _ in 0..(seconds * 1_000.0 / ms) as u32 {
+            rate.follow(ms, Some(14.0));
+        }
+        rate.hertz().map(f32::round)
+    };
+    assert_eq!(follow(SCREEN_MS * 2.0, 20.0), Err(cause::PENDING));
+    assert_eq!(follow(SCREEN_MS, 1.0), Ok(60.0));
+    assert_eq!(follow(SCREEN_MS * 2.0, 60.0), Ok(30.0));
+}
+
+const READING: usize = 31;
+const LONG_ENOUGH: usize = 40;
+
+fn screen_of_60_hertz() -> ScreenRate {
+    let mut rate = ScreenRate::default();
+    for _ in 0..READING {
+        rate.follow(SCREEN_MS, Some(1.0));
+    }
+    assert_eq!(rate.hertz().map(f32::round), Ok(60.0));
+    rate
+}
+
+#[test]
+fn a_heavy_work_starts_the_wait_for_a_slower_screen_again() {
+    let mut rate = screen_of_60_hertz();
+    let mut read = |work_ms: f32, readings: usize| {
+        for _ in 0..readings * READING {
+            rate.follow(SCREEN_MS * 2.0, Some(work_ms));
+        }
+        rate.hertz().map(f32::round)
+    };
+    assert_eq!(read(1.0, LONG_ENOUGH - 1), Ok(60.0));
+    assert_eq!(read(30.0, 1), Ok(60.0));
+    assert_eq!(read(1.0, LONG_ENOUGH - 1), Ok(60.0));
+    assert_eq!(read(1.0, 1), Ok(30.0));
+}
+
+#[test]
+fn the_work_measured_before_a_pause_says_nothing_of_the_images_after_it() {
+    let mut rate = screen_of_60_hertz();
+    for _ in 0..LONG_ENOUGH * 2 {
+        for _ in 0..READING - 1 {
+            rate.follow(SCREEN_MS * 2.0, Some(1.0));
+        }
+        rate.follow(1_000.0, Some(1.0));
+        for _ in 0..READING {
+            rate.follow(SCREEN_MS * 2.0, None);
+        }
+    }
+    assert_eq!(rate.hertz().map(f32::round), Ok(60.0));
 }

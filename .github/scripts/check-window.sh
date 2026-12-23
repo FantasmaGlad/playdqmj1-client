@@ -9,6 +9,7 @@ fi
 client=$1
 screen=$2
 home=$(mktemp -d)
+: > "$home/output"
 code=0
 
 fail() {
@@ -17,7 +18,7 @@ fail() {
 }
 
 # shellcheck disable=SC2016
-timeout 60 bash -c 'until [ -e "$0/ready" ]; do sleep 0.1; done' "$screen"
+timeout 60 bash -c 'until [ -e "$0/ready" ]; do sleep 0.1; done' "$screen" || fail "the screen is not ready after 60 seconds"
 HOME="$home" timeout 60 "$client" > "$home/output" 2>&1 || code=$?
 [ "$code" -eq 0 ] || fail "the window ends with code $code"
 [ -e "$screen/window" ] || fail "the screen has seen no window"

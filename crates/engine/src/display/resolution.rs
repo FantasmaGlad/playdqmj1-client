@@ -136,7 +136,7 @@ impl ResolutionControl {
         Some(ms)
     }
 
-    fn load(&mut self, gpu_ms: Option<f32>, is_gpu_due: bool) -> Option<FrameLoad> {
+    fn load(&mut self, gpu_ms: Option<f32>, timing: TimingState) -> Option<FrameLoad> {
         let pace = self.pace.take()?;
         Some(FrameLoad {
             period_ms: pace.period_ms,
@@ -144,7 +144,7 @@ impl ResolutionControl {
             gpu_ms,
             idle_ms: pace.idle_ms,
             blocked_ms: pace.blocked_ms,
-            is_gpu_due,
+            is_gpu_due: answers(timing),
         })
     }
 
@@ -206,7 +206,7 @@ impl ResolutionControl {
         }
         let cause = Words(refusal.cause);
         let next = if self.attempts.are_abandoned() {
-            ", no scene until a setting or the window changes, or a try every minute"
+            ", no scene for now, retried every minute or when a setting or the window changes"
         } else {
             ""
         };
@@ -222,10 +222,15 @@ impl ResolutionControl {
         }
         if let OutputMode::Window { scale, .. } = mode {
             self.refusals.allow(scale);
-            self.attempts.reset();
         }
         if !self.refusals.refuses(chosen) {
             self.kept = chosen;
+        }
+        if matches!(mode, OutputMode::Window { .. }) {
+            if self.attempts.are_abandoned() {
+                self.refusals = Refusals::default();
+            }
+            self.attempts.reset();
         }
     }
 
@@ -326,7 +331,7 @@ impl Display {
             Resolution::Auto if control.auto.is_blind() => Err(cause::PENDING),
             Resolution::Auto => target_ms(settings, follows_screen, control.refresh_hz),
         };
-        let load = control.load(gpu_ms, answers(state));
+        let load = control.load(gpu_ms, state);
         control.steer(load);
         control.hold(settings, follows_screen, load);
         let mode = self.granted_mode(settings, limits);
@@ -485,13 +490,40 @@ mod tests {
         );
         let lines: Vec<&String> = told.iter().flatten().collect();
         assert_eq!(lines.len(), 13 * Scale::ALL.len());
-        let abandoned = lines.iter().filter(|line| line.contains("no scene until"));
+        let abandoned = lines
+            .iter()
+            .filter(|line| line.contains("no scene for now"));
         assert_eq!(abandoned.count(), 1);
-        assert!(lines[lines.len() - 1].ends_with("or a try every minute"));
+        assert!(lines[lines.len() - 1].ends_with(
+            "no scene for now, retried every minute or when a setting or the window changes"
+        ));
         control.created(Resolution::Auto, window(Scale::Half), false);
         control.attempts.wait(16.0);
         assert!(control.attempts.is_due());
         assert!(!control.refusals.refuses(Resolution::Fixed(Scale::Half)));
+    }
+
+    #[test]
+    fn a_card_that_draws_again_after_it_was_abandoned_is_asked_for_every_scale() {
+        let half = window(Scale::Half);
+        let mut control = ResolutionControl::default();
+        control.created(DOUBLE, window(Scale::Double), false);
+        control.refused(WHOLE, refusal(Scale::Whole), &DRAWN);
+        control.created(WHOLE, half, false);
+        assert!(control.refusals.refuses(WHOLE));
+        for _ in 0..13 {
+            refuse_every_scale(&mut control);
+        }
+        control.created(WHOLE, half, true);
+        assert!(control.refusals.refuses(WHOLE));
+        control.created(WHOLE, half, false);
+        for scale in Scale::ALL {
+            assert!(!control.refusals.refuses(Resolution::Fixed(scale)));
+        }
+        assert_eq!(control.kept, DOUBLE);
+        control.refused(WHOLE, refusal(Scale::Whole), &DRAWN);
+        control.created(WHOLE, half, false);
+        assert!(control.refusals.refuses(WHOLE));
     }
 
     #[test]
@@ -531,7 +563,17 @@ mod tests {
             (TimingState::Pending, true),
             (TimingState::Measured, true),
         ] {
-            assert_eq!(answers(state), expected, "{state:?}");
+            let mut control = ResolutionControl {
+                pace: Some(Pace {
+                    period_ms: 16.0,
+                    cpu_ms: Ok(1.0),
+                    idle_ms: 0.0,
+                    blocked_ms: 0.0,
+                }),
+                ..ResolutionControl::default()
+            };
+            let load = control.load(None, state);
+            assert_eq!(load.map(|load| load.is_gpu_due), Some(expected));
         }
     }
 
@@ -597,6 +639,27 @@ mod tests {
         assert!(control.refusals.refuses(DOUBLE));
         control.follow(conditions((640, 479), DisplayMode::SplitScreen));
         assert!(!control.refusals.refuses(DOUBLE));
+    }
+
+    #[test]
+    fn the_times_are_forgotten_when_the_display_or_the_quality_changes() {
+        for change in [
+            SettingChange::Display(DisplayMode::SplitScreen),
+            SettingChange::Quality(QualityPreset::High),
+        ] {
+            let mut display = Display::closed(software::CONFIG, &software::atlas());
+            let settings = Settings::default();
+            display.choose_mode(settings, LIMITS);
+            for _ in 0..20 {
+                let costs = &mut display.resolution.costs;
+                costs.record(Some(Scale::Whole), [Some(900), None], 4.0);
+            }
+            let whole = |display: &Display| display.resolution.costs.ms()[Scale::Whole.index()];
+            display.choose_mode(settings, LIMITS);
+            assert_eq!(whole(&display), Some(4.0));
+            display.choose_mode(settings.with(change), LIMITS);
+            assert_eq!(whole(&display), None, "{change:?}");
+        }
     }
 
     #[test]
