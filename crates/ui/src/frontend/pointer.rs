@@ -3,7 +3,7 @@ use playdqmj1_engine::contract::PointerTarget;
 
 use super::{Frontend, UiEvent};
 use crate::countdown::Countdown;
-use crate::menu_layout::LEAST_TARGET;
+use crate::menu_layout::least_target;
 use crate::menu_pointer::MenuTarget;
 use crate::menu_word::WORD_MS;
 
@@ -40,8 +40,9 @@ impl Frontend {
             self.word.start(WORD_MS);
         }
         self.menu.pointer = at;
+        let target = least_target(self.dpi_scale);
         self.switched
-            .take_if(|switch| at.is_some_and(|at| switch.is_far(at, LEAST_TARGET)));
+            .take_if(|switch| at.is_some_and(|at| switch.is_far(at, target)));
         if self.menu_target() != before {
             self.overlay.invalidate();
         }
