@@ -86,6 +86,10 @@ impl Opening {
         &self.scenery
     }
 
+    pub(crate) fn is_the_battle_of(&self, board: &Board) -> bool {
+        board.viewer() == self.board.viewer() && species(board).eq(species(&self.board))
+    }
+
     pub fn figures(&self) -> [Option<Figure>; MAX_SLOTS] {
         let mut figures = [None; MAX_SLOTS];
         let masters = [0, 1].map(item_slot).into_iter().zip(self.masters);

@@ -4,16 +4,17 @@ const TABLES: [&str; 3] = ["package", "dependencies", "lints"];
 const CORE: &str = "playdqmj1-core";
 const BARRED: [&str; 5] = ["std", "unsafe", "static", "f32", "f64"];
 const ROOT: &str = "playdqmj1_core";
-const MODULES: [&str; 8] = [
-    "formats", "look", "monster", "proto", "scenery", "sim", "staging", "tables",
+const MODULES: [&str; 9] = [
+    "formats", "look", "monster", "proto", "scenery", "sim", "staging", "tables", "text",
 ];
-const ADMITTED: [&str; 16] = [
+const ADMITTED: [&str; 20] = [
     "ActionKind",
     "BattleLooks",
     "Board",
     "EffectTable",
     "Events",
     "LOOK_POSTURES",
+    "LogEvent",
     "MAX_LOG_EVENTS",
     "MAX_SLOTS",
     "MessageSections",
@@ -22,6 +23,9 @@ const ADMITTED: [&str; 16] = [
     "SCENERY_NAME_LEN",
     "SIDE_SLOTS",
     "ShownEvent",
+    "TextCommand",
+    "TextToken",
+    "TextTokens",
     "WhipEffectTable",
     "item_slot",
 ];

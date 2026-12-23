@@ -7,6 +7,8 @@ pub enum Gap {
     UnstagedEvent { rank: u16 },
     UnstagedEffect { effect: u8 },
     MissingMessage { section: u8, index: u16 },
+    BrokenMessage { section: u8, index: u16 },
+    SilentEntrance,
     MissingPosture { slot: u8, posture: u8 },
     MissingEffectFile { file: u16 },
     VitalsDrift { slot: u8 },
@@ -28,6 +30,13 @@ impl fmt::Display for Gap {
                     "section {section} of the messages holds no entry {index}"
                 )
             }
+            Self::BrokenMessage { section, index } => {
+                write!(
+                    f,
+                    "entry {index} of section {section} of the messages is cut short"
+                )
+            }
+            Self::SilentEntrance => f.write_str("no line is known for a battle without a master"),
             Self::MissingPosture { slot, posture } => {
                 write!(f, "the fighter of slot {slot} has no posture {posture}")
             }

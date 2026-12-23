@@ -23,6 +23,28 @@ pub struct Moment {
     pub gaps: Few<Gap, MAX_GAPS>,
 }
 
+impl Moment {
+    pub(crate) fn note(&mut self, gap: Gap) {
+        self.gaps.push_or_end_with(gap, Gap::Crowded);
+    }
+
+    pub(crate) fn hear(&mut self, sound: Sound) {
+        if self.sounds.push(sound).is_err() {
+            self.note(Gap::Crowded);
+        }
+    }
+
+    pub(crate) fn actor_mut(&mut self, slot: u8) -> Option<&mut Actor> {
+        self.actors.get_mut(usize::from(slot))?.as_mut()
+    }
+
+    pub(crate) fn clear_numbers(&mut self) {
+        for actor in self.actors.iter_mut().flatten() {
+            actor.number = None;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Entrance,

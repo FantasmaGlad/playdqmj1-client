@@ -117,6 +117,11 @@ fn a_gap_says_its_cause() {
             section: 2,
             index: 326,
         },
+        Gap::BrokenMessage {
+            section: 1,
+            index: 15,
+        },
+        Gap::SilentEntrance,
         Gap::MissingPosture {
             slot: 4,
             posture: 3,
@@ -132,6 +137,8 @@ fn a_gap_says_its_cause() {
         "event 12 has no staging, only a line",
         "effect 95 has no staging",
         "section 2 of the messages holds no entry 326",
+        "entry 15 of section 1 of the messages is cut short",
+        "no line is known for a battle without a master",
         "the fighter of slot 4 has no posture 3",
         "effect file 60 has no length",
         "the events of slot 1 do not add up to its board",
