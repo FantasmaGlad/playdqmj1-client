@@ -242,7 +242,14 @@ mod tests {
         let (mut writer, _failures) = writer(dir.clone(), "", PATIENCE);
         let text = "#".repeat(MORE_THAN_A_PIPE_HOLDS);
         let writing = thread::spawn(move || writer.write(&text));
-        let mut reader = fs::File::open(&pipe)?;
+        let (sender, opened) = mpsc::channel();
+        thread::spawn(move || sender.send(fs::File::open(&pipe)));
+        let opened = opened.recv_timeout(PATIENCE);
+        assert!(
+            opened.is_ok(),
+            "the settings do not go through their temporary file"
+        );
+        let mut reader = opened.map_err(io::Error::other)??;
         let taken = dir.lock("s.conf", Duration::ZERO);
         assert_eq!(
             taken.map_err(|err| err.kind()).err(),
