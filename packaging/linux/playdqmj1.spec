@@ -18,6 +18,7 @@ Requires: (mesa-vulkan-drivers or libvulkan_lvp or mesa-dri-drivers or Mesa-dri)
 Recommends: (mesa-vulkan-drivers or libvulkan_lvp)
 Recommends: libdbus-1.so.3()(64bit)
 Recommends: xdg-desktop-portal
+Recommends: zenity
 
 %description
 PlayDQMJ1 renders the models and synthesizes the music of Dragon Quest
