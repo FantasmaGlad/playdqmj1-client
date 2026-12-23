@@ -121,6 +121,53 @@ fn unusable_waves_and_unknown_sequences_are_reported() -> Result<(), ExtractErro
     Ok(())
 }
 
+fn on_two_archives(first: Vec<u8>, second: Vec<u8>) -> Vec<u8> {
+    let record = |archive: u8, wave| {
+        let mut record = playing(wave).record();
+        record[2] = archive;
+        (WAVE_KIND, record)
+    };
+    let records = [record(0, 0), record(0, 1), record(1, 0)];
+    let files = [sseq(&held_note(BASE_KEY)), sbnk(&records), first, second];
+    let place = Place {
+        archives: 2,
+        ..Place::default()
+    };
+    pack(&files, place)
+}
+
+#[test]
+fn a_wave_keeps_its_place_after_the_archives_before_its_own() -> Result<(), ExtractError> {
+    const FIRST_SAMPLE: usize = 60 + 4 + 12;
+    let first = swar(&[pcm16(&[1; 4]), pcm16(&[2; 6])]);
+    let start = first.len().next_multiple_of(32);
+    assert_ne!(start, first.len());
+    let archive = on_two_archives(first, swar(&[pcm16(&[3; 4])]));
+    let sequence = extract(&archive, 0)?;
+    let address = |program| {
+        let patch = sequence.resolve(program, BASE_KEY)?;
+        sequence.wave(patch.wave).map(|wave| wave.address as usize)
+    };
+    assert_eq!(address(0), Some(FIRST_SAMPLE + 4));
+    assert_eq!(address(2), Some(start + FIRST_SAMPLE));
+    assert_eq!(sequence.rejected_waves(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_archive_that_cannot_be_read_is_counted_once_and_the_next_one_plays()
+-> Result<(), ExtractError> {
+    let archive = on_two_archives(vec![7; 96], swar(&[pcm16(&[3; 4])]));
+    let sequence = extract(&archive, 0)?;
+    assert_eq!(sequence.rejected_waves(), 1);
+    let wave = |program| {
+        let patch = sequence.resolve(program, BASE_KEY)?;
+        sequence.wave(patch.wave)
+    };
+    assert_eq!([0, 1, 2].map(|p| wave(p).is_some()), [false, false, true]);
+    Ok(())
+}
+
 #[test]
 fn a_sequence_without_its_bank_is_reported() -> Result<(), ExtractError> {
     let reported = |has_bank| {
