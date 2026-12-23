@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+scripts=$(dirname "$(realpath "$0")")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# shellcheck source=.github/scripts/checks.sh
+source "$scripts/checks.sh"
+
+create_linked_pe() {
+  local stamp=$1 text=$2
+  zeros 60
+  little_endian 128 4
+  zeros 64
+  printf 'PE\0\0'
+  little_endian 34404 2
+  little_endian 1 2
+  little_endian "$stamp" 4
+  zeros 8
+  little_endian 240 2
+  zeros 162
+  little_endian 4096 4
+  little_endian 28 4
+  zeros 80
+  little_endian 28 4
+  little_endian 4096 4
+  little_endian 512 4
+  little_endian 512 4
+  zeros 100
+  little_endian "$stamp" 4
+  zeros 4
+  little_endian 2 4
+  little_endian "${#text}" 4
+  little_endian 4124 4
+  little_endian 540 4
+  printf '%s' "$text"
+}
+
+check_differences() {
+  local run=("$scripts/describe-difference.sh" "$work/first.exe" "$work/second.exe" windows-x86_64)
+  create_linked_pe 7 RSDSa > "$work/first.exe"
+  cp "$work/first.exe" "$work/second.exe"
+  accepts_with "difference: two identical files" "0 bytes differ in 0 ranges" "${run[@]}"
+  create_linked_pe 65545 RSDSb > "$work/second.exe"
+  accepts_with "difference: the number of bytes" "5 bytes differ in 3 ranges" "${run[@]}"
+  accepts_with "difference: the first positions" "offset 516 to 518: 2 bytes differ" "${run[@]}"
+  accepts_with "difference: the time stamp of Windows" "header at offset 128, time stamp 65545, checksum 0" "${run[@]}"
+  accepts_with "difference: the debug entry of Windows" "type 2 at offset 540, 5 bytes, time stamp 65545" "${run[@]}"
+  mkdir "$work/bin"
+  printf '#!/bin/sh\nprintf "Load command 10\\n     cmd LC_UUID\\n cmdsize 24\\n    uuid 0A1B\\n"\n' > "$work/bin/otool"
+  chmod +x "$work/bin/otool"
+  accepts_with "difference: the identifier of macOS" "LC_UUID 0A1B" env "PATH=$work/bin:$PATH" "${run[@]:0:3}" macos-aarch64
+  rm "$work/second.exe"
+  refuses "difference: an absent file" "second.exe: No such file" "${run[@]}"
+}
+
+create_repository() {
+  local repository="$work/repository/.github/scripts"
+  rm -rf "$work/repository"
+  mkdir -p "$repository"
+  cp "$scripts/build-twice.sh" "$scripts/build-release.sh" "$scripts/client-version.sh" \
+    "$scripts/describe-difference.sh" "$repository/"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\necho "%s" > "$2/%s"\n' "$2" "$1" > "$repository/client-sbom.sh"
+  printf '#!/bin/sh\necho "%s"\n' "$3" > "$repository/dmg-contents.sh"
+  create_linked_pe 7 RSDS > "$repository/client.exe"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nmkdir -p "$2/$3/release"\ncat "$1/.github/scripts/client.exe" - > "$2/$3/release/playdqmj1.exe" <<END\n%s\nEND\n' \
+    "$2" > "$repository/build-client.sh"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\ncp "$2" "$5/setup.exe"\n' > "$repository/package-windows.sh"
+  printf '#!/bin/sh\n' | tee "$repository/check-binary.sh" > "$repository/licenses.sh"
+  chmod +x "$repository"/*.sh
+  printf 'version = "1.0.0"\n' > "$work/repository/Cargo.toml"
+  git -C "$work/repository" init --quiet --initial-branch=main
+  git -C "$work/repository" add --all
+  git -C "$work/repository" -c user.name=Test -c user.email=test@example.invalid commit --quiet -m "$1"
+}
+
+check_builds() {
+  local run=("$work/repository/.github/scripts/build-twice.sh" materials "$work/dist")
+  # shellcheck disable=SC2016
+  local checkout='$1' contents='$(cat $1)'
+  create_repository client.cdx.json same ""
+  accepts "builds: two identical files" "${run[@]}"
+  create_repository client.cdx.json "$checkout" ""
+  refuses "builds: a file that names its directory" "in two directories differ on client.cdx.json" "${run[@]}"
+  create_repository client.dmg "$checkout" "same contents"
+  accepts_with "builds: two disk images with the same contents" "same files, the disk image itself differs" "${run[@]}"
+  create_repository client.dmg "$checkout" "$contents"
+  refuses "builds: two disk images with other contents" "hold different files in client.dmg" "${run[@]}"
+  create_repository client.dmg "$checkout" 'unreadable" >&2; exit 1 #'
+  refuses "builds: two disk images that cannot be read" "unreadable" "${run[@]}"
+  run=("${run[0]}" windows-x86_64 "$work/clients")
+  create_repository client.cdx.json same ""
+  accepts "builds: two identical clients" "${run[@]}"
+  # shellcheck disable=SC2016
+  create_repository client.cdx.json '$(basename $1)' ""
+  refuses "builds: two clients that differ" "in two directories differ on setup.exe" "${run[@]}"
+  refuses "builds: the difference of the clients" "offset 544 to 544: 1 bytes differ" "${run[@]}"
+  accepts "builds: the clients that differ are kept" test -s "$work/clients-differs/first/playdqmj1.exe" \
+    -a -s "$work/clients-differs/second/playdqmj1.exe" -a -s "$work/clients-differs/second/setup.exe"
+  touch "$work/repository/extra"
+  refuses "builds: a checkout with an untracked file" "differs from its commit" \
+    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" materials "$work/dist"
+  rm "$work/repository/extra"
+  refuses "builds: an unknown target" "unknown target plan9-mips" \
+    "$work/repository/.github/scripts/build-release.sh" "$work/repository" "$work/target" plan9-mips "$work/dist"
+}
+
+check_differences
+check_builds
+[ "$failures" -eq 0 ]

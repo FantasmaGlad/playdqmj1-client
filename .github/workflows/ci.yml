@@ -219,6 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           .github/scripts/package-test.sh
+          .github/scripts/build-twice-test.sh
           .github/scripts/release-tag-test.sh
           .github/scripts/publication-test.sh
       - name: Test the copy to Codeberg
