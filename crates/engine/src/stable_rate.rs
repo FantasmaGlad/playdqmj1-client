@@ -4,6 +4,7 @@ use crate::patience::Patience;
 
 const WINDOW_MS: f32 = 500.0;
 const WINDOW_FRAMES: u32 = 100;
+const LEAST_READINGS: u32 = 25;
 const SETTLE_FRAMES: u32 = 8;
 const MARGIN: f32 = 1.25;
 const GAP: f32 = 1.25;
@@ -42,10 +43,10 @@ impl FrameCosts {
     }
 
     fn of_all_but_one_in(&self, share: u32) -> Option<f32> {
-        if self.count < WINDOW_FRAMES {
+        if self.count < LEAST_READINGS {
             return None;
         }
-        let mut above = self.count / share;
+        let mut above = (self.count / share).max(1);
         for (class, count) in self.classes.iter().enumerate().rev() {
             if *count > above {
                 return Some(LEAST_COST_MS * (class as f32 / CLASSES_PER_DOUBLE).exp2());
@@ -149,11 +150,11 @@ impl StableRate {
         }
         if window.is_full() {
             let window = core::mem::take(&mut self.window);
-            self.judge(floor_ms, &window);
+            self.judge(floor_ms, &window, frame.is_gpu_due);
         }
     }
 
-    fn judge(&mut self, floor_ms: f32, window: &Window) {
+    fn judge(&mut self, floor_ms: f32, window: &Window, is_gpu_due: bool) {
         self.gpu_ms = window
             .gpu
             .of_all_but_one_in(FRAMES_PER_DEAR)
@@ -164,6 +165,7 @@ impl StableRate {
             return;
         };
         let wanted_ms = (cost_ms * MARGIN).max(SHORTEST_MS);
+        let is_unknown = is_gpu_due && self.gpu_ms.is_none();
         if cost_ms > period_ms * FULL {
             self.fall_to(wanted_ms, floor_ms);
         } else if window.late * FRAMES_PER_LATE > window.frames {
@@ -177,7 +179,7 @@ impl StableRate {
             self.fall_to(slower_ms.into_iter().fold(wanted_ms, f32::max), floor_ms);
         } else if let Some(usual_ms) = window.usual_ms().filter(|ms| *ms > period_ms * SLOWER) {
             self.fall_to(wanted_ms.max(usual_ms * SLOWER), floor_ms);
-        } else if wanted_ms * GAP > period_ms {
+        } else if is_unknown || wanted_ms * GAP > period_ms {
             self.patience.restart();
         } else if self.patience.rests(window.elapsed_ms) {
             self.period_ms = Some(wanted_ms);
@@ -188,7 +190,7 @@ impl StableRate {
 
     fn fall_to(&mut self, period_ms: f32, floor_ms: f32) {
         if self.period_ms(floor_ms) < floor_ms {
-            self.period_ms = Some(period_ms.min(floor_ms));
+            self.period_ms = Some(period_ms);
             self.patience.fall();
             self.settle();
         }

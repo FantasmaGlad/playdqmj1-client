@@ -34,6 +34,7 @@ pub struct FrameLoad {
     pub gpu_ms: Option<f32>,
     pub idle_ms: f32,
     pub blocked_ms: f32,
+    pub is_gpu_due: bool,
 }
 
 #[derive(Debug)]

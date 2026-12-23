@@ -151,7 +151,7 @@ impl ResolutionControl {
         Some(ms)
     }
 
-    fn load(&mut self, gpu_ms: Option<f32>) -> Option<FrameLoad> {
+    fn load(&mut self, gpu_ms: Option<f32>, is_gpu_due: bool) -> Option<FrameLoad> {
         let pace = self.pace.take()?;
         Some(FrameLoad {
             period_ms: pace.period_ms,
@@ -159,6 +159,7 @@ impl ResolutionControl {
             gpu_ms,
             idle_ms: pace.idle_ms,
             blocked_ms: pace.blocked_ms,
+            is_gpu_due,
         })
     }
 
@@ -290,7 +291,8 @@ impl Display {
         };
         control.follow(conditions);
         let gpu_ms = control.reading(readings, last_ms, self.drawn_triangles);
-        let load = control.load(gpu_ms);
+        let is_gpu_due = !matches!(state, TimingState::Unsupported | TimingState::Failed);
+        let load = control.load(gpu_ms, is_gpu_due);
         control.steer(load);
         control.hold(settings, follows_screen, load);
         if quality == QualityPreset::Classic {

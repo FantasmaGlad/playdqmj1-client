@@ -6,6 +6,7 @@ struct Machine {
     stable: StableRate,
     overhead_ms: f32,
     is_gpu_timed: bool,
+    is_lost: fn(u32) -> bool,
     clock_ms: f32,
     changes: Vec<(f32, f32)>,
 }
@@ -16,18 +17,24 @@ impl Machine {
             stable: StableRate::default(),
             overhead_ms: 0.0,
             is_gpu_timed: true,
+            is_lost: |_| false,
             clock_ms: 0.0,
             changes: Vec::new(),
         }
     }
 
     fn frame(&mut self, cpu_ms: f32, gpu_ms: f32) {
+        self.timed_frame(cpu_ms, gpu_ms, self.is_gpu_timed);
+    }
+
+    fn timed_frame(&mut self, cpu_ms: f32, gpu_ms: f32, is_read: bool) {
         let before = self.stable.period_ms(FLOOR_MS);
         let work_ms = cpu_ms.max(gpu_ms) + self.overhead_ms;
         let load = FrameLoad {
             period_ms: work_ms.max(before),
             cpu_ms: Some(cpu_ms),
-            gpu_ms: self.is_gpu_timed.then_some(gpu_ms),
+            gpu_ms: is_read.then_some(gpu_ms),
+            is_gpu_due: self.is_gpu_timed,
             ..FrameLoad::default()
         };
         self.stable.observe(FLOOR_MS, load);
@@ -44,7 +51,8 @@ impl Machine {
         let mut index = 0;
         while self.clock_ms < end {
             let (cpu_ms, gpu_ms) = cost(index);
-            self.frame(cpu_ms, gpu_ms);
+            let is_read = self.is_gpu_timed && !(self.is_lost)(index);
+            self.timed_frame(cpu_ms, gpu_ms, is_read);
             index += 1;
         }
     }
@@ -154,6 +162,52 @@ fn a_cost_over_the_floor_stays_at_the_floor() {
     machine.run(20.0, |_| (0.2, 2.0));
     machine.run(20.0, |_| (0.2, 25.0));
     assert!(near(machine.rate(), 60.0), "{}", machine.rate());
+}
+
+#[test]
+fn lost_gpu_times_never_pass_for_a_free_gpu() {
+    let losses: [fn(u32) -> bool; 4] = [
+        |i| i % 90 == 45,
+        |i| i % 20 == 5,
+        |i| i % 3 > 0,
+        |i| (i / 400) % 2 == 1,
+    ];
+    for is_lost in losses {
+        for (gpu_ms, rate) in [(3.0, 266.0), (9.0, 89.0)] {
+            let mut machine = Machine::new();
+            machine.is_lost = is_lost;
+            machine.run(120.0, |_| (1.0, gpu_ms));
+            assert!(near(machine.rate(), rate), "{} {rate}", machine.rate());
+            assert_eq!(machine.changes.len(), 1, "{:?}", machine.changes);
+            assert!(machine.stable.is_gpu_timed());
+        }
+    }
+}
+
+#[test]
+fn a_gpu_that_has_not_answered_yet_keeps_the_rate_at_the_floor() {
+    let mut machine = Machine::new();
+    machine.is_lost = |_| true;
+    machine.run(60.0, |_| (1.0, 9.0));
+    assert_eq!(machine.changes, []);
+    assert!(!machine.stable.is_gpu_timed());
+    machine.is_lost = |_| false;
+    machine.run(10.0, |_| (1.0, 9.0));
+    assert!(near(machine.rate(), 89.0), "{}", machine.rate());
+}
+
+#[test]
+fn a_change_forgets_the_gpu_time_and_a_rate_given_back_waits_again() {
+    let mut machine = held();
+    machine.stable.rearm();
+    assert!(!machine.stable.is_gpu_timed());
+    let mut machine = Machine::new();
+    machine.run(1.7, |_| (0.1, 0.8));
+    machine.stable.wait_at_the_floor();
+    machine.run(2.5, |_| (0.1, 0.8));
+    assert_eq!(machine.changes, []);
+    machine.run(1.2, |_| (0.1, 0.8));
+    assert_eq!(machine.changes.len(), 1);
 }
 
 #[test]
@@ -270,6 +324,7 @@ fn a_hidden_window_does_not_lower_the_rate() {
             gpu_ms: Some(6.0),
             idle_ms,
             blocked_ms,
+            is_gpu_due: true,
         });
         assert_eq!(machine.rate().to_bits(), rate.to_bits(), "{idle_ms}");
     }
@@ -292,6 +347,7 @@ fn an_image_late_by_a_wait_does_not_lower_the_rate() {
                 gpu_ms: Some(0.8),
                 idle_ms: waits.0,
                 blocked_ms: waits.1,
+                is_gpu_due: true,
             }
         });
         assert_eq!(machine.rate().to_bits(), rate.to_bits(), "{idle} {blocked}");
@@ -307,6 +363,7 @@ fn a_rate_most_images_do_not_reach_is_lowered_to_the_one_they_reach() {
         gpu_ms: Some(0.8),
         idle_ms: 0.1,
         blocked_ms: 0.6,
+        is_gpu_due: true,
     });
     assert!(near(machine.rate(), 606.0), "{}", machine.rate());
 }
