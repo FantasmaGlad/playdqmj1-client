@@ -24,4 +24,4 @@ depend = wayland
 optdepend = vulkan-driver: draw with Vulkan instead of OpenGL
 optdepend = dbus: open a ROM through the desktop portal
 optdepend = xdg-desktop-portal: open a ROM through the desktop portal
-optdepend = zenity: open a ROM without a desktop portal
+optdepend = zenity: show the errors, and open a ROM without a desktop portal

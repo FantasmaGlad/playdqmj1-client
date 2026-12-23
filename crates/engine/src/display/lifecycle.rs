@@ -1,7 +1,7 @@
 use playdqmj1_gfx::{GpuContext, Swapchain, WindowSurface};
 
-use super::{Display, DisplayError};
-use crate::device::{OpenedDevice, open_device};
+use super::{Display, DisplayError, DisplayState};
+use crate::device::{DeviceRecovery, OpenedDevice, open_device};
 use crate::layout::Window;
 use crate::renderer::Renderer;
 use crate::windows::SurfaceSource;
@@ -15,7 +15,7 @@ impl Display {
 
     pub(super) fn watch_device(&mut self, elapsed_ms: f32) {
         if self.main.take_restored() {
-            self.device.reset();
+            self.device.retry_now();
         }
         if self
             .renderer
@@ -25,6 +25,7 @@ impl Display {
             self.drop_device();
         }
         if self.renderer.is_some() {
+            self.device.last(elapsed_ms);
             return;
         }
         let (main, adapter) = (&self.main, self.config.adapter);
@@ -39,13 +40,35 @@ impl Display {
         }
     }
 
+    pub fn replace_main(&mut self, source: SurfaceSource) {
+        self.close_device();
+        self.device = DeviceRecovery::new(source.recovery());
+        self.main.replace(source);
+        self.events
+            .push(String::from("main window: surface replaced"));
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        match self.state() {
+            DisplayState::Ready | DisplayState::DeviceRecovering => None,
+            DisplayState::NeedsSurface | DisplayState::DeviceAbandoned => match self.renderer {
+                Some(_) => self.main.failure(),
+                None => Some(&self.device_failure),
+            },
+        }
+    }
+
     fn drop_device(&mut self) {
+        self.close_device();
+        self.fail_device("lost");
+    }
+
+    fn close_device(&mut self) {
         self.main.suspend();
         self.forget_renderer();
         if let Some(renderer) = self.renderer.take() {
             renderer.ctx.errors.drain(&mut self.events);
         }
-        self.fail_device("lost");
     }
 
     fn forget_renderer(&mut self) {
@@ -69,12 +92,13 @@ impl Display {
 
     fn fail_device(&mut self, cause: &str) {
         self.device.fail();
-        let next = if self.device.is_exhausted() {
-            "abandoned until a window is resized or restored"
-        } else {
-            "retrying"
+        let next = match self.state() {
+            DisplayState::NeedsSurface => "waiting for another surface",
+            DisplayState::DeviceAbandoned => "abandoned",
+            DisplayState::Ready | DisplayState::DeviceRecovering => "retrying",
         };
-        self.events.push(format!("gpu device: {cause}, {next}"));
+        self.device_failure = format!("gpu device: {cause}");
+        self.events.push(format!("{}, {next}", self.device_failure));
     }
 
     fn install(&mut self, opened: OpenedDevice) -> Result<(), DisplayError> {

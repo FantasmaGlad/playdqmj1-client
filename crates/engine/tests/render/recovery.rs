@@ -34,6 +34,13 @@ fn frame(display: &mut Display, session: &Session) -> [WindowState; 2] {
     states
 }
 
+fn steady_images(display: &mut Display, session: &Session) {
+    for _ in 0..60 {
+        display.acquire(100.0);
+        draw(display, session);
+    }
+}
+
 fn destroy_device(display: &Display) -> Result<(), String> {
     let device = &display.context().ok_or("device")?.device;
     device
@@ -358,10 +365,11 @@ fn a_context_the_platform_restores_ends_the_wait_of_the_recovery() -> Result<(),
 
 #[test]
 #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
-fn a_loss_after_a_shown_image_never_counts_with_the_previous_ones() -> Result<(), String> {
+fn a_loss_after_steady_images_never_counts_with_the_previous_ones() -> Result<(), String> {
     const LOSSES: u32 = 20;
     let (mut display, session, screens) = dual_window()?;
     for loss in 1..=LOSSES {
+        steady_images(&mut display, &session);
         for screen in &screens {
             screen.faults.borrow_mut().push_back(Fault::Lost);
         }
@@ -372,6 +380,7 @@ fn a_loss_after_a_shown_image_never_counts_with_the_previous_ones() -> Result<()
         }
     }
     for loss in 1..=LOSSES {
+        steady_images(&mut display, &session);
         display.lose_device("the test");
         display.acquire(0.0);
         let mut frames = 0;

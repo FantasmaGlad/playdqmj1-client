@@ -35,6 +35,7 @@ pub struct DisplayConfig {
 pub enum DisplayState {
     Ready,
     DeviceRecovering,
+    NeedsSurface,
     DeviceAbandoned,
 }
 
@@ -43,6 +44,7 @@ impl DisplayState {
         match self {
             Self::Ready => "ready",
             Self::DeviceRecovering => "device_recovering",
+            Self::NeedsSurface => "needs_surface",
             Self::DeviceAbandoned => "device_abandoned",
         }
     }

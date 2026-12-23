@@ -6,7 +6,7 @@ use core::task::{Context, Poll, Waker};
 use playdqmj1_gfx::{AdapterChoice, GpuContext, Swapchain};
 
 use crate::display::DisplayError;
-use crate::recovery::Recovery;
+use crate::recovery::{LONGEST_STEP_MS, Recovery};
 use crate::windows::SurfaceSource;
 
 #[derive(Debug)]
@@ -16,7 +16,6 @@ pub struct OpenedDevice {
 }
 
 const LONGEST_OPENING_MS: f32 = 10_000.0;
-const LONGEST_STEP_MS: f32 = 1_000.0;
 
 type Opening = Pin<Box<dyn Future<Output = Result<OpenedDevice, DisplayError>>>>;
 
@@ -24,7 +23,7 @@ pub async fn open_device(
     source: SurfaceSource,
     adapter: AdapterChoice,
 ) -> Result<OpenedDevice, DisplayError> {
-    let instance = GpuContext::detect_instance(source.display()).await;
+    let instance = GpuContext::detect_instance(source.display(), source.backends()).await;
     let swapchain = source.open(&instance)?;
     let ctx = GpuContext::request_adapter(instance, swapchain.window_surface(), adapter)
         .await
@@ -50,15 +49,34 @@ impl fmt::Debug for DeviceRecovery {
 }
 
 impl DeviceRecovery {
+    pub fn new(recovery: Recovery) -> Self {
+        Self {
+            recovery,
+            ..Self::default()
+        }
+    }
+
     pub fn fail(&mut self) {
         self.recovery.fail();
+    }
+
+    pub fn show(&mut self) {
+        self.recovery.show();
+    }
+
+    pub fn last(&mut self, elapsed_ms: f32) {
+        self.recovery.last(elapsed_ms);
     }
 
     pub const fn is_exhausted(&self) -> bool {
         self.recovery.is_exhausted()
     }
 
-    pub fn reset(&mut self) {
+    pub fn retry_now(&mut self) {
+        self.recovery.retry_now();
+    }
+
+    pub const fn reset(&mut self) {
         self.recovery.reset();
     }
 

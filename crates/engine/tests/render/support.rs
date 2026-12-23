@@ -145,12 +145,13 @@ pub fn atlas() -> MaskImage {
     }
 }
 
+pub const CONFIG: DisplayConfig = DisplayConfig {
+    adapter: AdapterChoice::Software,
+    unlocked: false,
+};
+
 pub fn display(screen: &Rc<Screen>, size: (u32, u32)) -> Result<Display, String> {
-    let config = DisplayConfig {
-        adapter: AdapterChoice::Software,
-        unlocked: false,
-    };
-    finish(Display::create(source(screen), size, config, &atlas())).map_err(|err| err.to_string())
+    finish(Display::create(source(screen), size, CONFIG, &atlas())).map_err(|err| err.to_string())
 }
 
 pub fn draw(display: &mut Display, session: &Session) -> FrameStats {

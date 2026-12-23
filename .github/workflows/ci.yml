@@ -83,10 +83,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install the Mesa software Vulkan driver
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - name: Install the Mesa software Vulkan driver, a virtual screen and the libraries of a window
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libasound2-dev \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
       - run: cargo test -p playdqmj1-gfx --test gpu_tests --locked -- --include-ignored
       - run: cargo test -p playdqmj1-engine --test render --locked -- --include-ignored
+      - run: cargo test -p playdqmj1-ui --test scope_tests --locked -- --include-ignored
+      - run: cargo test -p playdqmj1-native --locked -- --include-ignored window_tests
 
   wasm-budget:
     name: wasm-budget

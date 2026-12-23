@@ -32,12 +32,12 @@ xdotool search --sync --onlyvisible --name "^PlayDQMJ1$"
 touch /tmp/.X11-unix/window
 while xdotool search --onlyvisible --name "^PlayDQMJ1$" windowquit; do sleep 1; done
 wait'
-screen=$("$engine" build --quiet --network host --target screen --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
+screen=$("$scripts/build-image.sh" screen "$directory")
 
 try() {
   local distribution=$1 image screens display
-  image=$("$engine" build --quiet --network host --target "$distribution" --build-arg MACHINE="$machine" \
-    --build-arg TARGETARCH="$architecture" --file "$scripts/../../packaging/linux/Dockerfile" "$directory")
+  image=$("$scripts/build-image.sh" "$distribution" "$directory" --build-arg MACHINE="$machine" \
+    --build-arg TARGETARCH="$architecture")
   screens=$("$engine" volume create)
   display=$("$engine" run --detach --rm --network none --env DISPLAY=:0 \
     --volume "$screens:/tmp/.X11-unix" "$screen" bash -c "$close_window")

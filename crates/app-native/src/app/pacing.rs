@@ -56,6 +56,14 @@ impl NativeApp {
         Some(Visibility::of(display, settings, shown, refresh))
     }
 
+    pub(super) fn stop_without_picture(&mut self, event_loop: &ActiveEventLoop) {
+        let windows = self.windows.as_ref();
+        if let Some(cause) = windows.and_then(|windows| windows.display.failure()) {
+            self.failed = Some(format!("the picture did not come back, {cause}"));
+            event_loop.exit();
+        }
+    }
+
     pub(super) fn schedule_frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(visibility) = self.visibility(event_loop) else {
             return;

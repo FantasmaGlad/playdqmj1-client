@@ -4,6 +4,8 @@ mod music;
 mod pacing;
 mod pointer;
 mod storage;
+#[cfg(all(test, target_os = "linux"))]
+mod window_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -344,6 +346,7 @@ impl ApplicationHandler<AppEvent> for NativeApp {
         self.sync_secondary(event_loop);
         self.storage.save_changes(&mut self.frontend.session);
         self.schedule_frame(event_loop);
+        self.stop_without_picture(event_loop);
     }
 }
 
