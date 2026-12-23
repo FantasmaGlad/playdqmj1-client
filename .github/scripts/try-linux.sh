@@ -26,6 +26,8 @@ distributions=(debian ubuntu fedora opensuse "$arch" archive)
 close_window='Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac -noreset &
 until xdotool getdisplaygeometry > /dev/null 2>&1; do sleep 0.1; done
 openbox &
+until xdotool get_num_desktops > /dev/null 2>&1; do sleep 0.1; done
+touch /tmp/.X11-unix/ready
 xdotool search --sync --onlyvisible --name "^PlayDQMJ1$"
 touch /tmp/.X11-unix/window
 while xdotool search --onlyvisible --name "^PlayDQMJ1$" windowquit; do sleep 1; done

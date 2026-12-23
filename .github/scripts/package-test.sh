@@ -183,7 +183,8 @@ check_installed() {
   : > "$work/installed"
   refuses "installed: a binary whose libraries are not read" "names no libasound.so.2" "${libraries[@]}"
   touch "$work/screen/X0"
-  printf '#!/bin/sh\ntouch "%s"\n' "$work/screen/window" > "$work/shown"
+  (sleep 0.5 && touch "$work/screen/ready") &
+  printf '#!/bin/sh\n[ -e "%s" ] && touch "%s"\n' "$work/screen/ready" "$work/screen/window" > "$work/shown"
   chmod +x "$work/shown"
   accepts "installed: a window that opens and closes" "${window[@]}"
   rm "$work/screen/window"

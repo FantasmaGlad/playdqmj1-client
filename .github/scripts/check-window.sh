@@ -17,7 +17,7 @@ fail() {
 }
 
 # shellcheck disable=SC2016
-timeout 60 bash -c 'until [ -e "$0/X0" ]; do sleep 0.1; done' "$screen"
+timeout 60 bash -c 'until [ -e "$0/ready" ]; do sleep 0.1; done' "$screen"
 HOME="$home" timeout 60 "$client" > "$home/output" 2>&1 || code=$?
 [ "$code" -eq 0 ] || fail "the window ends with code $code"
 [ -e "$screen/window" ] || fail "the screen has seen no window"
