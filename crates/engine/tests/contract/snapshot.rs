@@ -223,6 +223,33 @@ fn a_fully_measured_snapshot_matches_the_schema_without_a_gap() -> Result<(), St
 }
 
 #[test]
+fn every_scale_and_every_rate_the_engine_holds_fits_the_schema() -> Result<(), String> {
+    let check = |scale, rate| {
+        let mut snapshot = measured_snapshot(Ok(FULL_FPS));
+        snapshot.resolution.scale = Ok(scale);
+        snapshot.resolution.stable = FrameRate::new(rate).ok_or(cause::OTHER_LIMIT);
+        assert_valid("debug_snapshot", &snapshot.to_json())
+    };
+    for scale in Scale::ALL {
+        check(scale, 60)?;
+    }
+    for rate in [30, 59, 9_999] {
+        check(Scale::Whole, rate)?;
+    }
+    let json = measured_snapshot(Ok(FULL_FPS)).to_json();
+    for (field, value) in [
+        ("\"stable_fps\":480", "\"stable_fps\":29"),
+        ("\"stable_fps\":480", "\"stable_fps\":10000"),
+        ("\"render_percent\":200", "\"render_percent\":125"),
+    ] {
+        assert!(json.contains(field), "{json}");
+        let wrong = json.replace(field, value);
+        assert!(assert_valid("debug_snapshot", &wrong).is_err(), "{value}");
+    }
+    Ok(())
+}
+
+#[test]
 fn missing_measurements_serialize_as_null_with_their_cause() -> Result<(), String> {
     let mut snap = measured_snapshot(Err(cause::NO_FRAME));
     if let Some(gpu) = snap.platform.gpu.as_mut() {

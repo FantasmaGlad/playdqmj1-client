@@ -1,5 +1,7 @@
 use serde_json::{Map, Value};
 
+use crate::pattern::matches;
+
 const SCHEMA: &str = include_str!("../../../../schema/contract-v1.schema.json");
 
 pub fn schema() -> Result<Value, String> {
@@ -64,38 +66,18 @@ fn check_scalar(node: &Value, value: &Value, path: &str) -> Result<(), String> {
     {
         return Err(format!("{path}: {number} below {min}"));
     }
+    if let (Some(max), Some(number)) = (node.get("maximum").and_then(Value::as_f64), value.as_f64())
+        && number > max
+    {
+        return Err(format!("{path}: {number} above {max}"));
+    }
     if let (Some(pattern), Some(text)) =
         (node.get("pattern").and_then(Value::as_str), value.as_str())
-        && !known_pattern_matches(pattern, text)
+        && !matches(pattern, text)
     {
         return Err(format!("{path}: {text} does not match {pattern}"));
     }
     Ok(())
-}
-
-fn known_pattern_matches(pattern: &str, text: &str) -> bool {
-    match pattern {
-        "^[0-9a-f]{8}$" => {
-            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-            text.len() == 8 && text.bytes().all(hex)
-        }
-        "^(auto|window|[1-9][0-9]?:[1-9][0-9]?)$" => {
-            let term = |t: &str| {
-                t.parse::<u8>()
-                    .is_ok_and(|n| (1..=99).contains(&n) && n.to_string() == t)
-            };
-            matches!(text, "auto" | "window")
-                || text
-                    .split_once(':')
-                    .is_some_and(|(wide, tall)| term(wide) && term(tall))
-        }
-        "^(ds|stable|unlimited|[1-9][0-9]{1,3})$" => {
-            let rate = text.parse::<u16>().ok();
-            matches!(text, "ds" | "stable" | "unlimited")
-                || rate.is_some_and(|n| (10..=9_999).contains(&n) && n.to_string() == text)
-        }
-        _ => unreachable!("unsupported pattern {pattern}"),
-    }
 }
 
 fn check_object(
@@ -149,12 +131,13 @@ fn check_array(root: &Value, node: &Value, items: &[Value], path: &str) -> Resul
     Ok(())
 }
 
-const CHECKED_KEYWORDS: [&str; 12] = [
+const CHECKED_KEYWORDS: [&str; 13] = [
     "$ref",
     "type",
     "enum",
     "pattern",
     "minimum",
+    "maximum",
     "items",
     "minItems",
     "maxItems",
@@ -240,7 +223,7 @@ fn every_schema_keyword_is_enforced_by_these_tests() -> Result<(), String> {
     for (name, node) in definitions.ok_or("schema has no definitions")? {
         check_keywords(node, name)?;
     }
-    for unknown in ["{\"maximum\":3}", "{\"items\":{\"format\":\"date\"}}"] {
+    for unknown in ["{\"maxLength\":3}", "{\"items\":{\"format\":\"date\"}}"] {
         let node: Value = serde_json::from_str(unknown).map_err(|e| e.to_string())?;
         assert!(check_keywords(&node, "node").is_err(), "{unknown}");
     }

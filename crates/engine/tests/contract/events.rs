@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use playdqmj1_engine::contract::{open_rom_json, setting_changed_json, settings_json};
 use playdqmj1_engine::diagnostics::report::gpu_json;
 use playdqmj1_engine::{
@@ -5,7 +7,8 @@ use playdqmj1_engine::{
     RomSummary, Scale, SettingChange, SettingKind, Settings, VsyncMode,
 };
 
-use crate::schema::{assert_valid, enum_ids, schema};
+use crate::pattern::matches;
+use crate::schema::{assert_valid, definition, enum_ids, schema};
 
 #[test]
 fn schema_enums_list_exactly_the_engine_ids() -> Result<(), String> {
@@ -79,6 +82,30 @@ fn a_changed_value_must_belong_to_its_setting() -> Result<(), String> {
             assert_valid("ui_event", &event(setting, value)).is_err(),
             "{setting} {value}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_schema_accepts_the_formats_and_the_limits_that_the_engine_accepts() -> Result<(), String> {
+    let root = schema()?;
+    let pattern = |name| {
+        let pattern = definition(&root, name)?.get("pattern");
+        let pattern = pattern.and_then(Value::as_str);
+        pattern.ok_or_else(|| format!("{name} has no pattern"))
+    };
+    let (format, limit) = (pattern("picture_format")?, pattern("frame_limit")?);
+    let ratios = (0..=100).flat_map(|w| (0..=100).map(move |h| format!("{w}:{h}")));
+    let names = ["auto", "window", "Auto", "04:3", "4:03", "4", ":", ""];
+    for id in ratios.chain(names.map(String::from)) {
+        let is_known = PictureFormat::from_id(&id).is_some();
+        assert_eq!(matches(format, &id), is_known, "{id}");
+    }
+    let rates = (0..=10_001).map(|rate| rate.to_string());
+    let names = ["ds", "stable", "unlimited", "Stable", "060", "+60", ""];
+    for id in rates.chain(names.map(String::from)) {
+        let is_known = FrameLimit::from_id(&id).is_some();
+        assert_eq!(matches(limit, &id), is_known, "{id}");
     }
     Ok(())
 }
