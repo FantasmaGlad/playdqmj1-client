@@ -33,6 +33,7 @@ pub struct Screen {
     pub present_modes: RefCell<Vec<wgpu::PresentMode>>,
     pub texture: RefCell<Option<wgpu::Texture>>,
     pub format: Cell<Option<wgpu::TextureFormat>>,
+    pub alpha: Cell<Option<wgpu::CompositeAlphaMode>>,
 }
 
 #[derive(Debug)]
@@ -50,7 +51,10 @@ impl Swapchain for SimulatedSwapchain {
                 .into_iter()
                 .chain(self.0.present_modes.borrow().iter().copied())
                 .collect(),
-            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            alpha_modes: vec![
+                wgpu::CompositeAlphaMode::PreMultiplied,
+                wgpu::CompositeAlphaMode::Opaque,
+            ],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
             ..wgpu::SurfaceCapabilities::default()
         }
@@ -73,6 +77,7 @@ impl Swapchain for SimulatedSwapchain {
             texture_binding_view_dimension: None,
         });
         self.0.texture.replace(Some(texture));
+        self.0.alpha.set(Some(config.alpha_mode));
         self.0.configurations.set(self.0.configurations.get() + 1);
     }
 

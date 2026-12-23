@@ -9,6 +9,7 @@ use playdqmj1_gfx::{AddressMode, Mat4, ModelId, OverlayQuad, Vec3};
 use crate::models::{Quad, WHITE, camera, model, scene, texture};
 use crate::support::{Picture, Screen, display, picture};
 
+const DRAWN_BY: &str = "Mesa lavapipe";
 const FARTHEST_PIXEL: u8 = 8;
 const BLOCK: usize = 4;
 const FARTHEST_BLOCK: u32 = 2 * (BLOCK * BLOCK) as u32;
@@ -107,7 +108,7 @@ const fn size(quality: QualityPreset) -> (u32, u32) {
     }
 }
 
-fn render(quality: QualityPreset) -> Result<Picture, String> {
+fn render(quality: QualityPreset) -> Result<(Picture, String), String> {
     let screen = Rc::new(Screen::default());
     let mut display = display(&screen, size(quality))?;
     for (index, quad) in (0..).zip(quads()) {
@@ -125,7 +126,8 @@ fn render(quality: QualityPreset) -> Result<Picture, String> {
         secondary: &[],
     };
     display.render(&reference_scene(), settings, overlays);
-    picture(&display, &screen)
+    let adapter = display.adapter().ok_or("no gpu device")?.name.clone();
+    Ok((picture(&display, &screen)?, adapter))
 }
 
 fn encoded(picture: &Picture) -> Vec<u8> {
@@ -156,7 +158,7 @@ fn distance(actual: &[u8], expected: &[u8], width: usize) -> Option<(u8, u32)> {
 
 fn matches_reference(quality: QualityPreset) -> Result<(), String> {
     let name = format!("{}.ppm", quality.id());
-    let picture = render(quality)?;
+    let (picture, adapter) = render(quality)?;
     let actual = encoded(&picture);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/render/reference");
     let expected = std::fs::read(folder.join(&name)).map_err(|err| err.to_string());
@@ -178,7 +180,10 @@ fn matches_reference(quality: QualityPreset) -> Result<(), String> {
             format!("a pixel is {pixel} levels away, the sum of a block {block}")
         }
     };
-    Err(format!("{name}: {cause}, drawn as {}", written.display()))
+    let written = written.display();
+    Err(format!(
+        "{name}: {cause}; expected from {DRAWN_BY}, drawn by {adapter} as {written}"
+    ))
 }
 
 #[test]
