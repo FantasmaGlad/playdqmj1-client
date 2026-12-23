@@ -7,11 +7,11 @@ use std::collections::VecDeque;
 
 use playdqmj1_audio::{AudioCommand, CommandMemory, PlayerReport};
 use playdqmj1_engine::contract;
-use playdqmj1_engine::diagnostics::{SurfaceStats, report::gpu_json};
+use playdqmj1_engine::diagnostics::{SurfaceStats, cause, report::gpu_json};
 use playdqmj1_engine::rom_store::MAX_ROM_BYTES;
 use playdqmj1_engine::{
     BUILD_VERSION, Display, DisplayConfig, Key, KeyPress, Redraws, SequenceJob, SequenceStep,
-    Session, SettingChange, Stopwatch, VsyncMode, Window,
+    Session, SettingChange, Stopwatch, VsyncMode, Window, longest_work_ms,
 };
 use playdqmj1_gfx::AdapterChoice;
 use playdqmj1_ui::{FrameWaits, Frontend, UiEvent};
@@ -201,7 +201,12 @@ impl PlayDqmj1Session {
 
     pub fn tick_frame(&mut self, dt_ms: f32) -> bool {
         let limit = self.frontend.session.settings().limit;
-        let Some(dt_ms) = self.redraws.due_after(dt_ms, limit) else {
+        let gpu_ms = self
+            .display
+            .as_ref()
+            .map_or(Err(cause::PENDING), Display::gpu_ms);
+        let work_ms = longest_work_ms(self.frontend.session.cpu_ms, gpu_ms);
+        let Some(dt_ms) = self.redraws.due_after(dt_ms, limit, work_ms) else {
             return false;
         };
         let surface = self.surface_stats();

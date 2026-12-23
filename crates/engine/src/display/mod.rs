@@ -1,8 +1,11 @@
+mod attempts;
 mod comparison;
 mod lifecycle;
 mod mode;
 mod presentation;
 mod resolution;
+#[cfg(test)]
+pub(crate) mod software;
 mod state;
 
 pub use resolution::Pace;

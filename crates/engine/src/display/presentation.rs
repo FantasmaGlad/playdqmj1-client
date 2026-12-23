@@ -25,7 +25,7 @@ impl Display {
 
     pub fn acquire(&mut self, elapsed_ms: f32) {
         self.present();
-        self.resolution.wait(elapsed_ms);
+        self.resolution.attempts.wait(elapsed_ms);
         self.watch_device(elapsed_ms);
         self.repair(Window::Main, elapsed_ms);
         self.follow_main_format();

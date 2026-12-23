@@ -1,18 +1,18 @@
 use playdqmj1_gfx::TimingState;
 
 use super::Display;
+use super::attempts::Attempts;
 use crate::auto_resolution::{AutoResolution, FrameLoad, target_ms};
 use crate::cadence::{FrameLimit, FrameRate};
 use crate::diagnostics::{Measure, Reading, Words, cause, in_mean};
 use crate::format::PictureFormat;
 use crate::output::{OutputLimits, OutputMode, effective_quality};
-use crate::recovery::Recovery;
 use crate::renderer::Refusal;
 use crate::resolution::{Refusals, Resolution, ResolutionReport, Scale};
+use crate::screen_rate::USUAL_SCREEN_MS;
 use crate::settings::{DisplayMode, QualityPreset, Settings, VsyncMode};
 use crate::stable_rate::StableRate;
 
-const USUAL_SCREEN_MS: f32 = 1_000.0 / 60.0;
 const SETTLE_READINGS: u32 = 8;
 const SMOOTHING_READINGS: u32 = 120;
 
@@ -94,8 +94,8 @@ pub(super) struct ResolutionControl {
     kept: Resolution,
     reverted: Option<Resolution>,
     lowered: Option<(Scale, Scale)>,
-    retry: Recovery,
-    pub(super) may_create: bool,
+    pub(super) attempts: Attempts,
+    chosen: Option<Resolution>,
     stable: StableRate,
     stable_gap: Option<&'static str>,
     floor_ms: f32,
@@ -116,8 +116,8 @@ impl Default for ResolutionControl {
             kept: Resolution::default(),
             reverted: None,
             lowered: None,
-            retry: Recovery::default(),
-            may_create: true,
+            attempts: Attempts::default(),
+            chosen: None,
             stable: StableRate::default(),
             stable_gap: Some(cause::NO_FRAME),
             floor_ms: USUAL_SCREEN_MS,
@@ -145,13 +145,21 @@ impl ResolutionControl {
         self.stable.rearm();
         self.costs = ScaleCosts::default();
         if known.sizes != conditions.sizes || known.quality != conditions.quality {
-            self.refusals = Refusals::default();
-            self.retry.reset();
+            self.ask_again();
         }
     }
 
-    pub(super) fn wait(&mut self, elapsed_ms: f32) {
-        self.may_create = self.retry.due(elapsed_ms);
+    fn ask_again(&mut self) {
+        self.refusals = Refusals::default();
+        self.attempts.reset();
+    }
+
+    fn follow_choice(&mut self, chosen: Resolution) {
+        let known = self.chosen.replace(chosen);
+        let is_abandoned = self.refusals.refuses(Resolution::Fixed(Scale::Half));
+        if is_abandoned && known.is_some_and(|known| known != chosen) {
+            self.ask_again();
+        }
     }
 
     fn reading(
@@ -226,17 +234,25 @@ impl ResolutionControl {
             return None;
         }
         self.refusals.refuse(scale, refusal.cause);
+        let was_abandoned = self.attempts.are_abandoned();
         if chosen == Resolution::Fixed(scale) && self.kept != chosen {
             self.reverted = Some(self.kept);
         }
         if scale == Scale::Half {
-            self.retry.fail();
-            self.may_create = false;
+            self.attempts.fail();
+        }
+        if was_abandoned {
+            return None;
         }
         let cause = Words(refusal.cause);
+        let next = if self.attempts.are_abandoned() {
+            ", no scene until a setting or the window changes, or a try every minute"
+        } else {
+            ""
+        };
+        let label = scale.label();
         Some(format!(
-            "resolution {} refused by the gpu: {cause}",
-            scale.label()
+            "resolution {label} refused by the gpu: {cause}{next}"
         ))
     }
 
@@ -246,7 +262,7 @@ impl ResolutionControl {
         }
         if let OutputMode::Window { scale, .. } = mode {
             self.refusals.allow(scale);
-            self.retry.reset();
+            self.attempts.reset();
         }
         if !self.refusals.refuses(chosen) {
             self.kept = chosen;
@@ -256,7 +272,8 @@ impl ResolutionControl {
     fn needs_gpu(&self) -> bool {
         let is_aimed = self.target_ms.is_ok() || self.auto.is_blind();
         let lowers = is_aimed && self.auto.needs_gpu();
-        lowers || self.stable_gap.is_none()
+        let is_screen_unknown = self.refresh_hz == Err(cause::PENDING);
+        lowers || self.stable_gap.is_none() || is_screen_unknown
     }
 
     fn wanted(&self, settings: Settings) -> Scale {
@@ -264,6 +281,13 @@ impl ResolutionControl {
             Resolution::Fixed(scale) => scale,
             Resolution::Auto => self.auto.scale(),
         }
+    }
+}
+
+const fn answers(state: TimingState) -> bool {
+    match state {
+        TimingState::Unsupported | TimingState::Failed => false,
+        TimingState::Idle | TimingState::Pending | TimingState::Measured => true,
     }
 }
 
@@ -329,6 +353,7 @@ impl Display {
         let follows_screen = self.unlocked_mode().is_err();
         let control = &mut self.resolution;
         control.follow(conditions);
+        control.follow_choice(settings.resolution);
         let gpu_ms = control.reading(readings, last_ms, self.drawn_triangles);
         if gpu_ms.is_some() {
             control.auto.see();
@@ -340,8 +365,7 @@ impl Display {
             Resolution::Auto if control.auto.is_blind() => Err(cause::PENDING),
             Resolution::Auto => target_ms(settings, follows_screen, control.refresh_hz),
         };
-        let is_gpu_due = !matches!(state, TimingState::Unsupported | TimingState::Failed);
-        let load = control.load(gpu_ms, is_gpu_due);
+        let load = control.load(gpu_ms, answers(state));
         control.steer(load);
         control.hold(settings, follows_screen, load);
         let mode = self.granted_mode(settings, limits);
@@ -372,12 +396,15 @@ impl Display {
 
 #[cfg(test)]
 mod tests {
-    use playdqmj1_gfx::{AdapterChoice, MaskImage};
+    use playdqmj1_gfx::wgpu;
 
     use super::*;
-    use crate::display::DisplayConfig;
+    use crate::display::attempts::REST_MS;
+    use crate::display::software;
     use crate::layout::Window;
     use crate::renderer::Asked;
+    use crate::scene::Overlays;
+    use crate::settings::SettingChange;
 
     const LIMITS: OutputLimits = OutputLimits {
         multisampling: true,
@@ -417,18 +444,9 @@ mod tests {
         );
         control.created(DOUBLE, window(Scale::OneAndHalf), false);
         assert_eq!(control.kept, WHOLE);
-        let config = DisplayConfig {
-            adapter: AdapterChoice::Software,
-            unlocked: false,
-        };
-        let atlas = MaskImage {
-            width: 0,
-            height: 0,
-            coverage: Vec::new(),
-        };
         let mut display = Display {
             resolution: control,
-            ..Display::closed(config, &atlas)
+            ..Display::closed(software::CONFIG, &software::atlas())
         };
         assert_eq!(display.take_reverted(), Some(WHOLE));
         assert_eq!(display.take_reverted(), None);
@@ -452,7 +470,10 @@ mod tests {
     #[test]
     fn a_late_answer_is_charged_to_the_scale_it_was_asked_for() {
         let half = Resolution::Fixed(Scale::Half);
-        let mut control = ResolutionControl::default();
+        let mut control = ResolutionControl {
+            scale: Ok(Scale::Half),
+            ..ResolutionControl::default()
+        };
         control.created(WHOLE, window(Scale::Whole), false);
         assert!(
             control
@@ -477,24 +498,122 @@ mod tests {
         }
     }
 
+    fn refuse_every_scale(control: &mut ResolutionControl) -> Vec<String> {
+        let scales = Scale::ALL.into_iter().rev();
+        let told = scales.map(|scale| control.refused(Resolution::Auto, refusal(scale), &DRAWN));
+        told.flatten().collect()
+    }
+
     #[test]
-    fn a_card_that_refuses_every_scale_is_asked_again_less_and_less() {
+    fn a_card_that_refuses_every_scale_is_asked_less_and_less_then_once_a_minute() {
         let mut control = ResolutionControl::default();
-        let mut asked = 0;
-        for _ in 0..60_000 {
-            control.wait(16.0);
-            if control.may_create {
-                asked += 1;
-                for scale in Scale::ALL {
-                    control.refused(Resolution::Auto, refusal(scale), &DRAWN);
-                }
+        let (mut asked, mut told) = (Vec::new(), Vec::new());
+        for frame in 0..60_000u32 {
+            control.attempts.wait(16.0);
+            if control.attempts.is_due() {
+                asked.push(frame);
+                told.push(refuse_every_scale(&mut control));
             }
         }
-        assert_eq!(asked, 13);
+        let minute = (REST_MS / 16.0) as u32;
+        assert!(asked[12] < 1_700, "{asked:?}");
+        assert!(asked[13] - asked[12] == minute && asked[14] - asked[13] == minute);
+        assert_eq!(
+            asked.len(),
+            13 + (60_000 - asked[12] as usize) / minute as usize
+        );
+        let lines: Vec<&String> = told.iter().flatten().collect();
+        assert_eq!(lines.len(), 13 * Scale::ALL.len());
+        let abandoned = lines.iter().filter(|line| line.contains("no scene until"));
+        assert_eq!(abandoned.count(), 1);
+        assert!(lines[lines.len() - 1].ends_with("or a try every minute"));
         control.created(Resolution::Auto, window(Scale::Half), false);
-        control.wait(16.0);
-        assert!(control.may_create);
+        control.attempts.wait(16.0);
+        assert!(control.attempts.is_due());
         assert!(!control.refusals.refuses(Resolution::Fixed(Scale::Half)));
+    }
+
+    #[test]
+    fn a_choice_of_the_player_asks_an_abandoned_card_again() {
+        let mut control = ResolutionControl::default();
+        control.follow_choice(Resolution::Auto);
+        control.refused(Resolution::Auto, refusal(Scale::Double), &DRAWN);
+        control.follow_choice(WHOLE);
+        assert!(control.refusals.refuses(DOUBLE));
+        for _ in 0..13 {
+            refuse_every_scale(&mut control);
+        }
+        control.follow_choice(WHOLE);
+        assert!(!control.attempts.is_due() && control.refusals.refuses(WHOLE));
+        control.follow_choice(Resolution::Auto);
+        assert!(control.attempts.is_due() && !control.refusals.refuses(WHOLE));
+    }
+
+    #[test]
+    fn the_wait_of_a_refused_card_passes_with_the_images() {
+        let mut display = Display::closed(software::CONFIG, &software::atlas());
+        for _ in 0..3 {
+            refuse_every_scale(&mut display.resolution);
+        }
+        display.acquire(40.0);
+        assert!(!display.resolution.attempts.is_due());
+        display.acquire(200.0);
+        assert!(display.resolution.attempts.is_due());
+    }
+
+    #[test]
+    fn a_card_that_cannot_answer_is_not_awaited() {
+        for (state, expected) in [
+            (TimingState::Unsupported, false),
+            (TimingState::Failed, false),
+            (TimingState::Idle, true),
+            (TimingState::Pending, true),
+            (TimingState::Measured, true),
+        ] {
+            assert_eq!(answers(state), expected, "{state:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+    fn auto_that_lost_the_card_says_so_and_starts_again_with_its_answer() -> Result<(), String> {
+        let mut display = software::display((64, 48))?;
+        let limits = display.limits().ok_or("device")?;
+        let auto = Settings::default().with(SettingChange::Vsync(VsyncMode::Unlocked));
+        display.set_refresh_hz(Ok(50.0));
+        display.choose_mode(auto, limits);
+        assert!(!display.needs_gpu_for_pace());
+        let load = |gpu_ms| FrameLoad {
+            period_ms: 30.0,
+            cpu_ms: Some(0.5),
+            gpu_ms,
+            ..FrameLoad::default()
+        };
+        let control = &mut display.resolution;
+        while control.auto.scale() == Scale::Whole {
+            control.steer(Some(load(Some(28.0))));
+        }
+        while !control.auto.is_blind() {
+            control.steer(Some(load(None)));
+        }
+        display.choose_mode(auto, limits);
+        assert_eq!(display.resolution().target_ms, Err(cause::PENDING));
+        assert_eq!(display.resolution().scale, Ok(Scale::Whole));
+        assert!(display.needs_gpu_for_pace());
+        let scene = software::empty_scene();
+        for _ in 0..100 {
+            if !display.resolution.auto.is_blind() {
+                break;
+            }
+            display.acquire(16.0);
+            display.render(&scene, auto, Overlays::default());
+            let ctx = display.context().ok_or("device")?;
+            let polled = ctx.device.poll(wgpu::PollType::wait_indefinitely());
+            polled.map_err(|err| err.to_string())?;
+        }
+        assert_eq!(display.resolution().target_ms, Ok(20.0));
+        assert!(!display.needs_gpu_for_pace());
+        Ok(())
     }
 
     const fn conditions(size: (u32, u32), display: DisplayMode) -> Conditions {
@@ -543,6 +662,8 @@ mod tests {
         assert!(control.needs_gpu());
         control.hold(Settings::default(), false, None);
         assert!(!control.needs_gpu());
+        control.refresh_hz = Err(cause::PENDING);
+        assert!(control.needs_gpu());
     }
 
     #[test]

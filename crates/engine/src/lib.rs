@@ -48,7 +48,7 @@ pub use renderer::{Asked, FrameStats, Refusal, Renderer, WindowFrame, timing_id}
 pub use resolution::{Refusals, Resolution, ResolutionReport, Scale};
 pub use rom_store::{RomSource, RomStore};
 pub use scene::{Cameras, Fog, Instance, Light, Overlays, Scene, SceneParams};
-pub use screen_rate::ScreenRate;
+pub use screen_rate::{ScreenRate, longest_work_ms};
 pub use session::{
     ModelSummary, RenderedFrame, RomProgress, RomStage, RomSummary, SequenceJob, SequenceResult,
     SequenceStep, SequenceTicket, Session, SessionError,

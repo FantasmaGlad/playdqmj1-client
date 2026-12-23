@@ -1,7 +1,8 @@
 use crate::cadence::FrameLimit;
-use crate::diagnostics::Reading;
+use crate::diagnostics::{Reading, cause};
 use crate::patience::Patience;
 use crate::resolution::Scale;
+use crate::screen_rate::USUAL_SCREEN_MS;
 use crate::settings::{Settings, VsyncMode};
 
 const WINDOW_MS: f32 = 500.0;
@@ -16,7 +17,10 @@ const LEAST_GAIN: f32 = 0.95;
 const WINDOWS_WITHOUT_GPU: u32 = 8;
 
 pub fn target_ms(settings: Settings, follows_screen: bool, refresh_hz: Reading) -> Reading {
-    let screen = refresh_hz.map(|hz| 1_000.0 / hz);
+    let screen = match refresh_hz {
+        Err(cause::PENDING) => Ok(USUAL_SCREEN_MS),
+        refresh_hz => refresh_hz.map(|hz| 1_000.0 / hz),
+    };
     match (settings.vsync, settings.limit) {
         (_, FrameLimit::Stable | FrameLimit::Unlimited) => screen,
         (VsyncMode::Unlocked, limit) if !follows_screen => limit_ms(limit).map_or(screen, Ok),

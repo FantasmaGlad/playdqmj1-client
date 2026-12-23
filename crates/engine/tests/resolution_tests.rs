@@ -1,7 +1,7 @@
 use playdqmj1_engine::diagnostics::{Reading, cause};
 use playdqmj1_engine::{
-    AutoResolution, FrameLimit, FrameLoad, OutputLimits, Refusals, Scale, ScreenRate,
-    SettingChange, Settings, ViewportRect, VsyncMode, target_ms,
+    AutoResolution, FrameLimit, FrameLoad, OutputLimits, Refusals, Scale, SettingChange, Settings,
+    ViewportRect, VsyncMode, target_ms,
 };
 
 const SCREEN_MS: f32 = 1_000.0 / 60.0;
@@ -477,51 +477,4 @@ fn a_value_the_card_or_the_memory_refuses_gives_the_next_one_below() {
     assert_eq!(granted(&refusals, small), Scale::Double);
     let memory = Some(cause::OUT_OF_MEMORY);
     assert_eq!(gap(&refusals, Scale::OneAndHalf, small), memory);
-}
-
-#[test]
-fn the_screen_rate_is_the_shortest_steady_interval() {
-    let mut rate = ScreenRate::default();
-    assert_eq!(rate.hertz(), Err(cause::PENDING));
-    let follow = |rate: &mut ScreenRate, ms: f32, count: u32| {
-        for index in 0..count {
-            let jitter = if index % 2 == 0 { 0.2 } else { -0.2 };
-            rate.follow(if index % 9 == 4 {
-                ms * 2.0
-            } else {
-                ms + jitter
-            });
-        }
-    };
-    let near = |rate: &ScreenRate| rate.hertz().is_ok_and(|hz| (hz - 100.0).abs() < 3.0);
-    follow(&mut rate, 10.0, 62);
-    assert!(near(&rate), "{rate:?}");
-    follow(&mut rate, 20.0, 310);
-    for broken in [f32::NAN, 0.0, -1.0, f32::INFINITY, 0.2] {
-        rate.follow(broken);
-    }
-    assert!(near(&rate), "{rate:?}");
-    rate.forget();
-    assert_eq!(rate.hertz(), Err(cause::PENDING));
-}
-
-#[test]
-fn a_slower_screen_is_learned_after_a_long_steady_time() {
-    let near = |rate: &ScreenRate, wanted: f32| {
-        rate.hertz()
-            .is_ok_and(|hz| (hz / wanted - 1.0).abs() < 0.01)
-    };
-    let mut rate = ScreenRate::default();
-    let mut follow = |ms: f32, seconds: f32| {
-        for _ in 0..(seconds * 1_000.0 / ms) as u32 {
-            rate.follow(ms);
-        }
-        rate.clone()
-    };
-    assert!(near(&follow(1_000.0 / 120.0, 1.0), 120.0));
-    assert!(near(&follow(1_000.0 / 60.0, 15.0), 120.0));
-    assert!(near(&follow(1_000.0 / 40.0, 1.0), 120.0));
-    assert!(near(&follow(1_000.0 / 60.0, 15.0), 120.0));
-    assert!(near(&follow(1_000.0 / 60.0, 10.0), 60.0));
-    assert!(near(&follow(1_000.0 / 120.0, 1.0), 120.0));
 }

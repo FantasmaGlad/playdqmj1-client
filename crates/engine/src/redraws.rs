@@ -13,9 +13,14 @@ pub struct Redraws {
 }
 
 impl Redraws {
-    pub fn due_after(&mut self, dt_ms: f32, limit: FrameLimit) -> Option<f32> {
+    pub fn due_after(
+        &mut self,
+        dt_ms: f32,
+        limit: FrameLimit,
+        work_ms: Option<f32>,
+    ) -> Option<f32> {
         let callback = Duration::try_from_secs_f32(dt_ms / 1_000.0).unwrap_or_default();
-        self.screen_rate.follow(dt_ms);
+        self.screen_rate.follow(dt_ms, work_ms);
         self.clock += callback;
         self.held_ms += dt_ms;
         let early = self.cadence.wait(limit, self.clock, callback / 2);

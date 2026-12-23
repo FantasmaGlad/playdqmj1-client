@@ -191,3 +191,60 @@ impl Renderer {
         core::mem::take(&mut self.refused)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use playdqmj1_gfx::AdapterChoice;
+
+    use super::*;
+    use crate::display::software::{atlas, finished};
+    use crate::resolution::Scale;
+
+    #[test]
+    #[ignore = "requires a software GPU adapter such as Mesa lavapipe"]
+    fn a_late_refusal_leaves_the_target_drawn_since() -> Result<(), String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let request = GpuContext::request_adapter(instance, None, AdapterChoice::Software);
+        let ctx = finished(request).map_err(|err| err.to_string())?;
+        let mut renderer = Renderer::new(ctx, wgpu::TextureFormat::Rgba8Unorm, &atlas());
+        let spec = |width| TargetSpec {
+            width,
+            height: 24,
+            samples: 1,
+            offscreen: true,
+        };
+        let device = &renderer.ctx.device;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        for width in [32, 128] {
+            let target = Target {
+                scene: SceneTarget::new(device, format, spec(width)),
+                picture: None,
+                slot: 0,
+            };
+            renderer.targets[0].push(target);
+        }
+        let asked = Asked {
+            window: Window::Main,
+            size: (64, 48),
+            mode: OutputMode::Window {
+                samples: 1,
+                scale: Scale::Double,
+            },
+        };
+        let error = wgpu::Error::OutOfMemory {
+            source: "the test".into(),
+        };
+        renderer.creations.push(Creation {
+            asked,
+            slot: 0,
+            spec: spec(128),
+            answer: Box::pin(core::future::ready(Some(error))),
+        });
+        renderer.settle_creations();
+        let kept = renderer.targets[0].0.iter().map(|t| t.scene.spec);
+        assert_eq!(kept.collect::<Vec<_>>(), [spec(32)]);
+        let cause = cause::OUT_OF_MEMORY;
+        assert_eq!(renderer.take_refusals(), [Refusal { asked, cause }]);
+        Ok(())
+    }
+}

@@ -131,7 +131,7 @@ fn a_page_draws_the_refreshes_its_limit_asks_for_and_counts_the_time_of_the_othe
     for (id, drawn, longest_ms) in [("unlimited", 100, 10.0), ("50", 50, 20.0), ("60", 60, 20.0)] {
         let limit = limit(id)?;
         let mut redraws = Redraws::default();
-        let steps = (0..100).filter_map(|_| redraws.due_after(REFRESH_MS, limit));
+        let steps = (0..100).filter_map(|_| redraws.due_after(REFRESH_MS, limit, None));
         let steps: Vec<f32> = steps.collect();
         assert!(steps.len().abs_diff(drawn) <= 1, "{id} {}", steps.len());
         let elapsed: f32 = steps.iter().sum();
@@ -144,13 +144,16 @@ fn a_page_draws_the_refreshes_its_limit_asks_for_and_counts_the_time_of_the_othe
     }
     let mut redraws = Redraws::default();
     let unlimited = FrameLimit::Unlimited;
-    assert_eq!(redraws.due_after(-5.0, unlimited), Some(-5.0));
+    assert_eq!(redraws.due_after(-5.0, unlimited, None), Some(-5.0));
     assert!(
         redraws
-            .due_after(f32::NAN, unlimited)
+            .due_after(f32::NAN, unlimited, None)
             .is_some_and(f32::is_nan)
     );
-    assert_eq!(redraws.due_after(REFRESH_MS, unlimited), Some(REFRESH_MS));
+    assert_eq!(
+        redraws.due_after(REFRESH_MS, unlimited, None),
+        Some(REFRESH_MS)
+    );
     Ok(())
 }
 
