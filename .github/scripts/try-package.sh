@@ -25,7 +25,7 @@ case "$distribution" in
 esac
 
 if [[ "$distribution" = ubuntu-* ]]; then
-  installed=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+  installed=$(sed -n 's/^VERSION_ID="\(.*\)"$/ubuntu-\1/p' /etc/os-release)
   [ "$installed" = "$distribution" ] || { echo "ERROR: $distribution is tried on $installed" >&2; exit 1; }
 fi
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
