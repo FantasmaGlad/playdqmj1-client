@@ -26,6 +26,19 @@ pub struct FrameTiming {
     pub acquire_ms: Option<f32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrameWaits {
+    pub acquire_ms: Option<f32>,
+    pub idle_ms: Option<f32>,
+}
+
+impl FrameWaits {
+    fn blocked_ms(self, display: &Display) -> f32 {
+        let waits = [self.acquire_ms, display.present_wait_ms()];
+        waits.into_iter().flatten().sum()
+    }
+}
+
 #[derive(Debug)]
 pub struct Frontend {
     pub session: Session,
@@ -189,14 +202,14 @@ impl Frontend {
         &mut self,
         display: &mut Display,
         dt_ms: f32,
-        acquire_ms: Option<f32>,
+        waits: FrameWaits,
         platform: impl FnOnce(&Display) -> PlatformReport,
     ) -> FrameStats {
         let start = display.now_ms();
         let timing = FrameTiming {
             dt_ms,
             cpu_ms: self.cpu_ms,
-            acquire_ms,
+            acquire_ms: waits.acquire_ms,
         };
         let presented = display.present_wait_ms().ok_or(cause::NO_FRAME);
         self.session.present_wait_ms = presented.and_then(measured_ms);
@@ -206,6 +219,8 @@ impl Frontend {
         display.pace(Pace {
             period_ms: self.session.elapsed_ms(),
             cpu_ms: self.session.cpu_ms,
+            idle_ms: waits.idle_ms.unwrap_or_default(),
+            blocked_ms: waits.blocked_ms(display),
         });
         let loading = self.session.is_loading();
         display.compare(self.menu.selected_setting().filter(|_| !loading));

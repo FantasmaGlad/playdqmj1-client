@@ -11,6 +11,7 @@ const FULL: f32 = 0.95;
 const LATE: f32 = 1.5;
 const FRAMES_PER_DEAR: u32 = 100;
 const FRAMES_PER_LATE: u32 = 50;
+const FRAMES_PER_USUAL: u32 = 2;
 const SLOWER: f32 = 1.1;
 const SHORTEST_MS: f32 = 1_000.0 / MAX_RATE as f32;
 const LEAST_COST_MS: f32 = 0.01;
@@ -60,7 +61,9 @@ struct Window {
     frames: u32,
     late: u32,
     elapsed_ms: f32,
+    busy_ms: f32,
     periods: FrameCosts,
+    reached: FrameCosts,
     cpu: FrameCosts,
     gpu: FrameCosts,
 }
@@ -68,6 +71,10 @@ struct Window {
 impl Window {
     fn is_full(&self) -> bool {
         self.elapsed_ms >= WINDOW_MS && self.frames >= WINDOW_FRAMES
+    }
+
+    fn usual_ms(&self) -> Option<f32> {
+        self.reached.of_all_but_one_in(FRAMES_PER_USUAL)
     }
 }
 
@@ -115,16 +122,25 @@ impl StableRate {
         if !(frame.period_ms.is_finite() && frame.period_ms > 0.0) {
             return;
         }
+        let latest_ms = self.period_ms(floor_ms) * LATE;
+        let blocked_ms = self.gpu_ms.map_or(0.0, |_| frame.blocked_ms);
+        if frame.idle_ms > latest_ms || blocked_ms > floor_ms {
+            return;
+        }
         if self.settling > 0 {
             self.settling -= 1;
             return;
         }
-        let late = frame.period_ms > self.period_ms(floor_ms) * LATE;
+        let busy_ms = frame.period_ms - frame.idle_ms - blocked_ms;
+        let late = busy_ms > latest_ms;
+        let busy_ms = busy_ms.max(self.period_ms(floor_ms));
         let window = &mut self.window;
         window.frames += 1;
         window.late += u32::from(late);
         window.elapsed_ms += frame.period_ms;
-        window.periods.add(frame.period_ms);
+        window.busy_ms += busy_ms;
+        window.periods.add(busy_ms);
+        window.reached.add(frame.period_ms);
         if let Some(ms) = frame.cpu_ms {
             window.cpu.add(ms);
         }
@@ -151,7 +167,7 @@ impl StableRate {
         if cost_ms > period_ms * FULL {
             self.fall_to(wanted_ms, floor_ms);
         } else if window.late * FRAMES_PER_LATE > window.frames {
-            let reached_ms = window.elapsed_ms / window.frames as f32;
+            let reached_ms = window.busy_ms / window.frames as f32;
             let usual_ms = window.periods.of_all_but_one_in(FRAMES_PER_LATE);
             let slower_ms = [
                 reached_ms * SLOWER,
@@ -159,6 +175,8 @@ impl StableRate {
                 usual_ms.unwrap_or_default() / LATE,
             ];
             self.fall_to(slower_ms.into_iter().fold(wanted_ms, f32::max), floor_ms);
+        } else if let Some(usual_ms) = window.usual_ms().filter(|ms| *ms > period_ms * SLOWER) {
+            self.fall_to(wanted_ms.max(usual_ms * SLOWER), floor_ms);
         } else if wanted_ms * GAP > period_ms {
             self.patience.restart();
         } else if self.patience.rests(window.elapsed_ms) {

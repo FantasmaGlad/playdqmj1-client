@@ -28,6 +28,7 @@ impl Machine {
             period_ms: work_ms.max(before),
             cpu_ms: Some(cpu_ms),
             gpu_ms: self.is_gpu_timed.then_some(gpu_ms),
+            ..FrameLoad::default()
         };
         self.stable.observe(FLOOR_MS, load);
         self.clock_ms += load.period_ms;
@@ -182,6 +183,7 @@ fn the_resolution_acts_under_the_floor_and_the_rate_above_it() {
             period_ms: gpu_ms.max(rate),
             cpu_ms: Some(0.2),
             gpu_ms: Some(gpu_ms),
+            ..FrameLoad::default()
         };
         auto.observe(FLOOR_MS, load);
         if auto.scale() < Scale::Whole {
@@ -214,6 +216,7 @@ fn images_often_late_lower_the_rate_at_once_to_what_they_reach() {
             period_ms: if index % 20 == 0 { 3.0 } else { before },
             cpu_ms: Some(0.1),
             gpu_ms: Some(0.4),
+            ..FrameLoad::default()
         };
         machine.stable.observe(FLOOR_MS, load);
         machine.clock_ms += load.period_ms;
@@ -240,4 +243,85 @@ fn a_faster_screen_lifts_the_rate_at_once() {
     machine.run(10.0, |_| (0.1, 8.0));
     assert!(near(machine.rate(), 100.0), "{}", machine.rate());
     assert_eq!(machine.stable.period_ms(5.0), 5.0);
+}
+
+fn held() -> Machine {
+    let mut machine = Machine::new();
+    machine.run(10.0, |_| (0.1, 0.8));
+    assert!(near(machine.rate(), 1_000.0), "{}", machine.rate());
+    machine
+}
+
+fn fed(machine: &mut Machine, frames: u32, load: impl Fn(u32, f32) -> FrameLoad) {
+    for index in 0..frames {
+        let target_ms = machine.stable.period_ms(FLOOR_MS);
+        machine.stable.observe(FLOOR_MS, load(index, target_ms));
+    }
+}
+
+#[test]
+fn a_hidden_window_does_not_lower_the_rate() {
+    for (idle_ms, blocked_ms) in [(991.0, 0.0), (0.0, 991.0)] {
+        let mut machine = held();
+        let rate = machine.rate();
+        fed(&mut machine, 5_000, |_, _| FrameLoad {
+            period_ms: 1_000.0,
+            cpu_ms: Some(3.0),
+            gpu_ms: Some(6.0),
+            idle_ms,
+            blocked_ms,
+        });
+        assert_eq!(machine.rate().to_bits(), rate.to_bits(), "{idle_ms}");
+    }
+}
+
+#[test]
+fn an_image_late_by_a_wait_does_not_lower_the_rate() {
+    for (idle, blocked) in [(1.45, 0.0), (0.2, 6.0)] {
+        let mut machine = held();
+        let rate = machine.rate();
+        fed(&mut machine, 20_000, |index, target_ms| {
+            let waits = if index % 5 == 0 {
+                (idle * target_ms, blocked * target_ms)
+            } else {
+                (0.2 * target_ms, 0.0)
+            };
+            FrameLoad {
+                period_ms: 0.8 * target_ms + waits.0 + waits.1,
+                cpu_ms: Some(0.1),
+                gpu_ms: Some(0.8),
+                idle_ms: waits.0,
+                blocked_ms: waits.1,
+            }
+        });
+        assert_eq!(machine.rate().to_bits(), rate.to_bits(), "{idle} {blocked}");
+    }
+}
+
+#[test]
+fn a_rate_most_images_do_not_reach_is_lowered_to_the_one_they_reach() {
+    let mut machine = held();
+    fed(&mut machine, 500, |_, _| FrameLoad {
+        period_ms: 1.5,
+        cpu_ms: Some(0.1),
+        gpu_ms: Some(0.8),
+        idle_ms: 0.1,
+        blocked_ms: 0.6,
+    });
+    assert!(near(machine.rate(), 606.0), "{}", machine.rate());
+}
+
+#[test]
+fn an_image_blocked_by_a_gpu_no_one_times_lowers_the_rate() {
+    let mut machine = Machine::new();
+    machine.is_gpu_timed = false;
+    machine.run(10.0, |_| (0.8, 0.1));
+    let rate = machine.rate();
+    fed(&mut machine, 2_000, |_, _| FrameLoad {
+        period_ms: 4.0,
+        cpu_ms: Some(0.8),
+        blocked_ms: 3.2,
+        ..FrameLoad::default()
+    });
+    assert!(machine.rate() < rate / 2.0, "{} {rate}", machine.rate());
 }

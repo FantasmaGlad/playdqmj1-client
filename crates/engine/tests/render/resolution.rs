@@ -158,6 +158,8 @@ fn frame(display: &mut Display, scene: &Scene, settings: Settings) {
     display.pace(Pace {
         period_ms: 16.0,
         cpu_ms: Ok(0.000_1),
+        idle_ms: 0.0,
+        blocked_ms: 0.0,
     });
     display.render(scene, settings, Overlays::default());
 }
@@ -219,6 +221,8 @@ fn auto_falls_when_the_gpu_misses_its_target_and_a_fixed_value_stops_it() -> Res
         display.pace(Pace {
             period_ms: least_ms,
             cpu_ms: Ok(0.000_1),
+            idle_ms: 0.0,
+            blocked_ms: 0.0,
         });
         display.render(&scene, auto, Overlays::default());
         if display.output() == lower {

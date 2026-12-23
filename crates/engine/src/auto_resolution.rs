@@ -26,11 +26,13 @@ fn limit_ms(limit: FrameLimit) -> Option<f32> {
     limit.period().map(|period| period.as_secs_f32() * 1_000.0)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameLoad {
     pub period_ms: f32,
     pub cpu_ms: Option<f32>,
     pub gpu_ms: Option<f32>,
+    pub idle_ms: f32,
+    pub blocked_ms: f32,
 }
 
 #[derive(Debug)]

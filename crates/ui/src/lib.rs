@@ -21,7 +21,7 @@ pub use chart::layout::ChartsLayout;
 pub use chart::reference::FrameReference;
 pub use debug_f3::{DebugFlags, F3Chord, F3Shortcut};
 pub use font::{FontAtlas, GLYPH_SIZE, GlyphTexels};
-pub use frontend::{FrameTiming, Frontend, UiEvent};
+pub use frontend::{FrameTiming, FrameWaits, Frontend, UiEvent};
 pub use home::HomeView;
 pub use menu::{EscMenu, MenuAction, MenuRow, MenuView};
 pub use menu_layout::MenuLayout;

@@ -14,7 +14,7 @@ use playdqmj1_engine::{
     Stopwatch, SurfaceSource, VsyncMode, Window as Screen,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::Frontend;
+use playdqmj1_ui::{FrameWaits, Frontend};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
@@ -61,6 +61,7 @@ pub struct NativeApp {
     focused: bool,
     pacer: Pacer,
     last_frame: Option<Instant>,
+    last_work: Option<Instant>,
     last_acquire: Instant,
     acquire_ms: f32,
     refresh_asked: Option<Instant>,
@@ -94,6 +95,7 @@ impl NativeApp {
             focused: true,
             pacer: Pacer::new(Instant::now()),
             last_frame: None,
+            last_work: None,
             last_acquire: Instant::now(),
             acquire_ms: 0.0,
             refresh_asked: None,
@@ -191,6 +193,16 @@ impl NativeApp {
         self.acquire_ms += windows.display.acquire_wait_ms().unwrap_or_default();
     }
 
+    fn waits(&mut self, start: Instant) -> FrameWaits {
+        let acquire_ms = core::mem::take(&mut self.acquire_ms);
+        let between_ms = |end| milliseconds(start.duration_since(end)) as f32;
+        let idle_ms = self.last_work.map(between_ms);
+        FrameWaits {
+            acquire_ms: Some(acquire_ms),
+            idle_ms: idle_ms.map(|ms| (ms - acquire_ms).max(0.0)),
+        }
+    }
+
     fn redraw(&mut self) {
         self.acquire();
         let start = Instant::now();
@@ -198,20 +210,21 @@ impl NativeApp {
             start.duration_since(last).as_secs_f32() * 1000.0
         });
         self.last_frame = Some(start);
+        let waits = self.waits(start);
         self.pump_audio();
         let Some(windows) = self.windows.as_mut() else {
             return;
         };
         let window = Arc::clone(&windows.main);
-        let acquire_ms = Some(core::mem::take(&mut self.acquire_ms));
         self.frontend
-            .frame(&mut windows.display, dt_ms, acquire_ms, |display| {
+            .frame(&mut windows.display, dt_ms, waits, |display| {
                 platform_report(display, &window)
             });
         let start = Instant::now();
         windows
             .display
             .present_timed(|| milliseconds(start.elapsed()));
+        self.last_work = Some(Instant::now());
     }
 
     fn snapshot_json(&self) -> String {

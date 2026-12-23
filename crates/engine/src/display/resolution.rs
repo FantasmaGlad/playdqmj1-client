@@ -18,6 +18,8 @@ const SMOOTHING_READINGS: u32 = 120;
 pub struct Pace {
     pub period_ms: f32,
     pub cpu_ms: Reading,
+    pub idle_ms: f32,
+    pub blocked_ms: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +157,8 @@ impl ResolutionControl {
             period_ms: pace.period_ms,
             cpu_ms: in_mean(pace.cpu_ms).ok(),
             gpu_ms,
+            idle_ms: pace.idle_ms,
+            blocked_ms: pace.blocked_ms,
         })
     }
 
@@ -381,6 +385,7 @@ mod tests {
             period_ms,
             cpu_ms: Some(0.5),
             gpu_ms: Some(gpu_ms),
+            ..FrameLoad::default()
         };
         for _ in 0..200 {
             control.steer(Some(load(30.0, 28.0)));

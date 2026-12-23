@@ -49,6 +49,7 @@ impl Machine {
             period_ms,
             cpu_ms: Some(cpu_ms),
             gpu_ms: is_timed.then_some(gpu_ms),
+            ..FrameLoad::default()
         };
         self.auto.observe(self.target_ms, load);
         self.clock_ms += period_ms;
@@ -164,6 +165,7 @@ fn nothing_drops_when_the_processor_is_slow_or_the_gpu_is_not_timed() {
                 period_ms: 40.0,
                 cpu_ms: None,
                 gpu_ms: Some(40.0),
+                ..FrameLoad::default()
             },
         );
     }
@@ -178,6 +180,7 @@ fn nothing_drops_when_the_gpu_fills_a_small_part_of_the_image() {
             period_ms: 0.42,
             cpu_ms: Some(0.145),
             gpu_ms: Some(0.19),
+            ..FrameLoad::default()
         };
         auto.observe(0.1, load);
     }
@@ -192,6 +195,7 @@ fn nothing_drops_when_the_gpu_ends_before_the_target() {
             period_ms: 20.0,
             cpu_ms: Some(3.0),
             gpu_ms: Some(12.0),
+            ..FrameLoad::default()
         };
         auto.observe(SCREEN_MS, load);
     }
@@ -221,6 +225,7 @@ fn a_screen_that_waits_for_its_next_refresh_does_not_hide_the_gpu() {
                 period_ms: refreshes * SCREEN_MS,
                 cpu_ms: Some(2.0),
                 gpu_ms: Some(gpu_ms),
+                ..FrameLoad::default()
             };
             auto.observe(SCREEN_MS, load);
         }

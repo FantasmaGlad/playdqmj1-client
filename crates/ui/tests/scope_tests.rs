@@ -6,7 +6,7 @@ use std::task::{Context, Poll, Waker};
 
 use playdqmj1_engine::{Display, DisplayConfig, PlatformReport, Session, Stopwatch, SurfaceSource};
 use playdqmj1_gfx::{Acquired, AdapterChoice, Swapchain, SwapchainFrame, wgpu};
-use playdqmj1_ui::Frontend;
+use playdqmj1_ui::{FrameWaits, Frontend};
 
 const ACQUISITION_MS: f64 = 100.0;
 const WORK_MS: f64 = 7.0;
@@ -96,7 +96,11 @@ fn the_cpu_time_is_the_work_of_the_image_without_its_waits() -> Result<(), Strin
         display.acquire_timed(300.0, || clock.get());
         let waited = display.acquire_wait_ms();
         assert_eq!(waited, Some(ACQUISITION_MS as f32));
-        ui.frame(&mut display, 300.0, waited, |_| {
+        let waits = FrameWaits {
+            acquire_ms: waited,
+            idle_ms: None,
+        };
+        ui.frame(&mut display, 300.0, waits, |_| {
             clock.set(clock.get() + WORK_MS);
             PlatformReport::new("native", "tick_frame")
         });

@@ -14,7 +14,7 @@ use playdqmj1_engine::{
     SequenceStep, Session, SettingChange, Stopwatch, VsyncMode, Window,
 };
 use playdqmj1_gfx::AdapterChoice;
-use playdqmj1_ui::{Frontend, UiEvent};
+use playdqmj1_ui::{FrameWaits, Frontend, UiEvent};
 use wasm_bindgen::prelude::*;
 
 use crate::redraws::Redraws;
@@ -219,10 +219,13 @@ impl PlayDqmj1Session {
             Some(clock) => display.acquire_timed(dt_ms, || clock.now()),
             None => display.acquire(dt_ms),
         }
-        let acquire_ms = display.acquire_wait_ms();
+        let waits = FrameWaits {
+            acquire_ms: display.acquire_wait_ms(),
+            idle_ms: None,
+        };
         let stats = self
             .frontend
-            .frame(display, dt_ms, acquire_ms, |d| platform_report(d, surface));
+            .frame(display, dt_ms, waits, |d| platform_report(d, surface));
         match clock.as_ref() {
             Some(clock) => display.present_timed(|| clock.now()),
             None => display.present(),
