@@ -1,5 +1,7 @@
-pub const DS_CPU_HZ: u128 = 33_513_982;
-pub const DS_FRAME_CYCLES: u128 = 560_190;
+use playdqmj1_audio::driver::clock::{BUS_CLOCK_HZ, FRAME_CYCLES};
+
+pub const DS_CPU_HZ: u128 = BUS_CLOCK_HZ as u128;
+pub const DS_FRAME_CYCLES: u128 = FRAME_CYCLES as u128;
 pub const DEFAULT_MAX_CATCH_UP: u32 = 4;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const FRAME_UNIT: u128 = DS_FRAME_CYCLES * NANOS_PER_SECOND;
