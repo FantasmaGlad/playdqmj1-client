@@ -31,6 +31,8 @@ fi
 for file in bin/playdqmj1 share/applications/wiki.dqmj1.PlayDQMJ1.desktop share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml; do
   [ -s "$prefix/$file" ] || { echo "ERROR: $prefix/$file is absent" >&2; exit 1; }
 done
+grep -qE "<release version=\"${2//./\\.}\" date=\"[0-9]{4}-[0-9]{2}-[0-9]{2}\">" "$prefix/share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml" \
+  || { echo "ERROR: the metadata do not name version $2 with its date" >&2; exit 1; }
 "$scripts/try-client.sh" "$client" "$2" "$3"
 case "$distribution" in
   arch-arm | archive) ;;
