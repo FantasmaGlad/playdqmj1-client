@@ -42,6 +42,18 @@ check_exit() {
   echo "$name: code $code"
 }
 
+check_extraction() {
+  local found name
+  mkdir "$work/extracted"
+  (cd "$work/extracted" && 7z x -y -bso0 "$setup") || fail "7-Zip does not read it, Scoop needs it"
+  found=$(find "$work/extracted" -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort | paste -s -d ' ' -)
+  [ "$found" = "\$PLUGINSDIR LICENSE.txt playdqmj1.exe rust-standard-library.html uninstall.exe" ] || fail "7-Zip extracts $found"
+  for name in playdqmj1.exe LICENSE.txt rust-standard-library.html; do
+    cmp "$work/extracted/$name" "$folder/$name" || fail "7-Zip extracts another $name than the one that is installed"
+  done
+  echo "an extraction by 7-Zip: same files"
+}
+
 check_installed() {
   local found
   found=$(find "$folder" -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -s -d ' ' -)
@@ -149,6 +161,7 @@ check_exit "a silent installation" 0 "$setup" /S
 check_installed
 create_client
 "$scripts/try-client.sh" "$client" "$version" "$revision"
+check_extraction
 check_exit "an installation over the same version" 0 "$setup" /S
 check_running
 check_foreign_file

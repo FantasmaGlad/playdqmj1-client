@@ -53,8 +53,44 @@ create_files() {
   done
   for file in "$work/dist"/*; do
     echo "${file##*/}" > "$file"
+  done
+  "$scripts/scoop-manifest.sh" "$work/dist" v1.0.0 > "$work/dist/playdqmj1.json"
+  for file in "$work/dist"/*; do
     attest "$file"
   done
+}
+
+scoop_reads() {
+  jq -r --arg key "$1" '.architecture[$key] | "\(.hash)  \(.url)"' "$work/dist/playdqmj1.json"
+}
+
+check_scoop() {
+  local run=("$scripts/scoop-manifest.sh" "$work/dist") verify=("$scripts/verify-release.sh" "$work/dist" v1.0.0 "$commit")
+  local base=https://github.com/owner/playdqmj1-client/releases/download/v1.0.0 key arch setup
+  create_files
+  for key in 64bit:x86_64 arm64:aarch64; do
+    arch=${key#*:}
+    setup="playdqmj1-windows-$arch-setup.exe"
+    accepts_with "Scoop: the installer for $arch and its checksum" \
+      "$(sha256sum < "$work/dist/$setup" | cut -d ' ' -f 1)  $base/$setup#/dl.7z" scoop_reads "${key%:*}"
+  done
+  # shellcheck disable=SC2016
+  accepts "Scoop: the version, the files removed, the command and the shortcut" jq -e '[.version, .pre_install, .bin, .shortcuts] ==
+    ["1.0.0", "Remove-Item \"$dir\\uninstall.exe\", \"$dir\\`$PLUGINSDIR\" -Recurse -Force", "playdqmj1.exe", [["playdqmj1.exe", "PlayDQMJ1"]]]' \
+    "$work/dist/playdqmj1.json"
+  accepts "Scoop: the release notes name the manifest" grep -qF "\`playdqmj1.json\`" "$scripts/../release/notes.md"
+  refuses "Scoop: a tag that is not a version" "not a tag vX.Y.Z" "${run[@]}" v1.0
+  "${run[@]}" v1.0.1 > "$work/dist/playdqmj1.json"
+  attest "$work/dist/playdqmj1.json"
+  refuses "Scoop: the manifest of another version" "does not describe the installers of v1.0.0" "${verify[@]}"
+  create_files
+  echo altered >> "$work/dist/$setup"
+  attest "$work/dist/$setup"
+  refuses "Scoop: the manifest of another installer" "does not describe the installers of v1.0.0" "${verify[@]}"
+  : > "$work/dist/$setup"
+  refuses "Scoop: an empty installer" "$setup is absent or empty" "${run[@]}" v1.0.0
+  rm "$work/dist/$setup"
+  refuses "Scoop: an absent installer" "$setup is absent or empty" "${run[@]}" v1.0.0
 }
 
 check_verification() {
@@ -62,7 +98,7 @@ check_verification() {
   local run=("$scripts/verify-release.sh" "$work/dist" v1.0.0 "$commit")
   create_files
   accepts "the expected attested files" "${run[@]}"
-  accepts_with "SHA256SUMS covers the thirty-six files" "36" grep -c . "$work/dist/SHA256SUMS"
+  accepts_with "SHA256SUMS covers the thirty-eight files" "38" grep -c . "$work/dist/SHA256SUMS"
   refuses "SHA256SUMS already present" "not the expected ones" "${run[@]}"
   create_files
   rm "$work/dist/playdqmj1-macos-aarch64.dmg"
@@ -203,6 +239,7 @@ check_ci() {
 }
 
 create_gh
+check_scoop
 check_verification
 check_notes
 check_draft
