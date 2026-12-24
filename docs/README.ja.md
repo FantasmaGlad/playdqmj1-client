@@ -32,15 +32,19 @@
 
 ## ダウンロード
 
-| システム | x86_64 | ARM64 |
-| :--- | :--- | :--- |
-| <img src="icons/debian.svg" width="20" height="20" valign="middle" alt="Debian">&nbsp;**Debian、Ubuntu** | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_amd64.deb) | [`.deb`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_arm64.deb) |
-| <img src="icons/fedora.svg" width="20" height="20" valign="middle" alt="Fedora">&nbsp;**Fedora、openSUSE** | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.x86_64.rpm) | [`.rpm`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.aarch64.rpm) |
-| <img src="icons/arch.svg" width="20" height="20" valign="middle" alt="Arch Linux">&nbsp;**Arch** | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-x86_64.pkg.tar.zst) | [`.pkg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-aarch64.pkg.tar.zst) |
-| <img src="icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;**すべての&nbsp;Linux** | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz) | [`.tar.gz`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz) |
-| <img src="icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;**Windows** | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe) | [`.exe`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe) |
-| <img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
-| **ブラウザ** | [遊ぶ](https://play.dqmj1.wiki/ja/) | [遊ぶ](https://play.dqmj1.wiki/ja/) |
+<table>
+<tr><th align="left">システム</th><th align="left">x86_64</th><th align="left">ARM64</th></tr>
+<tr><td><img src="icons/debian.svg" width="20" height="20" valign="middle" alt="Debian">&nbsp;<b>Debian、Ubuntu</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_amd64.deb"><code>.deb</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1_arm64.deb"><code>.deb</code></a></td></tr>
+<tr><td><img src="icons/fedora.svg" width="20" height="20" valign="middle" alt="Fedora">&nbsp;<b>Fedora、openSUSE</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.x86_64.rpm"><code>.rpm</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1.aarch64.rpm"><code>.rpm</code></a></td></tr>
+<tr><td><img src="icons/arch.svg" width="20" height="20" valign="middle" alt="Arch Linux">&nbsp;<b>Arch</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-x86_64.pkg.tar.zst"><code>.pkg</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-aarch64.pkg.tar.zst"><code>.pkg</code></a></td></tr>
+<tr><td><img src="icons/gentoo.svg" width="20" height="20" valign="middle" alt="Gentoo">&nbsp;<b>Gentoo</b></td><td colspan="2" align="center"><a href="https://github.com/FantasmaGlad/playdqmj1-overlay">Portage</a></td></tr>
+<tr><td><img src="icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;<b>すべての&nbsp;Linux</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz"><code>.tar.gz</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz"><code>.tar.gz</code></a></td></tr>
+<tr><td><img src="icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;<b>Windows</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe"><code>.exe</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe"><code>.exe</code></a></td></tr>
+<tr><td><img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;<b>macOS</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg"><code>.dmg</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg"><code>.dmg</code></a></td></tr>
+<tr><td><b>ブラウザ</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki/ja/">遊ぶ</a></td></tr>
+</table>
+
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) には、クライアントをインストールし、最新に保つコマンドがあります。APT、DNF、Zypper、pacman は署名付きリポジトリを使い、Portage、Homebrew、Scoop にも対応しています。
 
 動作環境：Linux は glibc&nbsp;2.34 以降と Vulkan または OpenGL のドライバー、Windows は Windows&nbsp;10 以降、macOS は macOS&nbsp;14.2 以降。[リリース鍵](https://security.dqmj1.wiki/ja/)でファイルを確認するコマンドは、各[リリース](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest)のノートにあります。
 
@@ -57,7 +61,8 @@
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | データ形式、バトル、通信プロトコル |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM 用ツールと検証 |
 | [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki/ja/) |
-| [playdqmj1-studio](https://github.com/FantasmaGlad/playdqmj1-studio) | [music.dqmj1.wiki](https://music.dqmj1.wiki/ja/) |
+| [playdqmj1-music](https://github.com/FantasmaGlad/playdqmj1-music) | [music.dqmj1.wiki](https://music.dqmj1.wiki/ja/) |
+| [playdqmj1-packages](https://github.com/FantasmaGlad/playdqmj1-packages) | [packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | 脆弱性の報告とリリース鍵 |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki/ja/) |
 
