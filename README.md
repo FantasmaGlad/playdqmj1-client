@@ -42,6 +42,8 @@ The client shows the models, the music and the settings of the game. No battle c
 | <img src="docs/icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
 | **Browser** | [Play](https://play.dqmj1.wiki) | [Play](https://play.dqmj1.wiki) |
 
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki) gives the commands that install the client from a signed repository and keep it up to date: APT, DNF, Zypper, pacman, Portage, Homebrew and Scoop.
+
 Linux needs glibc&nbsp;2.34 or later and a Vulkan or OpenGL driver, Windows needs Windows&nbsp;10 or later, macOS needs macOS&nbsp;14.2 or later. The notes of each [release](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest) give the commands that check a file with the [release key](https://security.dqmj1.wiki).
 
 ## Contributing
@@ -57,7 +59,8 @@ Read the [contributing guide](docs/CONTRIBUTING.md) and the [code of conduct](do
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, battles and protocol |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM tools and verification |
 | [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki) |
-| [playdqmj1-studio](https://github.com/FantasmaGlad/playdqmj1-studio) | [music.dqmj1.wiki](https://music.dqmj1.wiki) |
+| [playdqmj1-music](https://github.com/FantasmaGlad/playdqmj1-music) | [music.dqmj1.wiki](https://music.dqmj1.wiki) |
+| [playdqmj1-packages](https://github.com/FantasmaGlad/playdqmj1-packages) | [packages.dqmj1.wiki](https://packages.dqmj1.wiki) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Vulnerability reports and release keys |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki) |
 

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://play.dqmj1.wiki/ja/"><b>遊ぶ</b></a> ·
   <a href="https://play.dqmj1.wiki/ja/leaderboards">ランキング</a> ·
-  <a href="https://play.dqmj1.wiki/ja/status">稼働状況</a> ·
+  <a href="https://play.dqmj1.wiki/ja/status">現状</a> ·
   <a href="https://security.dqmj1.wiki/ja/">セキュリティ</a>
 </p>
 
@@ -42,6 +42,8 @@
 | <img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
 | **ブラウザ** | [遊ぶ](https://play.dqmj1.wiki/ja/) | [遊ぶ](https://play.dqmj1.wiki/ja/) |
 
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) には、署名付きリポジトリからクライアントをインストールし、最新に保つコマンドがあります。対応：APT、DNF、Zypper、pacman、Portage、Homebrew、Scoop。
+
 動作環境：Linux は glibc&nbsp;2.34 以降と Vulkan または OpenGL のドライバー、Windows は Windows&nbsp;10 以降、macOS は macOS&nbsp;14.2 以降。[リリース鍵](https://security.dqmj1.wiki/ja/)でファイルを確認するコマンドは、各[リリース](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest)のノートにあります。
 
 ## 開発に参加する
@@ -57,7 +59,8 @@
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | データ形式、バトル、通信プロトコル |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | ROM 用ツールと検証 |
 | [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki/ja/) |
-| [playdqmj1-studio](https://github.com/FantasmaGlad/playdqmj1-studio) | [music.dqmj1.wiki](https://music.dqmj1.wiki/ja/) |
+| [playdqmj1-music](https://github.com/FantasmaGlad/playdqmj1-music) | [music.dqmj1.wiki](https://music.dqmj1.wiki/ja/) |
+| [playdqmj1-packages](https://github.com/FantasmaGlad/playdqmj1-packages) | [packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | 脆弱性の報告とリリース鍵 |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki/ja/) |
 

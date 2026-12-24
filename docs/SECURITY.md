@@ -22,7 +22,7 @@ The goals are an acknowledgment within 7 days, a first assessment within 30 days
 
 ## Scope
 
-Covered: the latest release and the main branch of every PlayDQMJ1 repository, the game page and portal at play.dqmj1.wiki, the PvP server, the public API, dqmj1.wiki, security.dqmj1.wiki, reverse.dqmj1.wiki, music.dqmj1.wiki and the release workflows. Only the latest release of a repository receives fixes, or its main branch until the first release.
+Covered: the latest release and the main branch of every PlayDQMJ1 repository, the game page and portal at play.dqmj1.wiki, the PvP server, the public API, dqmj1.wiki, security.dqmj1.wiki, reverse.dqmj1.wiki, music.dqmj1.wiki, packages.dqmj1.wiki and the release workflows. Only the latest release of a repository receives fixes, or its main branch until the first release.
 
 Not covered: denial of service tests, access to the data of other players, social engineering, scanner findings without a demonstrated effect, and flaws of the original game or console.
 

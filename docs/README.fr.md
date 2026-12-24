@@ -42,6 +42,8 @@ Le client montre les modèles, la musique et les réglages du jeu. Aucun combat 
 | <img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;**macOS** | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg) | [`.dmg`](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg) |
 | **Navigateur** | [Jouer](https://play.dqmj1.wiki/fr/) | [Jouer](https://play.dqmj1.wiki/fr/) |
 
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki/fr/) donne les commandes qui installent le client depuis un dépôt signé et le tiennent à jour : APT, DNF, Zypper, pacman, Portage, Homebrew et Scoop.
+
 Linux demande glibc&nbsp;2.34 ou plus récente et un pilote Vulkan ou OpenGL, Windows demande Windows&nbsp;10 ou plus récent, macOS demande macOS&nbsp;14.2 ou plus récent. Les notes de chaque [version](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest) donnent les commandes qui contrôlent un fichier avec la [clé des versions](https://security.dqmj1.wiki/fr/).
 
 ## Contribuer
@@ -57,7 +59,8 @@ Lisez d'abord le [guide de contribution](CONTRIBUTING.md) et le [code de conduit
 | [playdqmj1-core](https://github.com/FantasmaGlad/playdqmj1-core) | Formats, combats et protocole |
 | [playdqmj1-reverse](https://github.com/FantasmaGlad/playdqmj1-reverse) | Outils pour la ROM et vérification |
 | [playdqmj1-decomp](https://github.com/FantasmaGlad/playdqmj1-decomp) | [reverse.dqmj1.wiki](https://reverse.dqmj1.wiki/fr/) |
-| [playdqmj1-studio](https://github.com/FantasmaGlad/playdqmj1-studio) | [music.dqmj1.wiki](https://music.dqmj1.wiki/fr/) |
+| [playdqmj1-music](https://github.com/FantasmaGlad/playdqmj1-music) | [music.dqmj1.wiki](https://music.dqmj1.wiki/fr/) |
+| [playdqmj1-packages](https://github.com/FantasmaGlad/playdqmj1-packages) | [packages.dqmj1.wiki](https://packages.dqmj1.wiki/fr/) |
 | [playdqmj1-security](https://github.com/FantasmaGlad/playdqmj1-security) | Signalement des failles et clés des versions |
 | [playdqmj1-wiki](https://github.com/FantasmaGlad/playdqmj1-wiki) | [dqmj1.wiki](https://dqmj1.wiki/fr/) |
 
