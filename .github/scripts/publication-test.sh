@@ -187,7 +187,7 @@ readmes_link_the_files() {
   local root="$scripts/../.." page file count=0
   for page in README.md docs/README.fr.md docs/README.ja.md; do
     for file in "$work/dist"/*{deb,rpm,pkg.tar.zst,tar.gz,exe,dmg}; do
-      grep -qF "/playdqmj1-client/releases/latest/download/$(basename "$file"))" "$root/$page" \
+      grep -qF "/playdqmj1-client/releases/latest/download/$(basename "$file")\"" "$root/$page" \
         || { echo "absent from $page: $file" && return 1; }
       count=$((count + 1))
     done
@@ -197,9 +197,9 @@ readmes_link_the_files() {
 
 readmes_sort_the_files() {
   local root="$scripts/../.."
-  awk -F '|' '
+  awk -F '</td>' '
     !/\/releases\/latest\/download\// {next}
-    $3 !~ /(amd64|x86_64)/ || $3 ~ /(arm64|aarch64)/ || $4 !~ /(arm64|aarch64)/ || $4 ~ /(amd64|x86_64)/ {print FILENAME ": " $2; bad = 1}
+    $2 !~ /(amd64|x86_64)/ || $2 ~ /(arm64|aarch64)/ || $3 !~ /(arm64|aarch64)/ || $3 ~ /(amd64|x86_64)/ {print FILENAME ": " $1; bad = 1}
     {rows++}
     END {if (!bad) print rows; exit bad}
   ' "$root"/README.md "$root"/docs/README.{fr,ja}.md
