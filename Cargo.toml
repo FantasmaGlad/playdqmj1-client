@@ -24,7 +24,7 @@ pollster = "1.0.3"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Document", "Performance"] }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Performance"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -38,7 +38,6 @@ expect_used = "deny"
 panic = "deny"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
-module_name_repetitions = "allow"
 must_use_candidate = "allow"
 cast_precision_loss = "allow"
 cast_possible_truncation = "allow"
