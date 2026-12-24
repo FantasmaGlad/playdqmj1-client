@@ -7,8 +7,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-playdqmj1-engine = { version = "0.1.1", path = "../engine" }
-playdqmj1-gfx = { version = "0.1.1", path = "../gfx" }
+playdqmj1-engine = { version = "0.1.2", path = "../engine" }
+playdqmj1-gfx = { version = "0.1.2", path = "../gfx" }
 font8x8 = { version = "0.3.1", default-features = false }
 
 [lints]
