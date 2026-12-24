@@ -57,6 +57,39 @@ check_linux() {
   refuses "Linux: a glibc above the ceiling" "the ceiling is 2.1" "$work/old/check-binary.sh" "${run[@]:1}"
 }
 
+holds_state() {
+  local line
+  while IFS= read -r line; do
+    grep -qF -- "$line" "$1" || { echo "$1 does not say: $line"; return 1; }
+  done <<< "$state"
+}
+
+check_state() {
+  local root="$scripts/../.." state short entry page file
+  state=$("$scripts/game-state.sh" "$root/README.md")
+  for page in README.fr.md README.ja.md; do
+    accepts "state: $page gives it before its first link to the viewer" "$scripts/game-state.sh" "$root/docs/$page"
+    refuses "state: $page translates it" "does not say" holds_state "$root/docs/$page"
+  done
+  for file in .github/release/notes.md packaging/linux/{control,playdqmj1.spec,wiki.dqmj1.PlayDQMJ1.metainfo.xml}; do
+    accepts "state: $file repeats the README" holds_state "$root/$file"
+  done
+  entry="$root/packaging/linux/wiki.dqmj1.PlayDQMJ1.desktop"
+  short=$(sed -n 's/^Comment=//p' "$entry")
+  accepts "state: the desktop entry says that no battle can be played" grep -qF "No battle can be played yet." <<< "$short"
+  accepts "state: the desktop entry says it in three languages" test "$(grep -cE '^Comment(\[(fr|ja)\])?=.' "$entry")" -eq 3
+  for file in packaging/linux/PKGINFO .github/scripts/scoop-manifest.sh; do
+    accepts "state: $file repeats the desktop entry" grep -qF -- "$short" "$root/$file"
+  done
+  for file in packaging/linux/{control,playdqmj1.spec,wiki.dqmj1.PlayDQMJ1.metainfo.xml}; do
+    accepts "state: $file has the same summary" grep -qiF -- "${short%%. *}" "$root/$file"
+  done
+  sed '/<br>$/d' "$root/README.md" > "$work/README.md"
+  refuses "state: a README without it" "does not give the state of the game" "$scripts/game-state.sh" "$work/README.md"
+  { cat "$work/README.md" && echo && sed -n '/<br>$/,/^<\/p>$/p' "$root/README.md"; } > "$work/late.md"
+  refuses "state: a README that gives it too late" "does not give the state of the game" "$scripts/game-state.sh" "$work/late.md"
+}
+
 create_pe() {
   local machine=$1 subsystem=$2 characteristics=$3 text=${4:-}
   {
@@ -338,6 +371,7 @@ check_trials() {
 }
 
 check_declared_version
+check_state
 create_engine
 create_toolchain
 check_container

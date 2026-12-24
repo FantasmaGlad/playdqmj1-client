@@ -58,7 +58,8 @@ windows "$stage/writer.exe"
 rm "$stage/writer.exe"
 
 installed=$(cat "$stage"/* | wc -c)
-cp "$checkout/LICENSE" "$stage/MIT.txt"
+"$scripts/game-state.sh" "$checkout/README.md" > "$stage/MIT.txt"
+{ echo && cat "$checkout/LICENSE"; } >> "$stage/MIT.txt"
 compile "$arch" "$setup" "-DSTAGE=$(native "$stage")" "-DINSTALLED_KIB=$(((installed + 1023) / 1024))"
 "$scripts/remove-icon.sh" "$setup"
 check_other_machine

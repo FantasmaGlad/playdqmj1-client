@@ -13,7 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://play.dqmj1.wiki/ja/"><b>遊ぶ</b></a> ·
+  動作：お持ちの ROM の読み込み、モデル表示、音楽再生、設定。<br>
+  未対応：戦闘、探索、セーブ。<br>
+  予定：戦闘、一人用のゲーム、オンライン対戦、リプレイ。
+</p>
+
+<p align="center">
+  <a href="https://play.dqmj1.wiki/ja/"><b>ビューアを開く</b></a> ·
   <a href="https://play.dqmj1.wiki/ja/leaderboards">ランキング</a> ·
   <a href="https://play.dqmj1.wiki/ja/status">稼働状況</a> ·
   <a href="https://security.dqmj1.wiki/ja/">セキュリティ</a>
@@ -28,7 +34,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="ライセンス：MIT"></a>
 </p>
 
-クライアントでは、ゲームのモデルの表示、音楽の再生、設定ができます。バトルはまだ遊べません。ゲームのデータは含まれていません。ご自身が所有するゲームの ROM を用意してください。ROM が端末の外に出ることはありません。
+ゲームのデータは含まれていません。ご自身が所有するゲームの ROM を用意してください。ROM が端末の外に出ることはありません。
 
 ## ダウンロード
 
@@ -41,7 +47,7 @@
 <tr><td><img src="icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;<b>すべての&nbsp;Linux</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz"><code>.tar.gz</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz"><code>.tar.gz</code></a></td></tr>
 <tr><td><img src="icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;<b>Windows</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe"><code>.exe</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe"><code>.exe</code></a></td></tr>
 <tr><td><img src="icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;<b>macOS</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg"><code>.dmg</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg"><code>.dmg</code></a></td></tr>
-<tr><td><b>ブラウザ</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki/ja/">遊ぶ</a></td></tr>
+<tr><td><b>ブラウザ</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki/ja/">ビューアを開く</a></td></tr>
 </table>
 
 [packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) には、クライアントをインストールし、最新に保つコマンドがあります。APT、DNF、Zypper、pacman は署名付きリポジトリを使い、Portage、Homebrew、Scoop にも対応しています。
