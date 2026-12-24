@@ -4,12 +4,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>PlayDQMJ1</name>
-  <summary>Client for Dragon Quest Monsters: Joker</summary>
+  <summary>Viewer for the models and the music of Dragon Quest Monsters: Joker</summary>
   <developer id="io.github.fantasmaglad">
     <name>FantasmaGlad</name>
   </developer>
   <description>
     <p>PlayDQMJ1 renders the models and synthesizes the music of Dragon Quest Monsters: Joker from a ROM file that you own. No game data is included.</p>
+    <ul>
+      <li>Works: opens your ROM, shows its models, plays its music, settings.</li>
+      <li>Not yet: battles, exploration, saves.</li>
+      <li>Planned: battles, the solo game, online matches, replays.</li>
+    </ul>
     <p>It offers four screen layouts, three quality levels, a volume setting and a diagnostics panel.</p>
   </description>
   <launchable type="desktop-id">wiki.dqmj1.PlayDQMJ1.desktop</launchable>

@@ -28,7 +28,7 @@ jq -n --arg version "${tag#v}" --arg base "https://github.com/$GITHUB_REPOSITORY
   def installer($arch; $hash): {url: "\($base)/playdqmj1-windows-\($arch)-setup.exe#/dl.7z", $hash};
   {
     $version,
-    description: "Client for Dragon Quest Monsters: Joker",
+    description: "Viewer for the models and the music of Dragon Quest Monsters: Joker. No battle can be played yet.",
     homepage: "https://play.dqmj1.wiki",
     license: "MIT",
     notes: "The settings are in %APPDATA%\\PlayDQMJ1, an uninstallation keeps them.",

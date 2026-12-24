@@ -2,7 +2,7 @@ pkgname = playdqmj1
 pkgbase = playdqmj1
 xdata = pkgtype=pkg
 pkgver = @VERSION@-1
-pkgdesc = Client for Dragon Quest Monsters: Joker
+pkgdesc = Viewer for the models and the music of Dragon Quest Monsters: Joker. No battle can be played yet.
 url = https://play.dqmj1.wiki
 builddate = @DATE@
 packager = FantasmaGlad <193235053+FantasmaGlad@users.noreply.github.com>

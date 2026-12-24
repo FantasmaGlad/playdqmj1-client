@@ -13,7 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://play.dqmj1.wiki"><b>Play</b></a> ·
+  Works: opens your ROM, shows its models, plays its music, settings.<br>
+  Not yet: battles, exploration, saves.<br>
+  Planned: battles, the solo game, online matches, replays.
+</p>
+
+<p align="center">
+  <a href="https://play.dqmj1.wiki"><b>Open the viewer</b></a> ·
   <a href="https://play.dqmj1.wiki/leaderboards">Leaderboards</a> ·
   <a href="https://play.dqmj1.wiki/status">Status</a> ·
   <a href="docs/SECURITY.md">Security</a>
@@ -28,7 +34,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
 </p>
 
-The client shows the models, the music and the settings of the game. No battle can be played yet. No game data is included: bring a ROM of your own copy, it stays on your device.
+No game data is included: bring a ROM of your own copy, it stays on your device.
 
 ## Download
 
@@ -41,7 +47,7 @@ The client shows the models, the music and the settings of the game. No battle c
 <tr><td><img src="docs/icons/linux.svg" width="20" height="20" valign="middle" alt="Linux">&nbsp;<b>Any&nbsp;Linux</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-x86_64.tar.gz"><code>.tar.gz</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-linux-aarch64.tar.gz"><code>.tar.gz</code></a></td></tr>
 <tr><td><img src="docs/icons/windows.svg" width="20" height="20" valign="middle" alt="Windows">&nbsp;<b>Windows</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-x86_64-setup.exe"><code>.exe</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-windows-aarch64-setup.exe"><code>.exe</code></a></td></tr>
 <tr><td><img src="docs/icons/apple.svg" width="20" height="20" valign="middle" alt="Apple">&nbsp;<b>macOS</b></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-x86_64.dmg"><code>.dmg</code></a></td><td><a href="https://github.com/FantasmaGlad/playdqmj1-client/releases/latest/download/playdqmj1-macos-aarch64.dmg"><code>.dmg</code></a></td></tr>
-<tr><td><b>Browser</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki">Play</a></td></tr>
+<tr><td><b>Browser</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki">Open the viewer</a></td></tr>
 </table>
 
 [packages.dqmj1.wiki](https://packages.dqmj1.wiki) gives the commands that install the client and keep it up to date, from signed repositories with APT, DNF, Zypper and pacman, and with Portage, Homebrew and Scoop.

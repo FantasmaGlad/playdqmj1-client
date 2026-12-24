@@ -1,3 +1,7 @@
+Works: opens your ROM, shows its models, plays its music, settings.<br>
+Not yet: battles, exploration, saves.<br>
+Planned: battles, the solo game, online matches, replays.
+
 ## Files
 
 | System | x86_64 | ARM64 |

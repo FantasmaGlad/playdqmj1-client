@@ -1,7 +1,7 @@
 Name: playdqmj1
 Version: %{client_version}
 Release: 1
-Summary: Client for Dragon Quest Monsters: Joker
+Summary: Viewer for the models and the music of Dragon Quest Monsters: Joker
 License: MIT
 URL: https://play.dqmj1.wiki
 Requires: libEGL.so.1()(64bit)
@@ -23,6 +23,10 @@ Recommends: zenity
 %description
 PlayDQMJ1 renders the models and synthesizes the music of Dragon Quest
 Monsters: Joker from a ROM file that you own. No game data is included.
+
+Works: opens your ROM, shows its models, plays its music, settings.
+Not yet: battles, exploration, saves.
+Planned: battles, the solo game, online matches, replays.
 
 %install
 cp --archive %{client_stage}/. %{buildroot}/
