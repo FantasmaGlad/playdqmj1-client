@@ -29,6 +29,8 @@ stage() {
   install -D -m 0755 "$binary" "$prefix/bin/playdqmj1"
   install -D -m 0644 -t "$prefix/share/applications" "$model/wiki.dqmj1.PlayDQMJ1.desktop"
   install -D -m 0644 -t "$prefix/share/metainfo" "$model/wiki.dqmj1.PlayDQMJ1.metainfo.xml"
+  sed --in-place -e "s/@VERSION@/$version/" -e "s/@DATE@/$(date --utc --date="@$SOURCE_DATE_EPOCH" +%F)/" \
+    "$prefix/share/metainfo/wiki.dqmj1.PlayDQMJ1.metainfo.xml"
   install -D -m 0644 -t "$prefix/share/$documents" "$licenses/LICENSE.txt" "$licenses/rust-standard-library.html"
   chmod -R u=rwX,go=rX "$prefix"
 }
