@@ -44,7 +44,7 @@ Le client montre les modèles, la musique et les réglages du jeu. Aucun combat 
 <tr><td><b>Navigateur</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki/fr/">Jouer</a></td></tr>
 </table>
 
-[packages.dqmj1.wiki](https://packages.dqmj1.wiki/fr/) donne les commandes qui installent le client depuis un dépôt signé et le tiennent à jour : APT, DNF, Zypper, pacman, Portage, Homebrew et Scoop.
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki/fr/) donne les commandes qui installent le client et le tiennent à jour, depuis des dépôts signés avec APT, DNF, Zypper et pacman, et avec Portage, Homebrew et Scoop.
 
 Linux demande glibc&nbsp;2.34 ou plus récente et un pilote Vulkan ou OpenGL, Windows demande Windows&nbsp;10 ou plus récent, macOS demande macOS&nbsp;14.2 ou plus récent. Les notes de chaque [version](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest) donnent les commandes qui contrôlent un fichier avec la [clé des versions](https://security.dqmj1.wiki/fr/).
 

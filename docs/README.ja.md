@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://play.dqmj1.wiki/ja/"><b>遊ぶ</b></a> ·
   <a href="https://play.dqmj1.wiki/ja/leaderboards">ランキング</a> ·
-  <a href="https://play.dqmj1.wiki/ja/status">現状</a> ·
+  <a href="https://play.dqmj1.wiki/ja/status">稼働状況</a> ·
   <a href="https://security.dqmj1.wiki/ja/">セキュリティ</a>
 </p>
 
@@ -44,7 +44,7 @@
 <tr><td><b>ブラウザ</b></td><td colspan="2" align="center"><a href="https://play.dqmj1.wiki/ja/">遊ぶ</a></td></tr>
 </table>
 
-[packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) には、署名付きリポジトリからクライアントをインストールし、最新に保つコマンドがあります。対応：APT、DNF、Zypper、pacman、Portage、Homebrew、Scoop。
+[packages.dqmj1.wiki](https://packages.dqmj1.wiki/ja/) には、クライアントをインストールし、最新に保つコマンドがあります。APT、DNF、Zypper、pacman は署名付きリポジトリを使い、Portage、Homebrew、Scoop にも対応しています。
 
 動作環境：Linux は glibc&nbsp;2.34 以降と Vulkan または OpenGL のドライバー、Windows は Windows&nbsp;10 以降、macOS は macOS&nbsp;14.2 以降。[リリース鍵](https://security.dqmj1.wiki/ja/)でファイルを確認するコマンドは、各[リリース](https://github.com/FantasmaGlad/playdqmj1-client/releases/latest)のノートにあります。
 
