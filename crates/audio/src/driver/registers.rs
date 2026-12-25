@@ -183,6 +183,16 @@ impl Registers {
         self.revision
     }
 
+    pub(super) fn restarted(&self) -> Self {
+        Self {
+            channels: self.channels.map(|channel| Channel {
+                starts: channel.starts,
+                ..Channel::default()
+            }),
+            revision: self.revision,
+        }
+    }
+
     pub(super) fn elapse_tick(&mut self) {
         for channel in &mut self.channels {
             if channel.is_busy() && channel.occupancy.ends_within_tick(channel.period()) {

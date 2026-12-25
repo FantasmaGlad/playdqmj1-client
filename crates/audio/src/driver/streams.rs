@@ -191,12 +191,6 @@ impl Streams {
         handle.priority = 0;
     }
 
-    pub fn stop_all(&mut self, driver: &mut Driver, probe: &mut impl FnMut(RegisterWrite)) {
-        for player in 0..STREAM_PLAYERS {
-            self.halt(driver, player, probe);
-        }
-    }
-
     pub fn fade(&mut self, player: u8, volume: u8, frames: u16) {
         let handle = self.handle(player);
         if let Some(handle) = handle.filter(|handle| handle.phase != Phase::Stopping) {

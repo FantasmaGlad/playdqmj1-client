@@ -6,6 +6,7 @@ mod lifetime;
 mod mixing;
 mod report;
 mod requests;
+mod silence;
 mod spectrum;
 mod streams;
 mod trace;

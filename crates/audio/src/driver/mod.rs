@@ -57,6 +57,14 @@ impl Driver {
         }
     }
 
+    pub fn restart(&mut self) {
+        *self = Self {
+            registers: self.registers.restarted(),
+            shared: self.shared.clone(),
+            ..Self::new()
+        };
+    }
+
     pub const fn registers(&self) -> &Registers {
         &self.registers
     }

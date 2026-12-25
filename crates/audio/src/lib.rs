@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod command;
+mod descent;
 pub mod driver;
 pub mod extract;
 pub mod memory;

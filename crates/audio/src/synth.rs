@@ -109,9 +109,24 @@ impl Synth {
     }
 
     pub fn stop_all(&mut self) {
-        self.control.stop_all(&mut self.driver);
-        self.streams.stop_all(&mut self.driver, &mut |_| ());
-        self.before = self.driver.tally();
+        let Self {
+            sample_rate: _,
+            timeline: _,
+            driver,
+            control,
+            streams,
+            sounds,
+            renderer,
+            followed: _,
+            frames_rendered: _,
+            source_bits: _,
+            before,
+        } = self;
+        *control = Control::new();
+        *streams = Streams::default();
+        driver.restart();
+        renderer.restart(driver.registers(), sounds);
+        *before = driver.tally();
     }
 
     pub fn take_retired(&mut self) -> Option<Retired> {
