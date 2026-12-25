@@ -1,6 +1,7 @@
 use alloc::sync::Arc;
 
 use crate::command::AudioCommand;
+use crate::descent::Descent;
 use crate::driver::Registers;
 use crate::output::OutputReport;
 use crate::prepared::PreparedSequence;
@@ -12,6 +13,7 @@ use crate::volume::{MasterVolume, VolumeRamp};
 pub struct AudioPlayer {
     synth: Synth,
     volume: VolumeRamp,
+    descent: Descent,
     started: bool,
     applied: u32,
     refused: u32,
@@ -22,6 +24,7 @@ impl AudioPlayer {
         let synth = Synth::new(sample_rate);
         Self {
             volume: VolumeRamp::new(synth.sample_rate()),
+            descent: Descent::new(synth.sample_rate()),
             synth,
             started: false,
             applied: 0,
@@ -53,7 +56,12 @@ impl AudioPlayer {
             }
             AudioCommand::SetQuality(quality) => self.synth.set_quality(quality),
             AudioCommand::SetMasterVolume(volume) => self.set_volume(volume),
-            AudioCommand::StopAll => self.synth.stop_all(),
+            AudioCommand::StopAll => {
+                self.synth.stop_all();
+                self.volume.jump_to(self.volume.volume());
+                self.descent.start();
+                self.started = false;
+            }
             AudioCommand::Stop { player, frames } => self.synth.stop(player, frames),
             AudioCommand::Pause { player, paused } => self.synth.pause(player, paused),
             AudioCommand::Fade {
@@ -92,6 +100,7 @@ impl AudioPlayer {
     pub fn render(&mut self, out: &mut [f32]) {
         self.synth.render(out.as_chunks_mut().0);
         self.volume.process(out);
+        self.descent.process(out.as_chunks_mut().0);
     }
 
     pub fn report(&self) -> PlayerReport {

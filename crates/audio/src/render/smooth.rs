@@ -153,11 +153,24 @@ impl Smooth {
     }
 
     pub fn adopt(&mut self, heads: &Playheads, registers: &Registers, sounds: &Sounds) {
-        self.cuts = [Part::silent(); CHANNELS];
-        self.waves.clear();
-        self.generators.clear();
-        self.limiter = Limiter::new(self.latency - RINGING_DELAY, self.clock.units_per_cycle);
-        for ((part, head), channel) in self.parts.iter_mut().zip(heads).zip(registers.channels()) {
+        let Self {
+            finish: _,
+            clock,
+            parts,
+            cuts,
+            mono: _,
+            waves,
+            generators,
+            latency,
+            limiter,
+            tick_frames: _,
+            cut_frames: _,
+        } = self;
+        *cuts = [Part::silent(); CHANNELS];
+        waves.clear();
+        generators.clear();
+        *limiter = Limiter::new(*latency - RINGING_DELAY, clock.units_per_cycle);
+        for ((part, head), channel) in parts.iter_mut().zip(heads).zip(registers.channels()) {
             *part = Part {
                 strand: Strand::at(*head),
                 gain: Ramp::at(gains_of(channel)),

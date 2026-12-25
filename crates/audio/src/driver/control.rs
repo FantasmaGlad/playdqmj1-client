@@ -179,14 +179,6 @@ impl Control {
         self.enlist(rank);
     }
 
-    pub fn stop_all(&mut self, driver: &mut Driver) {
-        for rank in 0..PLAYERS {
-            if self.handles[rank].is_some() {
-                self.halt(driver, rank);
-            }
-        }
-    }
-
     pub fn fade(&mut self, player: u8, volume: u8, frames: u16) {
         let handle = self
             .rank_of(player)

@@ -134,6 +134,36 @@ impl Renderer {
         }
     }
 
+    pub fn restart(&mut self, registers: &Registers, sounds: &Sounds) {
+        let Self {
+            clock: _,
+            kernels: _,
+            classic,
+            high,
+            ultra,
+            wanted,
+            audible,
+            crossfade,
+            warm_up: _,
+            fade_frames: _,
+            incoming: _,
+            begun,
+        } = self;
+        let Classic {
+            mixer,
+            resampler,
+            fresh: _,
+        } = classic;
+        mixer.follow(registers, sounds);
+        resampler.reset();
+        let heads = mixer.heads();
+        high.adopt(&heads, registers, sounds);
+        ultra.adopt(&heads, registers, sounds);
+        *audible = *wanted;
+        *crossfade = None;
+        *begun = false;
+    }
+
     pub fn elapse(&mut self, sounds: &Sounds, time: u64, until_frame: u64) {
         if self.runs(AudioQuality::Classic) {
             self.classic.elapse(sounds, time);
