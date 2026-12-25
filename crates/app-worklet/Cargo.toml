@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-playdqmj1-audio = { version = "0.1.3", path = "../audio" }
+playdqmj1-audio = { version = "0.1.4", path = "../audio" }
 wasm-bindgen.workspace = true
 
 [lints]
