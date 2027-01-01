@@ -13,10 +13,10 @@ const TITLE: Rgba = [0xFF, 0xD8, 0x50, 0xFF];
 const REFUSAL: Rgba = [0xFF, 0x90, 0x80, 0xFF];
 const PANEL: Rgba = [0x08, 0x10, 0x20, 0xF0];
 const TRACK: Rgba = [0x28, 0x34, 0x48, 0xFF];
-const GUIDE: &str = "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start";
+const GUIDE: &str = "Open a Dragon Quest Monsters Joker ROM file (.nds) to start";
 const WAYS: &str = "Press Enter or Ctrl+O, or click";
 const WAYS_WITH_DROP: &str = "Press Enter or Ctrl+O, or click, or drop the file on this window";
-const GUIDE_COLUMNS: usize = "Open a Dragon Quest Monsters: Joker".len();
+const GUIDE_COLUMNS: usize = "Open a Dragon Quest Monsters Joker".len();
 const GUIDE_LINES: usize = 5;
 const REFUSED: &str = "The file was not opened";
 

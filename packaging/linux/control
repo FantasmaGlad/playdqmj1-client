@@ -8,9 +8,10 @@ Recommends: libdbus-1-3, xdg-desktop-portal, zenity
 Section: misc
 Priority: optional
 Homepage: https://play.dqmj1.wiki
-Description: viewer for the models and the music of Dragon Quest Monsters: Joker
- PlayDQMJ1 renders the models and synthesizes the music of Dragon Quest
- Monsters: Joker from a ROM file that you own. No game data is included.
+Description: viewer for the models and the music of Dragon Quest Monsters Joker
+ PlayDQMJ1 renders the models and synthesizes the music of
+ Dragon Quest Monsters Joker from a ROM file that you own.
+ No game data is included.
  .
   Works: opens your ROM, shows its models, plays its music, settings.
   Not yet: battles, exploration, saves.

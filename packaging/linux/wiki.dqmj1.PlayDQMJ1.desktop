@@ -2,9 +2,9 @@
 Type=Application
 Version=1.5
 Name=PlayDQMJ1
-GenericName=Dragon Quest Monsters: Joker client
-Comment=Viewer for the models and the music of Dragon Quest Monsters: Joker. No battle can be played yet.
-Comment[fr]=Visionneuse des modèles et de la musique de Dragon Quest Monsters: Joker. Aucun combat n’est encore jouable.
+GenericName=Dragon Quest Monsters Joker client
+Comment=Viewer for the models and the music of Dragon Quest Monsters Joker. No battle can be played yet.
+Comment[fr]=Visionneuse des modèles et de la musique de Dragon Quest Monsters Joker. Aucun combat n’est encore jouable.
 Comment[ja]=『ドラゴンクエストモンスターズ ジョーカー』のモデルと音楽のビューアです。バトルはまだ遊べません。
 Exec=playdqmj1 %f
 TryExec=playdqmj1

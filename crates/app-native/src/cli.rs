@@ -7,7 +7,7 @@ usage: playdqmj1 [ROM] [--fullscreen]
        playdqmj1 --probe ROM
        playdqmj1 --version | --help
 
-  ROM            Dragon Quest Monsters: Joker cartridge image (.nds) to open
+  ROM            Dragon Quest Monsters Joker cartridge image (.nds) to open
   --fullscreen   start in full screen
   --probe ROM    load the image without a window and print its report as JSON
   --version      print the version and its source revision
