@@ -68,7 +68,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
       - run: cargo test --workspace --exclude playdqmj1-wasm --locked
-      - run: cargo build --workspace --exclude playdqmj1-wasm --release --locked
 
   render:
     name: render
@@ -89,9 +88,9 @@ jobs:
           sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libasound2-dev \
             libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
       - run: cargo test -p playdqmj1-gfx --test gpu_tests --locked -- --include-ignored
-      - run: cargo test -p playdqmj1-engine --test render --locked -- --include-ignored
+      - run: cargo test -p playdqmj1-engine --lib --test render --locked -- --include-ignored
       - run: cargo test -p playdqmj1-ui --test scope_tests --locked -- --include-ignored
-      - run: cargo test -p playdqmj1-native --locked -- --include-ignored window_tests
+      - run: cargo test -p playdqmj1-native --locked -- --include-ignored window_tests pacer
 
   wasm-budget:
     name: wasm-budget
@@ -166,20 +165,23 @@ jobs:
   packages:
     name: packages
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the Linux packages in two directories and compare
+        run: .github/scripts/build-twice.sh linux-x86_64 "$RUNNER_TEMP/dist"
+      - name: Keep the files that differ
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the Linux packages
-        run: |
-          .github/scripts/debian.sh . "$RUNNER_TEMP/dist" \
-            .github/scripts/build-release.sh . target linux-x86_64 "$RUNNER_TEMP/dist"
+          name: differs-linux-x86_64
+          path: ${{ runner.temp }}/dist-differs
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Check them with the tools of each distribution
         run: .github/scripts/lint-packages.sh "$RUNNER_TEMP/dist"
       - name: Install, try and remove them
@@ -204,6 +206,7 @@ jobs:
           .github/scripts/game-state-test.sh
           .github/scripts/build-twice-test.sh
           .github/scripts/release-tag-test.sh
+          .github/scripts/release-files-test.sh
           .github/scripts/publication-test.sh
       - name: Test the copy to Codeberg
         run: .github/scripts/mirror-test.sh

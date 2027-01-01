@@ -64,10 +64,9 @@ impl Frontend {
     pub fn pointer_down(&mut self) -> Option<UiEvent> {
         let target = self.pointer_target();
         if target == PointerTarget::Game {
-            return self.ask_rom().filter(|_| self.switched.is_none());
+            return self.ask_rom().filter(|_| !self.is_repeated());
         }
-        let is_repeated = |switch: Switch| switch.repeats.is_running();
-        if self.switched.is_some_and(is_repeated) {
+        if self.is_repeated() {
             return None;
         }
         if target == PointerTarget::Menu {
@@ -75,6 +74,11 @@ impl Frontend {
         }
         self.switch_menu(true);
         None
+    }
+
+    fn is_repeated(&self) -> bool {
+        self.switched
+            .is_some_and(|switch| switch.repeats.is_running())
     }
 
     fn switch_menu(&mut self, open: bool) {

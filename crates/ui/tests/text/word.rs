@@ -1,6 +1,7 @@
 use playdqmj1_engine::contract::PointerTarget;
 use playdqmj1_engine::{Key, PlatformReport, Session};
 use playdqmj1_ui::menu_word::{WORD, WORD_MS};
+use playdqmj1_ui::painter::pixels;
 use playdqmj1_ui::{FrameTiming, Frontend, Rect, UiEvent};
 
 use crate::reader::{runs, text};
@@ -266,6 +267,20 @@ fn the_word_covers_no_text_and_can_be_pressed_at_every_size_and_scale() {
                 assert_clear(&game, least);
             }
         }
+    }
+}
+
+#[test]
+fn the_letters_of_the_word_are_never_smaller_than_the_scale_asks() {
+    for quarters in [4, 5, 6, 7, 8, 10, 12, 14, 16, 32] {
+        let mut screen = Screen::in_game(physical(WINDOW, quarters));
+        screen.ui.dpi_scale = quarters as f32 / 4.0;
+        screen.call_word();
+        let runs = runs(screen.ui.overlay());
+        let word = runs.iter().find(|run| run.text == WORD);
+        let width = word.map_or(0, |run| run.right - run.x);
+        let least = pixels(WORD.len()) * 8 * quarters.cast_signed() / 4;
+        assert!(width >= least, "{quarters}: {width} under {least}");
     }
 }
 

@@ -86,6 +86,20 @@ fn a_second_click_after_the_menu_closed_is_told_from_a_new_one_at_every_scale() 
 }
 
 #[test]
+fn a_click_where_the_menu_closed_opens_the_rom_after_half_a_second() {
+    let mut mouse = Mouse::new(WINDOW);
+    mouse.ui.pointer_moved(Some((2, 200)));
+    assert_eq!(mouse.ui.pointer_down(), None);
+    assert!(!mouse.ui.menu.open);
+    for _ in 0..25 {
+        mouse.draw();
+        assert_eq!(mouse.ui.pointer_down(), None);
+    }
+    mouse.draw();
+    assert_eq!(mouse.ui.pointer_down(), Some(UiEvent::OpenRom));
+}
+
+#[test]
 fn a_key_makes_the_next_click_a_new_one() {
     let mut mouse = Mouse::new(WINDOW);
     mouse.ui.pointer_moved(Some((2, 200)));

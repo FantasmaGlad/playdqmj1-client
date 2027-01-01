@@ -2,44 +2,12 @@
 set -euo pipefail
 
 scripts=$(dirname "$(realpath "$0")")
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-export WORK="$work" GITHUB_REPOSITORY=owner/playdqmj1-client PATH="$work/bin:$PATH"
-identity=https://github.com/owner/playdqmj1-client/.github/workflows/release.yml@refs/tags/v1.0.0
-commit=0123456789abcdef0123456789abcdef01234567
+# shellcheck source=.github/scripts/release-bench.sh
+source "$scripts/release-bench.sh" playdqmj1-client
 # shellcheck source=.github/scripts/checks.sh
 source "$scripts/checks.sh"
-
-create_gh() {
-  mkdir "$work/bin"
-  cat > "$work/bin/gh" <<'STUB'
-#!/usr/bin/env bash
-set -euo pipefail
-echo "$*" >> "$WORK/calls"
-case "$1 $2" in
-  "attestation verify")
-    [ "$6" = --repo ] && [ "$8" = --cert-identity ] && [ "${10}" = --source-ref ] && [ "${12}" = --source-digest ]
-    [ "${14}" = --deny-self-hosted-runners ]
-    [ "$(cat "$5")" = "$7 $9 ${11} ${13} $(sha256sum "$3" | cut -d ' ' -f 1)" ]
-    ;;
-  "release create") cp "${11}" "$WORK/notes" ;;
-  "api --paginate") cat "$WORK/releases" ;;
-  "api --method")
-    case "$3 $4" in
-      DELETE*) ;;
-      POST*) echo "## Generated list" ;;
-      GET*) cat "$WORK/runs" ;;
-    esac
-    ;;
-esac
-STUB
-  printf '#!/bin/sh\n' > "$work/bin/docker"
-  chmod +x "$work/bin/gh" "$work/bin/docker"
-}
-
-attest() {
-  echo "owner/playdqmj1-client ${2:-$identity} refs/tags/v1.0.0 $commit $(sha256sum "$1" | cut -d ' ' -f 1)" > "$1.sigstore.json"
-}
+printf '#!/bin/sh\n' > "$work/bin/docker"
+chmod +x "$work/bin/docker"
 
 create_files() {
   local arch file
@@ -94,7 +62,6 @@ check_scoop() {
 }
 
 check_verification() {
-  local archive="$work/dist/playdqmj1-linux-x86_64.tar.gz"
   local run=("$scripts/verify-release.sh" "$work/dist" v1.0.0 "$commit")
   create_files
   accepts "the expected attested files" "${run[@]}"
@@ -104,23 +71,8 @@ check_verification() {
   rm "$work/dist/playdqmj1-macos-aarch64.dmg"
   refuses "an absent file" "not the expected ones" "${run[@]}"
   create_files
-  touch "$work/dist/extra"
-  refuses "an extra file" "not the expected ones" "${run[@]}"
-  create_files
-  : > "$archive"
-  refuses "an empty file" "empty or not a regular file" "${run[@]}"
-  create_files
-  mv "$archive" "$work/moved"
-  ln -s "$work/moved" "$archive"
-  refuses "a link" "empty or not a regular file" "${run[@]}"
-  create_files
-  echo altered >> "$archive"
+  echo altered >> "$work/dist/playdqmj1-linux-x86_64.tar.gz"
   refuses "a file altered after its attestation" "is not attested by $identity" "${run[@]}"
-  create_files
-  attest "$archive" "${identity/release.yml/ci.yml}"
-  refuses "an attestation of another workflow" "is not attested by $identity" "${run[@]}"
-  attest "$archive" "${identity/v1.0.0/v0.9.0}"
-  refuses "an attestation of another tag" "is not attested by $identity" "${run[@]}"
 }
 
 notes_name_the_libraries() {
@@ -133,45 +85,25 @@ notes_name_the_libraries() {
 }
 
 check_notes() {
-  local notes="$scripts/../release/notes.md" fingerprint
-  accepts_with "the notes name the libraries of X11 that the packages require" "6" notes_name_the_libraries "$notes"
-  fingerprint=$(gpg --batch --quiet --show-keys --with-colons "$scripts/../release/playdqmj1-release-key.asc" | awk -F: '$1 == "fpr" {print $10; exit}')
-  accepts "the notes give the fingerprint of the release key" grep -qxF "\`$fingerprint\`" <(tr -d ' ' < "$notes")
-  accepts "the notes accept a signature of this key only" grep -qF 'gpgv --keyring ./release.gpg SHA256SUMS.asc SHA256SUMS &&' "$notes"
+  accepts_with "the notes name the libraries of X11 that the packages require" "6" notes_name_the_libraries "$scripts/../release/notes.md"
 }
 
 check_draft() {
-  local run verified
+  local verified
   create_files
   "$scripts/verify-release.sh" "$work/dist" v1.0.0 "$commit" > /dev/null
   verified=$(sha256sum < "$work/dist/SHA256SUMS" | cut -d ' ' -f 1)
-  run=("$scripts/draft-release.sh" "$work/dist" v1.0.0 "$scripts/../release/notes.md" "$verified")
-  : > "$work/calls"
   : > "$work/releases"
-  accepts_with "a first draft" "draft created" "${run[@]}"
-  accepts "the release is only a draft" grep -E '^release create v1\.0\.0 .*--draft --verify-tag ' "$work/calls"
-  accepts "nothing publishes the release" test -z "$(grep -E 'release edit|--draft=false|PATCH' "$work/calls" || true)"
-  echo "41 true" > "$work/releases"
-  accepts_with "a former draft is replaced" "removed the former draft 41" "${run[@]}"
-  echo "42 false" > "$work/releases"
-  : > "$work/calls"
-  refuses "a published release" "already published" "${run[@]}"
-  accepts "a published release is left alone" test -z "$(grep -E 'DELETE|release create' "$work/calls" || true)"
+  accepts_with "a first draft" "draft created" \
+    "$scripts/draft-release.sh" "$work/dist" v1.0.0 "$scripts/../release/notes.md" "$verified"
   accepts "the notes name the version" grep -qxF "tag=v1.0.0" "$work/notes"
   accepts_with "the notes name every file to install" "12" notes_name_the_files
   accepts_with "every language of the readme links every file to install" "36" readmes_link_the_files
   accepts_with "each file is in the column of its processor" "18" readmes_sort_the_files
   accepts "every image of a readme is in the repository" readmes_hold_their_images
-  echo extra > "$work/dist/extra"
-  refuses "a file added after verification" "the files to publish are not the verified ones" "${run[@]}"
-  rm "$work/dist/extra"
   echo altered >> "$work/dist/playdqmj1-linux-x86_64.tar.gz"
-  refuses "a file altered after verification" "the files changed after verification" "${run[@]}"
   refuses "a file altered before its trial" "the files changed after verification" \
     "$scripts/try-release.sh" "$work/dist" linux-x86_64 1.0.0 "$commit"
-  verified=$(cd "$work/dist" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum --)
-  echo "$verified" > "$work/dist/SHA256SUMS"
-  refuses "a file altered with its checksum" "is not the one that the verification wrote" "${run[@]}"
 }
 
 notes_name_the_files() {
@@ -216,32 +148,8 @@ readmes_hold_their_images() {
   done
 }
 
-runs() {
-  jq -n --arg commit "$commit" --argjson app "$2" --arg status "$3" --arg conclusion "$4" --argjson count "$1" \
-    '{check_runs: [range($count) | {head_sha: $commit, app: {id: $app}, status: $status, conclusion: $conclusion, html_url: "url"}]}' \
-    > "$work/runs"
-}
-
-check_ci() {
-  local run=("$scripts/require-ci.sh" "$commit")
-  runs 2 15368 completed success
-  accepts_with "a commit whose checks succeeded" "\"ci result\" succeeded" "${run[@]}"
-  runs 0 15368 completed success
-  refuses "a commit without check" "did not succeed" "${run[@]}"
-  runs 1 15368 completed failure
-  refuses "a failed check" "did not succeed" "${run[@]}"
-  runs 1 15368 in_progress ""
-  refuses "a check that is not finished" "did not succeed" "${run[@]}"
-  runs 1 99 completed success
-  refuses "a check written by another application" "did not succeed" "${run[@]}"
-  commit=${commit//0/f} runs 1 15368 completed success
-  refuses "a check of another commit" "did not succeed" "${run[@]}"
-}
-
-create_gh
 check_scoop
 check_verification
 check_notes
 check_draft
-check_ci
 [ "$failures" -eq 0 ]

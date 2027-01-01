@@ -16,7 +16,7 @@ pub struct MenuWord {
 
 impl MenuWord {
     pub fn for_surface(size: (u32, u32), target: i32, panel_width: i32, scale: i32) -> Self {
-        let scale = scale.max(target / LEAST_TARGET);
+        let scale = scale.max((target + LEAST_TARGET - 1) / LEAST_TARGET);
         let text = pixels(WORD.len()) * GLYPH_ADVANCE;
         let width = ((text + PADDING.0 * 2) * scale).max(target);
         let inset = INSET * scale;
