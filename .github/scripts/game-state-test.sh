@@ -33,7 +33,7 @@ check_languages() {
     "未対応：バトル、探索、セーブ。" \
     "予定：バトル、一人用のゲーム、オンライン対戦、リプレイ。"
   accepts "state: the desktop entry gives it in French" grep -qxF \
-    "Comment[fr]=Visionneuse des modèles et de la musique de Dragon Quest Monsters: Joker. Aucun combat n’est encore jouable." "$entry"
+    "Comment[fr]=Visionneuse des modèles et de la musique de Dragon Quest Monsters Joker. Aucun combat n’est encore jouable." "$entry"
   accepts "state: the desktop entry gives it in Japanese" grep -qxF \
     "Comment[ja]=『ドラゴンクエストモンスターズ ジョーカー』のモデルと音楽のビューアです。バトルはまだ遊べません。" "$entry"
 }

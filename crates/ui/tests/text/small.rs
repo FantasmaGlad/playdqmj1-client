@@ -173,7 +173,7 @@ fn the_rows_scroll_and_the_resolution_reads_whole_at_240_by_160() {
 
 #[test]
 fn the_home_panel_reads_whole_and_names_the_drop_only_where_it_works() {
-    let start = "Open a Dragon Quest Monsters: Joker ROM file (.nds) to start \
+    let start = "Open a Dragon Quest Monsters Joker ROM file (.nds) to start \
                  Press Enter or Ctrl+O, or click";
     let drops = ", or drop the file on this window";
     let sizes = [SMALLEST, (320, 240), (1_280, 720)];
