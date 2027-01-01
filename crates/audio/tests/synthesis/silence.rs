@@ -14,6 +14,7 @@ const LOUD_PLAYERS: u8 = 4;
 const BLOCK: usize = 128;
 const BLOCKS_OF_A_SONG: usize = 150;
 const DESCENT: usize = 96;
+const RATES: [(u32, usize); 2] = [(SAMPLE_RATE, DESCENT), (44_100, 88)];
 const VOLUME: MasterVolume = match MasterVolume::from_step(17) {
     Some(volume) => volume,
     None => unreachable!(),
@@ -52,12 +53,21 @@ fn in_full_sound(
     quality: AudioQuality,
     frames: usize,
 ) -> Result<AudioPlayer, String> {
+    in_full_sound_at(SAMPLE_RATE, before, quality, frames)
+}
+
+fn in_full_sound_at(
+    rate: u32,
+    before: AudioQuality,
+    quality: AudioQuality,
+    frames: usize,
+) -> Result<AudioPlayer, String> {
     let fading = [&[0xD3, 0][..], &NOTES, &REST[..6], &[0x80, 4, 0xFF]].concat();
     let looped = Strm {
         loops: true,
         ..held(&[120, -120], 600)
     };
-    let mut player = AudioPlayer::new(SAMPLE_RATE);
+    let mut player = AudioPlayer::new(rate);
     player.apply(AudioCommand::SetQuality(before));
     player.apply(AudioCommand::Play(song(0, &fading)?));
     for loud in 1..=LOUD_PLAYERS {
@@ -132,8 +142,18 @@ fn frames_of(pcm: &[f32]) -> &[[f32; 2]] {
 }
 
 fn assert_descends(from: [f32; 2], under: &[[f32; 2]], heard: &[[f32; 2]], case: &str) {
+    assert_descends_in(DESCENT, from, under, heard, case);
+}
+
+fn assert_descends_in(
+    descent: usize,
+    from: [f32; 2],
+    under: &[[f32; 2]],
+    heard: &[[f32; 2]],
+    case: &str,
+) {
     for (at, (heard, under)) in heard.iter().zip(under).enumerate() {
-        let share = DESCENT.saturating_sub(at + 1) as f32 / DESCENT as f32;
+        let share = descent.saturating_sub(at + 1) as f32 / descent as f32;
         for side in 0..2 {
             let expected = (under[side] + from[side] * share).clamp(-1.0, 1.0);
             let error = (heard[side] - expected).abs();
@@ -142,29 +162,40 @@ fn assert_descends(from: [f32; 2], under: &[[f32; 2]], heard: &[[f32; 2]], case:
     }
 }
 
+fn assert_a_stop_descends(
+    (rate, descent): (u32, usize),
+    quality: AudioQuality,
+    volume: MasterVolume,
+) -> Result<(), String> {
+    let silence = vec![[0.0; 2]; descent * 2];
+    let mut loudest = 0.0f32;
+    for frames in (4_800..5_600).step_by(97) {
+        let case = format!("{rate} {quality:?} {volume:?} {frames}");
+        let mut player = in_full_sound_at(rate, quality, quality, frames)?;
+        player.apply(AudioCommand::SetMasterVolume(volume));
+        let last = |pcm: &[f32]| frames_of(pcm).last().copied().unwrap_or_default();
+        let from = last(&render(&mut player, BLOCK));
+        loudest = loudest.max(from[0].abs());
+        player.apply(AudioCommand::StopAll);
+        let begun = render(&mut player, descent / 3);
+        assert_descends_in(descent, from, &silence, frames_of(&begun), &case);
+        player.apply(AudioCommand::StopAll);
+        let again = render(&mut player, descent * 2);
+        assert_descends_in(descent, last(&begun), &silence, frames_of(&again), &case);
+        let after = &again[(descent - 1) * 2..];
+        assert!(after.iter().all(|level| level.to_bits() == 0), "{case}");
+    }
+    assert!(loudest > 0.1, "{rate} {quality:?} {volume:?}: {loudest}");
+    Ok(())
+}
+
 #[test]
 fn a_stop_of_everything_descends_from_the_last_frame_in_two_milliseconds() -> Result<(), String> {
-    let silence = [[0.0; 2]; DESCENT * 2];
-    for quality in QUALITIES {
-        for volume in [VOLUME, MasterVolume::FULL] {
-            let mut loudest = 0.0f32;
-            for frames in (4_800..5_600).step_by(97) {
-                let case = format!("{quality:?} {volume:?} {frames}");
-                let mut player = in_full_sound(quality, quality, frames)?;
-                player.apply(AudioCommand::SetMasterVolume(volume));
-                let last = |pcm: &[f32]| frames_of(pcm).last().copied().unwrap_or_default();
-                let from = last(&render(&mut player, BLOCK));
-                loudest = loudest.max(from[0].abs());
-                player.apply(AudioCommand::StopAll);
-                let begun = render(&mut player, DESCENT / 3);
-                assert_descends(from, &silence, frames_of(&begun), &case);
-                player.apply(AudioCommand::StopAll);
-                let again = render(&mut player, DESCENT * 2);
-                assert_descends(last(&begun), &silence, frames_of(&again), &case);
-                let after = &again[(DESCENT - 1) * 2..];
-                assert!(after.iter().all(|level| level.to_bits() == 0), "{case}");
+    for rate in RATES {
+        for quality in QUALITIES {
+            for volume in [VOLUME, MasterVolume::FULL] {
+                assert_a_stop_descends(rate, quality, volume)?;
             }
-            assert!(loudest > 0.1, "{quality:?} {volume:?}: {loudest}");
         }
     }
     Ok(())

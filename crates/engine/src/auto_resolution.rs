@@ -99,7 +99,7 @@ impl Window {
     }
 
     fn cpu_ms(&self) -> Option<f32> {
-        (self.cpu_frames * 2 > self.frames).then(|| self.cpu_total_ms / self.cpu_frames as f32)
+        (self.cpu_frames * 2 > self.frames).then_some(self.cpu_total_ms / self.cpu_frames as f32)
     }
 
     fn gpu_ms(&mut self) -> Option<f32> {

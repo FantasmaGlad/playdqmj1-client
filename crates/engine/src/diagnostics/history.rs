@@ -89,7 +89,7 @@ impl Bucket {
         } else {
             (self.sum, self.count)
         };
-        (self.count > 0).then(|| sum / count as f32)
+        (self.count > 0).then_some(sum / count as f32)
     }
 }
 

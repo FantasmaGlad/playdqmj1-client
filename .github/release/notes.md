@@ -49,3 +49,5 @@ gpg --dearmor < release.asc > release.gpg &&
 ```
 
 Each command runs only when the one before succeeds. The file is verified when the last one succeeds.
+
+The published Linux files and the bills of materials are rebuilt from the tag each week and compared with the published ones. The Windows and macOS files are built in two directories and compared before the release, and not rebuilt after it.

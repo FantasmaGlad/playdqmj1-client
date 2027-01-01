@@ -175,6 +175,7 @@ impl Session {
         if !scan.step(store, byte_budget) {
             return false;
         }
+        let files = store.entries().len();
         if let Some(scan) = self.rom.scan.take() {
             self.rom.catalog = scan.finish();
             for (refusal, count) in self.rom.catalog.refusals() {
@@ -182,9 +183,12 @@ impl Session {
                     .push(format!("{count} entries of the ROM left out: {refusal}"));
             }
         }
-        if !self.rom.catalog.models().is_empty()
-            && let Err(err) = self.select_model(0)
-        {
+        if self.rom.catalog.models().is_empty() {
+            if files > 0 {
+                self.log
+                    .push(format!("no model to show in this ROM, files read: {files}"));
+            }
+        } else if let Err(err) = self.select_model(0) {
             self.log.push(err.to_string());
         }
         true

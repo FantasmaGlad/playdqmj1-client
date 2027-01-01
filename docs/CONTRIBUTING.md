@@ -8,7 +8,7 @@ These rules apply to every PlayDQMJ1 repository. Issues and pull requests are wr
 4. Never add a ROM, a save file, or an image, a sound or a text taken from the game, to an issue, a test or a commit: a test builds the bytes it reads.
 5. Never use code that comes from a leak or from the development kit of the console.
 6. A change to a rule of the game says how it was compared with the original: the region, the address or the scene, the input and the result.
-7. No test depends on the clock or the network. A test that needs a ROM or a graphics processor is marked `#[ignore]` with its reason. Say what you did not verify: a simulated run is not a real one.
+7. No verdict of a test depends on the speed of the machine or on a server of the network. A test that needs a ROM or a graphics processor is marked `#[ignore]` with its reason. Say what you did not verify: a simulated run is not a real one.
 8. The protocol, the public API and the browser contract do not change without a version bump. A new dependency explains its need, the alternatives and its license, which must be compatible with MIT.
 9. The code carries no comment other than `// SAFETY:` and the reasons of lint exceptions.
 10. Commits follow Conventional Commits, in lower case, with a scope: `fix(engine): keep the last picture of a lost surface`.
@@ -36,7 +36,7 @@ cargo test --workspace --exclude playdqmj1-wasm --locked
 cargo deny check
 ```
 
-With a European ROM of your own, given by an absolute path, the remaining tests run too:
+The ignored tests need a European ROM of your own, given by an absolute path, and on Linux the Mesa software Vulkan driver and `Xvfb`:
 
 ```bash
 export PLAYDQMJ1_ROM_EUR=/roms/game.nds

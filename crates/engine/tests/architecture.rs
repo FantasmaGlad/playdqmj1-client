@@ -59,6 +59,7 @@ const LAYERS: [Layer; 8] = [
 ];
 
 const BATTLE: [&str; 1] = ["crates/stage"];
+const BATTLE_WORDS: [&str; 4] = ["sim", "playdqmj1_sim", "OrderList", "SubmitOrders"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -161,10 +162,30 @@ fn every_crate_has_a_layer() -> Result<(), Fault> {
     Ok(())
 }
 
+fn imports_the_whole_core(source: &str) -> bool {
+    let dense: String = source.split_whitespace().collect();
+    dense.split("playdqmj1_core::").skip(1).any(|path| {
+        let Some(group) = path.strip_prefix('{') else {
+            return path.starts_with('*');
+        };
+        let (mut depth, mut before) = (0, ',');
+        for sign in group.chars() {
+            match sign {
+                '*' if depth == 0 && before == ',' => return true,
+                '{' => depth += 1,
+                '}' if depth == 0 => return false,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            before = sign;
+        }
+        false
+    })
+}
+
 fn names_the_battle(source: &str) -> bool {
-    source
-        .split(|sign: char| !(sign.is_alphanumeric() || sign == '_'))
-        .any(|word| ["sim", "playdqmj1_sim"].contains(&word))
+    let mut words = source.split(|sign: char| !(sign.is_alphanumeric() || sign == '_'));
+    words.any(|word| BATTLE_WORDS.contains(&word)) || imports_the_whole_core(source)
 }
 
 fn battle_files(folder: &Path, found: &mut Vec<PathBuf>) -> Result<usize, Fault> {
@@ -189,10 +210,20 @@ fn the_stage_alone_names_the_battle() -> Result<(), Fault> {
         "use playdqmj1_core::sim::BattleState;",
         "use playdqmj1_core::{nds, sim};",
         "use playdqmj1_core as core;\nfn f(state: core::sim::BattleState) {}",
+        "use playdqmj1_core::proto::OrderList;",
+        "use playdqmj1_core::proto::{ClientMessage, SubmitOrders};",
+        "use playdqmj1_core::*;",
+        "use playdqmj1_core::{\n    nds::{self, region},\n    *,\n};",
     ] {
         assert!(names_the_battle(source), "{source}");
     }
-    assert!(!names_the_battle("let simple = similar(simulated);"));
+    for source in [
+        "let simple = similar(simulated);",
+        "use playdqmj1_core::nds::*;",
+        "use playdqmj1_core::{formats::{self, *}, nds::*};\nlet area = 2 * 3;",
+    ] {
+        assert!(!names_the_battle(source), "{source}");
+    }
     for (folder, _) in LAYERS {
         let mut found = Vec::new();
         let read = battle_files(&root().join(folder).join("src"), &mut found)?;

@@ -108,6 +108,23 @@ fn models_cannot_take_more_bytes_than_the_file_that_holds_them() -> Result<(), S
 }
 
 #[test]
+fn a_rom_without_a_readable_model_is_ready_and_says_so() -> Result<(), String> {
+    let mut session = Session::new(0);
+    session
+        .load_rom(Box::new(cartridge(&textures(1))))
+        .map_err(|err| err.to_string())?;
+    session.log.clear();
+    assert!(session.finish_loading());
+    let line = "no model to show in this ROM, files read: 1";
+    assert_eq!(session.log.lines().collect::<Vec<_>>(), [line]);
+    assert_eq!(session.rom_stage(), RomStage::Ready);
+    assert!(session.models().is_empty() && session.model().is_none());
+    assert!(session.finish_loading());
+    assert_eq!(session.log.lines().count(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_catalog_stops_at_the_files_a_rom_can_hold() -> Result<(), String> {
     const EACH: usize = 255;
     const ITEMS: usize = 300;

@@ -41,7 +41,7 @@ pub trait RomSource: fmt::Debug {
 
 impl RomSource for Vec<u8> {
     fn len(&self) -> usize {
-        self.as_slice().len()
+        Vec::len(self)
     }
 
     fn read(&self, range: Range<usize>) -> Option<Cow<'_, [u8]>> {
