@@ -25,7 +25,8 @@ PlayDQMJ1 renders the models and synthesizes the music of
 Dragon Quest Monsters Joker from a ROM file that you own.
 No game data is included.
 
-Works: opens your ROM, shows its models, plays its music, settings.
+Works: opening your ROM, viewing its models, playing its music, changing the
+settings.
 Not yet: battles, exploration, saves.
 Planned: battles, the solo game, online matches, replays.
 

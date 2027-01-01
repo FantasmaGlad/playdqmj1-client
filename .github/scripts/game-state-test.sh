@@ -8,9 +8,10 @@ trap 'rm -rf "$work"' EXIT
 source "$scripts/checks.sh"
 
 holds_state() {
-  local line
+  local line text
+  text=$(tr -s '[:space:]' ' ' < "$1")
   while IFS= read -r line; do
-    grep -qF -- "$line" "$1" || { echo "$1 does not say: $line"; return 1; }
+    grep -qF -- "$line" <<< "$text" || { echo "$1 does not say: $line"; return 1; }
   done <<< "$state"
 }
 
@@ -21,17 +22,17 @@ give_state() {
 check_languages() {
   local root="$scripts/../.." entry="$scripts/../../packaging/linux/wiki.dqmj1.PlayDQMJ1.desktop"
   accepts "state: README.md gives it in English" give_state "$root/README.md" \
-    "Works: opens your ROM, shows its models, plays its music, settings." \
+    "Works: opening your ROM, viewing its models, playing its music, changing the settings." \
     "Not yet: battles, exploration, saves." \
     "Planned: battles, the solo game, online matches, replays."
   accepts "state: README.fr.md gives it in French" give_state "$root/docs/README.fr.md" \
-    "Marche : ouvre votre ROM, montre ses modèles, joue sa musique, réglages." \
+    "Fonctionne : ouvrir votre ROM, voir les modèles, écouter la musique, changer les réglages." \
     "Pas encore : combats, exploration, sauvegardes." \
     "Prévu : combats, jeu en solo, matchs en ligne, rediffusions."
   accepts "state: README.ja.md gives it in Japanese" give_state "$root/docs/README.ja.md" \
     "対応済み：お持ちの ROM の読み込み、モデル表示、音楽再生、設定。" \
     "未対応：バトル、探索、セーブ。" \
-    "予定：バトル、一人用のゲーム、オンライン対戦、リプレイ。"
+    "予定：バトル、シングルプレイ、オンライン対戦、リプレイ。"
   accepts "state: the desktop entry gives it in French" grep -qxF \
     "Comment[fr]=Visionneuse des modèles et de la musique de Dragon Quest Monsters Joker. Aucun combat n’est encore jouable." "$entry"
   accepts "state: the desktop entry gives it in Japanese" grep -qxF \

@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  Dragon Quest Monsters Joker (Nintendo DS), dans un moteur natif écrit en Rust pour PC et navigateur. Aujourd'hui, une visionneuse de ses modèles et de sa musique, à partir de votre propre ROM.
+  Dragon Quest Monsters Joker (DQMJ1, Nintendo DS), moteur natif en Rust pour PC et navigateur. Il sert aujourd'hui de visionneuse pour les modèles et la musique du jeu.
 </p>
 
 <p align="center">
-  Marche : ouvre votre ROM, montre ses modèles, joue sa musique, réglages.<br>
+  Fonctionne : ouvrir votre ROM, voir les modèles, écouter la musique, changer les réglages.<br>
   Pas encore : combats, exploration, sauvegardes.<br>
   Prévu : combats, jeu en solo, matchs en ligne, rediffusions.
 </p>
